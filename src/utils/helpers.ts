@@ -391,9 +391,35 @@ const _linearToSrgb = (c: number): number => {
  * @since 1.3.5
  */
 export const rgbToOklab = (rgb: RGB): Oklab => {
-  const r = _srgbToLinear(rgb.r);
-  const g = _srgbToLinear(rgb.g);
-  const b = _srgbToLinear(rgb.b);
+  rgbToOklabInto(rgb.r, rgb.g, rgb.b, _OKLAB_SCRATCH, 0);
+  return {
+    L: _OKLAB_SCRATCH[0] as number,
+    a: _OKLAB_SCRATCH[1] as number,
+    b: _OKLAB_SCRATCH[2] as number,
+  };
+};
+
+/** Somewhere for {@link rgbToOklab} to put its three numbers before boxing them. */
+const _OKLAB_SCRATCH = new Float64Array(3);
+
+/**
+ * The Oklab conversion itself, writing `L`, `a`, `b` into `out[at..at+2]`.
+ *
+ * Internal: {@link rgbToOklab} is the shape to use, and this is the one to
+ * call from a loop over thousands of colours. Quantizing an image converts
+ * every distinct colour exactly once, and the two objects per call that the
+ * public shape allocates — the argument and the result — cost more than the
+ * arithmetic does. Not re-exported from the package barrel.
+ *
+ * @internal
+ * @since 1.10.1
+ */
+export const rgbToOklabInto = (
+  red: number, green: number, blue: number, out: Float64Array, at: number,
+): void => {
+  const r = _srgbToLinear(red);
+  const g = _srgbToLinear(green);
+  const b = _srgbToLinear(blue);
 
   // Linear sRGB → LMS (long, medium, short cone responses)
   const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
@@ -406,11 +432,9 @@ export const rgbToOklab = (rgb: RGB): Oklab => {
   const s_ = Math.cbrt(s);
 
   // LMS → Oklab
-  return {
-    L: 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
-    a: 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
-    b: 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
-  };
+  out[at] = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+  out[at + 1] = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+  out[at + 2] = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
 };
 
 /**

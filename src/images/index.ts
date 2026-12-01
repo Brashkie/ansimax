@@ -20,6 +20,7 @@
 
 import { fgRgb, bgRgb as bgRgbCode, reset, write } from '../utils/ansi.js';
 import { supportsColor } from '../utils/ansi.js';
+import { clampByte } from '../utils/helpers.js';
 import { detectImageProtocol, type ImageProtocol } from '../utils/capabilities.js';
 import { fromImage as asciiFromImage } from '../ascii/image.js';
 // v1.6.1 — resolve named gradient presets for gradientRect
@@ -51,11 +52,6 @@ export type PixelGrid = Pixel[][];
 const FULL_BLOCK = '█';
 const UPPER_HALF = '▀';
 const LOWER_HALF = '▄';
-
-const clampByte = (n: number): number => {
-  if (!isFiniteNumber(n)) return 0;
-  return Math.max(0, Math.min(255, Math.round(n)));
-};
 
 /** Maximum reasonable canvas dimension. Prevents Array.from OOM on Infinity. */
 const MAX_DIMENSION = 10000;

@@ -71,8 +71,17 @@ export const clamp = (value: number, min: number, max: number): number => {
 
 /**
  * Clamp to the unit interval `[0, 1]`. Shorthand for `clamp(v, 0, 1)`.
+ *
+ * NaN returns `0`. NaN is an ordinary `number`, and
+ * `Math.min(1, Math.max(0, NaN))` is NaN — a value outside `[0, 1]` coming
+ * back from the function whose whole job is to keep things inside it, which
+ * then poisons whatever consumes it. Only NaN is special-cased: the
+ * infinities already clamp correctly, `Infinity` to `1` and `-Infinity` to
+ * `0`, and a blanket finite check would have quietly turned the first of
+ * those into `0`.
  */
-export const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+export const clamp01 = (value: number): number =>
+  Number.isNaN(value) ? 0 : Math.min(1, Math.max(0, value));
 
 /**
  * Smoothstep interpolation — Hermite easing between two edges.

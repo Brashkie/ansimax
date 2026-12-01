@@ -271,6 +271,31 @@ describe('medianCutPalette', () => {
     expect(JSON.stringify(rgb)).not.toBe(JSON.stringify(oklab));
   });
 
+  it('handles an image with more than 2^21 distinct colours', () => {
+    // The split used to report its two group boundaries packed into one
+    // number, 21 bits each. A photograph can hold more than 2,097,152
+    // distinct colours, and past that the boundaries came apart silently —
+    // no error, just a palette built from the wrong ranges. The grid has to
+    // be this big to cross that line, which is why this one test is slow.
+    const N = 2_100_000;
+    const row = new Array<RGB>(N);
+    for (let v = 0; v < N; v++) row[v] = px((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
+
+    for (const space of ['oklab', 'rgb'] as const) {
+      const palette = medianCutPalette([row], { maxColors: 4, space });
+      expect(palette).toHaveLength(4);
+      for (const c of palette) {
+        for (const channel of [c.r, c.g, c.b]) {
+          expect(Number.isInteger(channel)).toBe(true);
+          expect(channel).toBeGreaterThanOrEqual(0);
+          expect(channel).toBeLessThanOrEqual(255);
+        }
+      }
+      // Four boxes over a spread of colours means four different averages.
+      expect(new Set(palette.map((c) => `${c.r},${c.g},${c.b}`)).size).toBe(4);
+    }
+  }, 60_000);
+
   it('treats null pixels as black rather than skipping them', () => {
     expect(medianCutPalette([[null, null]], { maxColors: 4 })).toEqual([{ r: 0, g: 0, b: 0 }]);
   });

@@ -163,3 +163,5 @@ docs-site/.cache/
 
 # Delivery bundles handed over for a release; built on demand, never source.
 *.zip
+
+COMMIT_MSG.txt

@@ -17,6 +17,7 @@
 
 import { sgr, FG, reset } from '../utils/ansi.js';
 import { isNoColor } from '../colors/index.js';
+import { visibleLen } from '../utils/helpers.js';
 
 // ─────────────────────────────────────────────
 //  Types
@@ -287,9 +288,11 @@ const _renderValue = (
         const candidate = _c('[', COLORS.bracket, useColor)
                         + inlineItems.join(', ')
                         + _c(']', COLORS.bracket, useColor);
-        // Strip ANSI to measure visible length
-        const visibleLen = candidate.replace(/\x1b\[[0-9;]*m/g, '').length;
-        if (visibleLen <= inlineArrayMaxLength) {
+        // `visibleLen` is the library's own answer to how wide a string is on
+        // screen: it drops every escape sequence rather than only the colour
+        // ones, and counts cells rather than UTF-16 units, so a CJK value
+        // inside an array now measures the two columns it actually occupies.
+        if (visibleLen(candidate) <= inlineArrayMaxLength) {
           return candidate;
         }
       }

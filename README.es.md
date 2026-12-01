@@ -12,7 +12,7 @@ _Colores • Gradientes • Animaciones • ASCII Art • Pixel Art • Árboles
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
 [![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4020%20passing-brightgreen.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/tests-4023%20passing-brightgreen.svg?style=flat-square)](#testing)
 [![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
 [![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
 [![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
@@ -117,7 +117,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.020 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.023 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -1397,7 +1397,7 @@ hay motor que consuma AXB, así que deliberadamente no se apresura).
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 4.020 tests
+npm test              # Correr los 4.023 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
@@ -1410,7 +1410,7 @@ Cobertura (a v1.10.0):
 | **Branches** | ~95% |
 | **Functions** | ~99% |
 | **Lines** | ~99% |
-| **Tests totales** | **4.020** |
+| **Tests totales** | **4.023** |
 | **Test suites** | 44 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
@@ -1533,12 +1533,55 @@ ansimax/
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Harness de benchmark sin dependencias + baseline
 ├── examples/           24 ejemplos (TS) + 2 (JS — ESM y CJS)
-└── src/__tests__/      44 suites de test, 4.020 tests
+└── src/__tests__/      44 suites de test, 4.023 tests
 ```
 
 ---
 
 ## 📝 Changelog
+
+### v1.10.1 — Fases 11 y 12 más rápidas, cinco clamps en uno
+
+- ⚡ **`medianCutPalette` 3,59x** — cada bucket es un rango sobre un único
+  `Int32Array` compartido, la mediana ponderada sale de una partición de tres
+  vías en vez de un sort con comparador, y la conversión Oklab dejó de asignar
+  dos objetos por color. Salida byte-idéntica en el espacio `oklab` por defecto
+- ⚡ **QR 2,69x–2,84x** — `penaltyScore` recibía cada línea como un callback
+  `get(i)`, así que leer un módulo costaba una llamada indirecta por cada
+  módulo de cada máscara. Grid plano `Uint8Array`, siete variables locales en
+  vez de un array desplazado para el historial de la regla 3, y el símbolo
+  construido una vez en lugar de una por máscara. Byte-idéntico en 244 casos
+- ⚡ **`fuzzySearch` hasta 1,81x** — la tabla del patrón era un
+  `Map<string, number>`, y `peq.get(text[j])` asignaba un string de un
+  carácter por posición de texto: 200.000 por búsqueda sobre un pool de
+  20.000. Ahora es un `Int32Array` indexado por código de carácter. Verificado
+  en 69.600 comparaciones sin una sola diferencia
+- 🎯 **Dos de los tres planes estaban mal, y medir primero lo detectó** — las
+  notas de v1.10.0 decían que el costo de QR era reconstruir el símbolo por
+  máscara y que el de `fuzzySearch` era el ancho del registro de Myers. El
+  perfil de CPU puso `buildCanvas` en el 1,5% del tiempo de QR y `_myers` en
+  el 4,6% del de la búsqueda
+- 🐛 **Las etiquetas de un chart se medían mal** — `plots.ts` quitaba sólo los
+  escapes de color y medía el ancho con `.length`, así que una etiqueta CJK o
+  emoji quedaba dispuesta a la mitad del ancho que ocupa y el chart salía
+  desalineado. `heatmap` con etiquetas `温度` y `湿度` ahora produce filas del
+  mismo ancho visible. Cuesta 27 → 38 µs en `barChart`, y está en el changelog
+  en vez de escondido
+- 🐛 **`decodeJPEG` podía poner NaN en un canal** — su clamp era
+  `Math.min(255, Math.max(0, Math.round(v)))`, y las dos comparaciones contra
+  NaN son falsas, así que un scan corrupto envenenaba todo lo que venía detrás
+- 🐛 **`clamp01(NaN)` devolvía NaN**, desde la función cuyo único trabajo es
+  mantener un valor dentro de `[0, 1]`. Sólo NaN es caso especial — un chequeo
+  de finitud a secas habría movido `Infinity` de `1` a `0`, que es lo que hizo
+  el primer intento y lo detectó su propio test
+- 🐛 **Una paleta se rompía en silencio pasados 2.097.152 colores distintos** —
+  el split empaquetaba sus dos límites de grupo en un número, 21 bits cada
+  uno. Sin error, sólo los rangos equivocados
+- 🧹 **Cinco clamps de byte en uno, tres regex SGR en ninguno** — cuatro de
+  los cinco eran la misma función escrita de cuatro maneras y el quinto era el
+  bug de JPEG; los módulos de charts y JSON ahora usan el `stripAnsi` y el
+  `visibleLen` de la propia librería
+- 🧪 **4.023 tests**, 100% de cobertura, lint en cero warnings
 
 ### v1.10.0 — Fases 10, 11 y 12 completas, prefiltro fuzzy
 
@@ -3080,7 +3123,7 @@ Una pasada masiva de robustez sobre todo módulo, más un nuevo módulo `trees`.
 - 🎞️ **Frames** — cursor con conteo de refs, restauración crash-safe, `repeat: 0` = infinito, fps cap a 60, corrección de drift
 - 🧱 **Components** — `menu([])` retorna `MENU_CANCELLED` (no throw), inputs numéricos defensivos en todas partes
 - 🛠️ **Utils** — `setTitle`, `link` (hyperlinks OSC 8), `bell`, `safeJson` (BigInt + circular), `once`, `escapeRegex`, `padBoth`, `nextTick`, `memoize` con keyFn personalizado, `debounce` con `maxWait`, `onResize` con throttle
-- 🧪 **Tests** — 4.020 tests en 44 suites, todos verdes, 100% de cobertura
+- 🧪 **Tests** — 4.023 tests en 44 suites, todos verdes, 100% de cobertura
 
 Ver [CHANGELOG.md](CHANGELOG.md) para el historial completo de versiones con desglose por módulo.
 

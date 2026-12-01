@@ -3,6 +3,173 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.10.1] — Phases 11 and 12 faster, five clamps become one
+
+Patch release. No new features, no API changes, no behaviour changes except
+the three bug fixes below. Everything here is either measured faster or
+measured equal, and the two rewrites that touch output were checked
+module-by-module against v1.10.0 before being believed.
+
+4,023 tests green across 44 suites, 100% coverage, `biome ci` at zero
+warnings.
+
+### Faster
+
+| case | v1.10.0 | v1.10.1 | |
+| --- | --: | --: | --: |
+| `medianCut/128x96-64` | 12,570 µs | **3,497 µs** | 3.59x |
+| `qr/encode-url` | 549 µs | **193 µs** | 2.84x |
+| `qr/render-url` | 586 µs | **212 µs** | 2.77x |
+| `qr/encode-v10` | 2,773 µs | **1,029 µs** | 2.69x |
+| `sixel/encode-128x96` | 18,434 µs | **8,517 µs** | 2.16x |
+| `fuzzySearch/1k-candidates` | 273 µs | **151 µs** | 1.81x |
+| `fuzzySearch/20k-candidates` | 5,071 µs | **3,082 µs** | 1.65x |
+| `png/decode-128x96` | 812 µs | **528 µs** | 1.54x |
+| `jpeg/decode-64x48` | 614 µs | **524 µs** | 1.17x |
+| `fuzzySearch/20k-diverse` | 1,962 µs | **1,689 µs** | 1.16x |
+| `inflate/scanlines-48k` | 723 µs | **629 µs** | 1.15x |
+| `png/encode-128x96` | 3,388 µs | **3,081 µs** | 1.10x |
+| `fuzzySearch/20k-no-match` | 999 µs | **918 µs** | 1.09x |
+| `barChart/3x24-stacked` | 27 µs | 38 µs | 0.71x |
+
+The last row is the price of a correctness fix, and it is listed here rather
+than buried: see "A chart's labels were measured wrong" below.
+
+**Two of the three optimizations this release were planned from the wrong
+premise, and measuring first is what caught it.** The notes carried over from
+v1.10.0 said QR's cost was rebuilding the symbol once per mask, and that
+`fuzzySearch`'s was the width of the Myers bit register. A CPU profile put
+`buildCanvas` at **1.5%** of QR's time and `_myers` at **4.6%** of the
+search's. Both recorded plans would have optimized almost nothing.
+
+### Changed — `medianCutPalette` (Phase 12)
+
+The split loop allocated three arrays and ran a comparator sort per split:
+73,344 items passed through `Array.prototype.sort` to produce 64 colours.
+
+- Every bucket is now a half-open range into one shared `Int32Array`, so a
+  split partitions in place — no slicing, no copying.
+- The weighted median comes from a **three-way partition** rather than a sort.
+  Three ways and not two because of the `rgb` space: there a coordinate is a
+  channel over 255, so an axis holds at most 256 distinct values and a group
+  of equal ones can run to thousands of colours. A two-way partition sends
+  that whole group to one side, which is quickselect's quadratic case —
+  measured as a hang, not a slowdown.
+- Colours that share the split axis are ordered by the box's **next-widest**
+  axis, then by index. This was the interesting part: ordering them
+  arbitrarily measured up to **10% worse** than the sort, ordering them by
+  index 3.6% worse, and ordering them by the next axis **0.94% better** than
+  the sort — across six images, both spaces and two palette sizes. The next
+  axis is the one that actually tells those colours apart; the sort's implicit
+  order was image order, which never described the colours at all.
+- `rgbToOklab` allocated an argument object and a result object per colour,
+  which is 24,576 short-lived objects for a 128x96 image and costs more than
+  the cube roots do. The conversion now has an internal entry point that
+  writes into a caller's array; the public shape calls it.
+
+Output: **byte-identical in the default `oklab` space** across every image
+tested, and in the `rgb` space equal or better everywhere but one synthetic
+gradient at 16 colours (+2.4%), with one case 6.4% better.
+
+Also fixed on the way through: the partition reported its two group
+boundaries packed into a single number, 21 bits each. A photograph can hold
+more than 2,097,152 distinct colours, and past that the boundaries came apart
+**silently** — no error, just a palette built from the wrong ranges. There is
+a test for it now, and it is the slow one in the suite because the grid has to
+be that big to cross the line.
+
+### Changed — QR mask selection (Phase 12)
+
+`penaltyScore` is 54% of encoding a symbol, and it ran eight times to pick a
+mask. What made it slow was not the arithmetic:
+
+- It took each line as a `get(i)` **callback**, so reading a module cost an
+  indirect call — for every module, of every line, of every mask. The grid is
+  now a flat `Uint8Array` and a line is a start offset and a stride, so a
+  module read is one typed-array lookup.
+- Rule 3's seven-slot run history was an array shifted with
+  `pop()`/`unshift()` on every run. It is seven locals now.
+- The symbol is also built once instead of once per mask, and each mask is
+  scored on a scratch copy — one typed-array memcpy, with the function-module
+  array shared rather than copied. This part was worth about 1.5%, which is
+  why it is listed last.
+
+Output: byte-identical across 244 cases — twelve payloads x four levels x
+four mask settings, all forty versions, and the rendered strings.
+
+### Changed — `fuzzySearch` (Phase 11)
+
+`Peq`, the table of pattern positions per character, was a
+`Map<string, number>`. The inner loop looked a character up once per text
+position with `peq.get(text[j])`, and `text[j]` **allocates a fresh
+one-character string** every time — 200,000 of them for a 20,000-entry search
+over ten-character words, each then hashed to probe the Map. It is now an
+`Int32Array` indexed by character code, with a `Map<number, number>` for the
+codes from 128 up, which are rare enough not to deserve a million array slots.
+
+Verified across 69,600 comparisons against v1.10.0 — random pools over Latin,
+Latin-1, Greek, CJK, surrogate pairs and the awkward case pairs (`İ`, `ß`),
+both case modes, four error budgets, and patterns on both sides of the 32-bit
+register — with zero differences.
+
+**Measured and rejected**, recorded in the source so it is not tried again:
+folding `A-Z` at the point of comparison instead of lowercasing each
+candidate. It looks like it saves 20,000 string allocations per search, but
+V8's `toLowerCase` returns the original string when nothing changes, so an
+already-lowercase candidate list never allocated. The extra scan to find out
+whether a candidate needed real Unicode case mapping, plus a branch per
+character in the prefilter, cost **27%** on the case where the prefilter
+rejects nearly everything.
+
+### Fixed
+
+- **A chart's labels were measured wrong.** `plots.ts` had its own SGR-only
+  regex and measured width with `.length`, on the reasoning that a chart only
+  ever sees the colour escapes its own `colorFn` emits and that `visibleLen`
+  was too slow to call per label. Both had stopped being true: labels, row
+  labels and `composePlots` blocks come from the caller and can hold anything,
+  and v1.9.4 gave `visibleLen` a printable-ASCII fast path. A CJK or emoji
+  label was being laid out at half the width it occupies, so the chart came
+  out misaligned. `heatmap` with the row labels `温度` and `湿度` now produces
+  rows of equal visible width. The cost is the `barChart` row in the table
+  above, and it is worth it.
+- **`decodeJPEG` could put NaN in a channel.** Its colour conversions clamped
+  with `Math.min(255, Math.max(0, Math.round(v)))`, which passes NaN straight
+  through: NaN is an ordinary `number`, and both comparisons against it are
+  false. A corrupt scan could then poison everything downstream. It now uses
+  the shared `clampByte`, which has been NaN-safe since v1.3.5.
+- **`clamp01(NaN)` returned NaN**, from the function whose only job is to keep
+  a value inside `[0, 1]`. Only NaN is special-cased: the infinities already
+  land on the right edge, and a blanket finite check would have quietly moved
+  `Infinity` from `1` to `0` — which the first attempt at this fix did, and
+  its own test caught.
+
+### Changed — less duplication
+
+| was | now |
+| --- | --- |
+| `clampByte` in `utils/helpers`, `utils/ansi`, `images/index`; `clamp255` in `images/jpeg`; `_clamp255` in `ascii/image` | one `clampByte`, in `utils/helpers` |
+| `clamp01` in `utils/math` and in `loaders/meters` | one `clamp01`, in `utils/math` |
+| an SGR regex in `charts/plots` and another inline in `json/index` | `stripAnsi` and `visibleLen`, from `utils/helpers` |
+
+Four of the five byte clamps were the same function written four ways; the
+fifth was the JPEG NaN bug above. `plots.ts` keeps its own `clamp01`, which is
+branches rather than `Math.min`/`Math.max` because it runs once per rendered
+cell — that one has a reason, and the reason is in the source next to it.
+
+`utils/helpers.ts` imports nothing, so none of this risks a cycle.
+
+### Still open
+
+- `deflate/scanlines-48k` is 8,065 µs and untouched this release — the next
+  place to look, and a profile should come before a plan.
+- `sixel/encode` is 8,517 µs, of which 3,497 is the palette. The remaining
+  ~5,000 is Sixel's own banding and is now the larger half.
+- Phase 9's reactive TUI framework and Phase 14's Cassowary solver remain the
+  only open roadmap items, and they pair.
+
+---
+
 ## [1.10.0] — Phases 10, 11 and 12 complete, fuzzy prefilter
 
 Minor release, and by a wide margin the largest so far: **Phases 10, 11 and 12

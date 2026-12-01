@@ -303,21 +303,30 @@ const MASK_FNS: readonly ((x: number, y: number) => boolean)[] = [
 ];
 
 interface Canvas {
-  grid: boolean[][];
+  /**
+   * `size * size` modules, 1 dark and 0 light, indexed `y * size + x`.
+   *
+   * Flat and typed rather than `boolean[][]`: scoring a symbol walks every
+   * module four times over, once per penalty rule, and does it eight times
+   * over to pick a mask. An array of arrays of booleans makes each of those
+   * reads two pointer hops into boxed storage.
+   */
+  grid: Uint8Array;
   /** Function modules are fixed patterns — never masked, never data. */
-  isFunction: boolean[][];
+  isFunction: Uint8Array;
   size: number;
 }
 
 const buildCanvas = (version: number, codewords: number[]): Canvas => {
   const size = version * 4 + 17;
-  const grid: boolean[][] = Array.from({ length: size }, () => new Array<boolean>(size).fill(false));
-  const isFunction: boolean[][] = Array.from({ length: size }, () => new Array<boolean>(size).fill(false));
+  const grid = new Uint8Array(size * size);
+  const isFunction = new Uint8Array(size * size);
 
   const setFn = (x: number, y: number, dark: boolean): void => {
     if (x < 0 || y < 0 || x >= size || y >= size) return;
-    (grid[y] as boolean[])[x] = dark;
-    (isFunction[y] as boolean[])[x] = true;
+    const at = y * size + x;
+    grid[at] = dark ? 1 : 0;
+    isFunction[at] = 1;
   };
 
   // Timing patterns go down FIRST. Row and column 6 run straight through the
@@ -395,9 +404,10 @@ const buildCanvas = (version: number, codewords: number[]): Canvas => {
         const x = right - j;
         const upward = ((right + 1) & 2) === 0;
         const y = upward ? size - 1 - vert : vert;
-        if (!(isFunction[y] as boolean[])[x] && bit < totalBits) {
+        const at = y * size + x;
+        if (isFunction[at] === 0 && bit < totalBits) {
           const byte = codewords[bit >>> 3] as number;
-          (grid[y] as boolean[])[x] = ((byte >>> (7 - (bit & 7))) & 1) === 1;
+          grid[at] = (byte >>> (7 - (bit & 7))) & 1;
           bit++;
         }
       }
@@ -409,12 +419,12 @@ const buildCanvas = (version: number, codewords: number[]): Canvas => {
 
 const applyMask = (canvas: Canvas, mask: number): void => {
   const fn = MASK_FNS[mask] as (x: number, y: number) => boolean;
-  for (let y = 0; y < canvas.size; y++) {
-    for (let x = 0; x < canvas.size; x++) {
-      if (!(canvas.isFunction[y] as boolean[])[x] && fn(x, y)) {
-        const row = canvas.grid[y] as boolean[];
-        row[x] = !row[x];
-      }
+  const { grid, isFunction, size } = canvas;
+  for (let y = 0; y < size; y++) {
+    const row = y * size;
+    for (let x = 0; x < size; x++) {
+      const at = row + x;
+      if (isFunction[at] === 0 && fn(x, y)) grid[at] = (grid[at] as number) ^ 1;
     }
   }
 };
@@ -428,91 +438,114 @@ const writeFormat = (canvas: Canvas, level: QRErrorLevel, mask: number): void =>
   const bits = (((data << 10) | rem) ^ 0x5412) >>> 0;
   const at = (i: number): boolean => ((bits >>> i) & 1) === 1;
 
-  for (let i = 0; i <= 5; i++) (grid[i] as boolean[])[8] = at(i);
-  (grid[7] as boolean[])[8] = at(6);
-  (grid[8] as boolean[])[8] = at(7);
-  (grid[8] as boolean[])[7] = at(8);
-  for (let i = 9; i < 15; i++) (grid[8] as boolean[])[14 - i] = at(i);
+  const put = (x: number, y: number, dark: boolean): void => {
+    grid[y * size + x] = dark ? 1 : 0;
+  };
+  for (let i = 0; i <= 5; i++) put(8, i, at(i));
+  put(8, 7, at(6));
+  put(8, 8, at(7));
+  put(7, 8, at(8));
+  for (let i = 9; i < 15; i++) put(14 - i, 8, at(i));
 
-  for (let i = 0; i < 8; i++) (grid[8] as boolean[])[size - 1 - i] = at(i);
-  for (let i = 8; i < 15; i++) (grid[size - 15 + i] as boolean[])[8] = at(i);
-  (grid[size - 8] as boolean[])[8] = true;
+  for (let i = 0; i < 8; i++) put(size - 1 - i, 8, at(i));
+  for (let i = 8; i < 15; i++) put(8, size - 15 + i, at(i));
+  put(8, size - 8, true);
 };
 
-// Finder-penalty bookkeeping (rule 3). A naive search for the 1:1:3:1:1
-// pattern misses that the quiet zone counts as light, so a pattern touching
-// the border must score as though light modules continued past the edge.
-const addRunHistory = (runLength: number, history: number[], size: number): void => {
-  if (history[0] === 0) runLength += size;
-  history.pop();
-  history.unshift(runLength);
-};
-
-const countFinderPatterns = (h: number[]): number => {
-  const n = h[1] as number;
-  const core = n > 0 && h[2] === n && h[3] === n * 3 && h[4] === n && h[5] === n;
-  return (core && (h[0] as number) >= n * 4 && (h[6] as number) >= n ? 1 : 0)
-    + (core && (h[6] as number) >= n * 4 && (h[0] as number) >= n ? 1 : 0);
-};
-
-const terminateRun = (
-  runColor: boolean,
-  runLength: number,
-  history: number[],
-  size: number,
-): number => {
-  let length = runLength;
-  if (runColor) {
-    addRunHistory(length, history, size);
-    length = 0;
-  }
-  addRunHistory(length + size, history, size);
-  return countFinderPatterns(history);
-};
-
-/** The standard's four penalty rules; the lowest total wins mask selection. */
-const penaltyScore = (grid: boolean[][], size: number): number => {
+/**
+ * The standard's four penalty rules; the lowest total wins mask selection.
+ *
+ * Every module is read by rules 1 and 3 twice — once along its row, once
+ * along its column — and again by rules 2 and 4, and the whole thing runs
+ * eight times to choose a mask. So the reads are flat typed-array lookups at
+ * a computed offset, and nothing in the per-module path is a function call:
+ * the previous version passed each line to the scanner as a `get(i)`
+ * callback, which cost an indirect call for every module of every mask.
+ */
+const penaltyScore = (grid: Uint8Array, size: number): number => {
   let score = 0;
 
-  // Rules 1 and 3 — long runs and finder-like patterns, by row then column.
-  const scanLine = (get: (i: number) => boolean): void => {
-    let runColor = false;
-    let runLength = 0;
-    const history = [0, 0, 0, 0, 0, 0, 0];
-    for (let i = 0; i < size; i++) {
-      if (get(i) === runColor) {
-        runLength++;
-        if (runLength === 5) score += PENALTY_N1;
-        else if (runLength > 5) score++;
-      } else {
-        addRunHistory(runLength, history, size);
-        if (!runColor) score += countFinderPatterns(history) * PENALTY_N3;
-        runColor = get(i);
-        runLength = 1;
-      }
-    }
-    score += terminateRun(runColor, runLength, history, size) * PENALTY_N3;
-  };
-  for (let y = 0; y < size; y++) scanLine((x) => (grid[y] as boolean[])[x] as boolean);
-  for (let x = 0; x < size; x++) scanLine((y) => (grid[y] as boolean[])[x] as boolean);
+  // ── Rules 1 and 3: long runs, and finder-like patterns ──
+  // `dir` 0 walks rows, `dir` 1 walks columns; the only difference is the
+  // stride, so one body does both.
+  for (let dir = 0; dir < 2; dir++) {
+    const step = dir === 0 ? 1 : size;
+    for (let line = 0; line < size; line++) {
+      const start = dir === 0 ? line * size : line;
 
-  // Rule 2 — same-colour 2x2 blocks.
+      // The finder window: seven run lengths, newest first. Seven locals,
+      // because the array this replaced shifted all seven on every run.
+      let h0 = 0;
+      let h1 = 0;
+      let h2 = 0;
+      let h3 = 0;
+      let h4 = 0;
+      let h5 = 0;
+      let h6 = 0;
+      /**
+       * Record a finished run. Called once per run, not once per module, so a
+       * closure here costs nothing measurable.
+       *
+       * A run at the start of a line is lengthened by the symbol's size: the
+       * quiet zone counts as light, so a pattern touching the border has to
+       * score as though light modules continued past the edge. `h0 === 0`
+       * only holds before the first run of the line.
+       */
+      const push = (run: number): void => {
+        const value = h0 === 0 ? run + size : run;
+        h6 = h5; h5 = h4; h4 = h3; h3 = h2; h2 = h1; h1 = h0; h0 = value;
+      };
+      /** The 1:1:3:1:1 finder shape, with four modules of light on a side. */
+      const finders = (): number => {
+        const n = h1;
+        const core = n > 0 && h2 === n && h3 === n * 3 && h4 === n && h5 === n;
+        return (core && h0 >= n * 4 && h6 >= n ? 1 : 0)
+          + (core && h6 >= n * 4 && h0 >= n ? 1 : 0);
+      };
+
+      let runColor = 0;
+      let runLength = 0;
+      for (let i = 0, at = start; i < size; i++, at += step) {
+        const cell = grid[at] as number;
+        if (cell === runColor) {
+          runLength++;
+          if (runLength === 5) score += PENALTY_N1;
+          else if (runLength > 5) score++;
+        } else {
+          push(runLength);
+          if (runColor === 0) score += finders() * PENALTY_N3;
+          runColor = cell;
+          runLength = 1;
+        }
+      }
+      // Close the line against the trailing quiet zone. A line ending dark
+      // pushes its run first, then the light zone on its own.
+      if (runColor === 1) {
+        push(runLength);
+        runLength = 0;
+      }
+      push(runLength + size);
+      score += finders() * PENALTY_N3;
+    }
+  }
+
+  // ── Rule 2: same-colour 2x2 blocks ──
   for (let y = 0; y < size - 1; y++) {
+    const row = y * size;
+    const below = row + size;
     for (let x = 0; x < size - 1; x++) {
-      const c = (grid[y] as boolean[])[x];
+      const c = grid[row + x] as number;
       if (
-        c === (grid[y] as boolean[])[x + 1]
-        && c === (grid[y + 1] as boolean[])[x]
-        && c === (grid[y + 1] as boolean[])[x + 1]
+        c === grid[row + x + 1]
+        && c === grid[below + x]
+        && c === grid[below + x + 1]
       ) score += PENALTY_N2;
     }
   }
 
-  // Rule 4 — how far the dark ratio sits from 50%, in 5% steps.
+  // ── Rule 4: how far the dark ratio sits from 50%, in 5% steps ──
   let dark = 0;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) if ((grid[y] as boolean[])[x]) dark++;
-  }
+  for (let i = 0; i < grid.length; i++) dark += grid[i] as number;
   const total = size * size;
   score += (Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * PENALTY_N4;
 
@@ -583,25 +616,48 @@ export const encodeQR = (text: string, opts: QROptions = {}): QRCode => {
     throw new RangeError(`ANSIMAX_QR_MASK: mask ${opts.mask} is outside 0-7`);
   }
 
-  let best: { grid: boolean[][]; size: number; mask: number } | null = null;
+  // The symbol is built once, not once per mask: rebuilding meant redrawing
+  // the finders, separators, timing and alignment patterns and re-threading
+  // every data bit through the zigzag, eight times, to throw seven away.
+  // Each mask is then scored on a scratch copy, which is one typed-array
+  // memcpy — and the function modules are the same for all eight, so that
+  // array is shared rather than copied.
+  const canvas = buildCanvas(version, codewords);
+  const trial: Canvas = {
+    grid: new Uint8Array(canvas.grid.length),
+    isFunction: canvas.isFunction,
+    size: canvas.size,
+  };
+  let bestMask = masks[0] as number;
   let bestScore = Number.POSITIVE_INFINITY;
   for (const mask of masks) {
-    const canvas = buildCanvas(version, codewords);
-    applyMask(canvas, mask);
-    writeFormat(canvas, level, mask);
-    const score = penaltyScore(canvas.grid, canvas.size);
+    trial.grid.set(canvas.grid);
+    applyMask(trial, mask);
+    writeFormat(trial, level, mask);
+    const score = penaltyScore(trial.grid, trial.size);
     if (score < bestScore) {
       bestScore = score;
-      best = { grid: canvas.grid, size: canvas.size, mask };
+      bestMask = mask;
     }
   }
+  applyMask(canvas, bestMask);
+  writeFormat(canvas, level, bestMask);
 
-  const chosen = best as { grid: boolean[][]; size: number; mask: number };
+  // The flat grid is an implementation detail; `modules` is the row-per-array
+  // shape callers index as `modules[y][x]`. Unpacked once, at the end.
+  const modules: boolean[][] = new Array<boolean[]>(canvas.size);
+  for (let y = 0; y < canvas.size; y++) {
+    const row = new Array<boolean>(canvas.size);
+    const at = y * canvas.size;
+    for (let x = 0; x < canvas.size; x++) row[x] = canvas.grid[at + x] === 1;
+    modules[y] = row;
+  }
+
   return {
-    modules: chosen.grid,
-    size: chosen.size,
+    modules,
+    size: canvas.size,
     version,
-    mask: chosen.mask,
+    mask: bestMask,
     level,
     mode,
   };

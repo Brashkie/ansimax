@@ -50,6 +50,18 @@ describe('clamp / clamp01 (v1.4.6)', () => {
     expect(clamp(15, 10, 0)).toBe(10);
   });
 
+  it('clamp01 returns 0 for NaN, and keeps the infinities on the right edge', () => {
+    // A function whose job is to keep a value inside [0, 1] must not hand back
+    // one that is outside it. `Math.min(1, Math.max(0, NaN))` is NaN.
+    expect(clamp01(Number.NaN)).toBe(0);
+    expect(clamp01(Number('abc'))).toBe(0);
+    // The infinities are not special-cased: they already land on the right
+    // edge, and treating them as "non-finite, so 0" would move Infinity to
+    // the wrong one.
+    expect(clamp01(Number.POSITIVE_INFINITY)).toBe(1);
+    expect(clamp01(Number.NEGATIVE_INFINITY)).toBe(0);
+  });
+
   it('clamp01 clamps to unit interval', () => {
     expect(clamp01(1.5)).toBe(1);
     expect(clamp01(-0.5)).toBe(0);

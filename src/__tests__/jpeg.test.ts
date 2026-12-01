@@ -857,3 +857,46 @@ describe('decodeJPEG — a 0xFF with nothing after it', () => {
     expect(image.pixels.flat()).toHaveLength(64);
   });
 });
+
+describe('decodeJPEG — channel clamping', () => {
+  it('never produces a non-finite channel, whatever the scan holds', () => {
+    // The colour conversions used to clamp with `Math.min(255, Math.max(0,
+    // Math.round(v)))`, which passes NaN straight through: NaN is an ordinary
+    // number, and both comparisons against it are false. A corrupt scan could
+    // then put NaN in a channel and poison everything downstream.
+    const sources = [SOLID_8X8, GREY_8X8, HALVES_420, GRADIENT_422, RESTARTS, JPEG_CMYK];
+    let decoded = 0;
+    for (const b64 of sources) {
+      const file = bytes(b64);
+      // The original, then every single-byte mutation of a slice of the scan.
+      const variants: Uint8Array[] = [file];
+      for (let at = file.length - 12; at < file.length - 2; at++) {
+        for (const value of [0x00, 0x7f, 0xfe]) {
+          const corrupt = file.slice();
+          corrupt[at] = value;
+          variants.push(corrupt);
+        }
+      }
+      for (const variant of variants) {
+        let image: ReturnType<typeof decodeJPEG>;
+        try {
+          image = decodeJPEG(variant);
+        } catch {
+          continue; // a rejected file is a fine outcome; a NaN channel is not
+        }
+        decoded++;
+        for (const row of image.pixels) {
+          for (const p of row) {
+            if (p === null) continue;
+            for (const channel of [p.r, p.g, p.b]) {
+              expect(Number.isInteger(channel)).toBe(true);
+              expect(channel).toBeGreaterThanOrEqual(0);
+              expect(channel).toBeLessThanOrEqual(255);
+            }
+          }
+        }
+      }
+    }
+    expect(decoded).toBeGreaterThan(6);
+  }, 60_000);
+});

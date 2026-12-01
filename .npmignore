@@ -117,3 +117,5 @@ Desktop.ini
 *.tgz
 __snapshots__/
 .test-output/
+
+COMMIT_MSG.txt

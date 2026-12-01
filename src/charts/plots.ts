@@ -12,6 +12,7 @@
 
 import { cellAspectRatio } from '../utils/capabilities.js';
 import { minMax } from '../utils/math.js';
+import { stripAnsi, visibleLen } from '../utils/helpers.js';
 
 /** Paints a cell's text; receives the normalized value that produced it. */
 export type ChartColorFn = (text: string, fraction: number) => string;
@@ -35,14 +36,20 @@ const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFi
 const clamp01 = (n: number): number => (n < 0 ? 0 : n > 1 ? 1 : n);
 const identity: ChartColorFn = (text) => text;
 
-// Charts measure and truncate their own labels. SGR escapes are the only ones
-// that reach a chart (they are what colorFn emits), so a local regex is enough
-// and keeps this module from depending on the helpers module's width machinery.
-const SGR_RE = /\x1b\[[0-9;]*m/g;
-/** The text with SGR colour escapes removed. */
-const stripSgr = (s: string): string => s.replace(SGR_RE, '');
-/** Visible width, ignoring ANSI escapes. */
-const plainWidth = (s: string): number => stripSgr(s).length;
+/**
+ * How wide a label is on screen.
+ *
+ * This was a local SGR-only regex plus `.length`, on the reasoning that a
+ * chart only ever sees the colour escapes its own `colorFn` emits, and that
+ * `visibleLen` was too slow to call per label. Both have stopped being true:
+ * labels, row labels and `composePlots` blocks come from the caller and can
+ * hold anything, and v1.9.4 gave `visibleLen` a printable-ASCII fast path, so
+ * the common label costs a scan rather than grapheme segmentation.
+ *
+ * The old version measured UTF-16 units, so a CJK or emoji label was laid out
+ * at half the width it occupies and the chart came out misaligned.
+ */
+const plainWidth = (s: string): number => visibleLen(s);
 
 /** Normalize a size option to a positive integer with a fallback. */
 const dim = (value: number | undefined, fallback: number): number => {
@@ -268,7 +275,7 @@ export const barChart = (
       const raw = opts.labels[i] ?? '';
       // Truncate on the visible text so an escape sequence is never cut in
       // half, then centre what is left over the group it belongs to.
-      const label = plainWidth(raw) <= perGroup ? raw : [...stripSgr(raw)].slice(0, perGroup).join('');
+      const label = plainWidth(raw) <= perGroup ? raw : [...stripAnsi(raw)].slice(0, perGroup).join('');
       const pad = Math.max(0, perGroup - plainWidth(label));
       const left = pad >> 1;
       line += ' '.repeat(left) + label + ' '.repeat(pad - left);

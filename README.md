@@ -12,7 +12,7 @@ _Colors • Gradients • Animations • ASCII Art • Pixel Art • Trees • C
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
 [![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4020%20passing-brightgreen.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/tests-4023%20passing-brightgreen.svg?style=flat-square)](#testing)
 [![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
 [![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
 [![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
@@ -117,7 +117,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,020 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,023 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -1603,7 +1603,7 @@ yet, so this is deliberately not rushed).
 ## 🧪 Testing
 
 ```bash
-npm test              # Run all 4,020 tests
+npm test              # Run all 4,023 tests
 npm run test:watch    # Watch mode
 npm run test:coverage # Coverage report
 ```
@@ -1616,7 +1616,7 @@ Coverage (as of v1.10.0):
 | **Branches** | ~95% |
 | **Functions** | ~99% |
 | **Lines** | ~99% |
-| **Total tests** | **4,020** |
+| **Total tests** | **4,023** |
 | **Test suites** | 44 |
 | **CI matrix** | Node 18, 20, 22 |
 | **Platforms tested** | Linux, macOS, Windows |
@@ -1739,12 +1739,54 @@ ansimax/
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Zero-dependency benchmark harness + baseline
 ├── examples/           24 examples (TS) + 2 (JS — ESM & CJS)
-└── src/__tests__/      44 test suites, 4,020 tests
+└── src/__tests__/      44 test suites, 4,023 tests
 ```
 
 ---
 
 ## 📝 Changelog
+
+### v1.10.1 — Phases 11 and 12 faster, five clamps become one
+
+- ⚡ **`medianCutPalette` 3.59x** — every bucket is a range into one shared
+  `Int32Array`, the weighted median comes from a three-way partition instead
+  of a comparator sort, and the Oklab conversion stopped allocating two
+  objects per colour. Byte-identical output in the default `oklab` space
+- ⚡ **QR 2.69x–2.84x** — `penaltyScore` took each line as a `get(i)`
+  callback, so reading a module cost an indirect call for every module of
+  every mask. Flat `Uint8Array` grid, seven locals instead of a shifted array
+  for rule 3's run history, and the symbol built once rather than once per
+  mask. Byte-identical across 244 cases
+- ⚡ **`fuzzySearch` up to 1.81x** — the pattern table was a
+  `Map<string, number>`, and `peq.get(text[j])` allocated a fresh
+  one-character string per text position: 200,000 per search over a
+  20,000-entry pool. Now an `Int32Array` indexed by character code. Verified
+  over 69,600 comparisons with zero differences
+- 🎯 **Two of the three plans were wrong, and measuring first caught it** —
+  the notes from v1.10.0 said QR's cost was rebuilding the symbol per mask and
+  that `fuzzySearch`'s was the Myers register width. A CPU profile put
+  `buildCanvas` at 1.5% of QR's time and `_myers` at 4.6% of the search's
+- 🐛 **A chart's labels were measured wrong** — `plots.ts` stripped only
+  colour escapes and measured width with `.length`, so a CJK or emoji label
+  was laid out at half the width it occupies and the chart came out
+  misaligned. `heatmap` with `温度` and `湿度` row labels now produces rows of
+  equal visible width. It costs `barChart` 27 → 38 µs, which is listed in the
+  changelog rather than buried
+- 🐛 **`decodeJPEG` could put NaN in a channel** — its clamp was
+  `Math.min(255, Math.max(0, Math.round(v)))`, and both comparisons against
+  NaN are false, so a corrupt scan poisoned everything downstream
+- 🐛 **`clamp01(NaN)` returned NaN**, from the function whose only job is to
+  keep a value inside `[0, 1]`. Only NaN is special-cased — a blanket finite
+  check would have moved `Infinity` from `1` to `0`, which the first attempt
+  did and its own test caught
+- 🐛 **A palette silently broke past 2,097,152 distinct colours** — the split
+  packed its two group boundaries into one number, 21 bits each. No error,
+  just the wrong ranges
+- 🧹 **Five byte clamps become one, three SGR regexes become none** — four of
+  the five were the same function written four ways and the fifth was the JPEG
+  bug above; the chart and JSON modules now use the library's own `stripAnsi`
+  and `visibleLen`
+- 🧪 **4,023 tests**, 100% coverage, lint at zero warnings
 
 ### v1.10.0 — Phases 10, 11 and 12 complete, fuzzy prefilter
 
@@ -3262,7 +3304,7 @@ A massive robustness pass across every module, plus a new `trees` module. **100%
 - 🎞️ **Frames** — ref-counted cursor, crash-safe restore, `repeat: 0` = infinite, fps cap at 60, drift correction
 - 🧱 **Components** — `menu([])` returns `MENU_CANCELLED` (no throw), defensive numeric inputs everywhere
 - 🛠️ **Utils** — `setTitle`, `link` (OSC 8 hyperlinks), `bell`, `safeJson` (BigInt + circular), `once`, `escapeRegex`, `padBoth`, `nextTick`, `memoize` with custom keyFn, `debounce` with `maxWait`, throttled `onResize`
-- 🧪 **Tests** — 4,020 tests across 44 suites, all green, 100% coverage
+- 🧪 **Tests** — 4,023 tests across 44 suites, all green, 100% coverage
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete version history with per-module breakdowns.
 

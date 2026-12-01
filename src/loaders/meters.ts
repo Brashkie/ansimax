@@ -12,6 +12,7 @@
 // ─────────────────────────────────────────────
 
 import { write } from '../utils/ansi.js';
+import { clamp01 } from '../utils/math.js';
 
 // ─────────────────────────────────────────────
 //  Unit formatting
@@ -523,8 +524,6 @@ export const createProgressGroup = (opts: ProgressGroupOptions = {}): ProgressGr
   const items: GroupItem[] = [];
   const index = new Map<string, GroupItem>();
   const region = createLiveRegion(opts.out ? { out: opts.out } : {});
-
-  const clamp01 = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0);
 
   const composeLine = (item: GroupItem): string => {
     const filled = Math.round(item.value * width);

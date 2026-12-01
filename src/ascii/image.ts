@@ -8,7 +8,7 @@
 
 import { fgRgb, bgRgb, reset } from '../utils/ansi.js';
 import { isNoColor } from '../colors/index.js';
-import { nearestPerceptual, rgbToOklab } from '../utils/helpers.js';
+import { clampByte, nearestPerceptual, rgbToOklabInto } from '../utils/helpers.js';
 import type { RGB } from '../utils/helpers.js';
 import type { Pixel, PixelGrid } from '../images/index.js';
 import type { FromImageOptions } from './types.js';
@@ -307,13 +307,6 @@ const _pixelToRgb = (p: Pixel): RGB =>
   p == null ? { r: 0, g: 0, b: 0 } : { r: p.r, g: p.g, b: p.b };
 
 // NaN is a perfectly ordinary `number`, and it passes straight through a
-// comparison-only clamp: `NaN < 0` and `NaN > 255` are both false, so the
-// value would come out as NaN and poison whatever consumes it.
-const _clamp255 = (v: number): number => {
-  if (!Number.isFinite(v)) return 0;
-  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
-};
-
 // Nearest palette index by squared RGB (L2) distance.
 const _nearestRgb = (c: RGB, palette: RGB[]): number => {
   let best = 0;
@@ -398,7 +391,7 @@ export const ditherColor = (
       const old = row[x] as RGB;
       const idx = usePerceptual ? nearestPerceptual(old, palette) : _nearestRgb(old, palette);
       const chosen = palette[idx] as RGB;
-      outRow[x] = { r: _clamp255(chosen.r), g: _clamp255(chosen.g), b: _clamp255(chosen.b) };
+      outRow[x] = { r: clampByte(chosen.r), g: clampByte(chosen.g), b: clampByte(chosen.b) };
       const er = old.r - chosen.r;
       const eg = old.g - chosen.g;
       const eb = old.b - chosen.b;
@@ -686,13 +679,24 @@ export interface MedianCutOptions {
 }
 
 interface ColorBucket {
-  /** Indices into the unique-colour arrays. */
-  items: number[];
+  /**
+   * Half-open range `[start, end)` into the shared order array. Every bucket
+   * is a window on one Int32Array rather than an array of its own, so a split
+   * is a partition in place: no slicing, no copying, nothing to collect.
+   */
+  start: number;
+  end: number;
   /** Total pixel count, so a split favours the box carrying more image. */
   weight: number;
   /** Longest axis and its extent, cached from the last split. */
   axis: 0 | 1 | 2;
   spread: number;
+  /**
+   * Next-longest axis, used to order colours that share the longest one.
+   * Needed because the `rgb` space has only 256 values per axis, so the
+   * weighted median routinely lands inside a group of equal ones.
+   */
+  second: 0 | 1 | 2;
 }
 
 /**
@@ -732,14 +736,13 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
       // Clamp before packing: a channel outside 0..255, or NaN, would make
       // the bit-packed key collide with an unrelated colour and come back
       // out as one.
-      const key = (_clamp255(c.r) << 16) | (_clamp255(c.g) << 8) | _clamp255(c.b);
+      const key = (clampByte(c.r) << 16) | (clampByte(c.g) << 8) | clampByte(c.b);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
   if (counts.size === 0) return [];
 
-  const keys = [...counts.keys()];
-  const n = keys.length;
+  const n = counts.size;
   const r = new Float64Array(n);
   const g = new Float64Array(n);
   const b = new Float64Array(n);
@@ -748,35 +751,44 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
   const c0 = new Float64Array(n);
   const c1 = new Float64Array(n);
   const c2 = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const key = keys[i] as number;
-    const rr = (key >> 16) & 0xff;
-    const gg = (key >> 8) & 0xff;
-    const bb = key & 0xff;
-    r[i] = rr; g[i] = gg; b[i] = bb;
-    w[i] = counts.get(key) as number;
-    if (perceptual) {
-      const o = rgbToOklab({ r: rr, g: gg, b: bb });
-      c0[i] = o.L; c1[i] = o.a; c2[i] = o.b;
-    } else {
-      // Scale RGB to Oklab's rough magnitude so one `spread` threshold fits both.
-      c0[i] = rr / 255; c1[i] = gg / 255; c2[i] = bb / 255;
+  // One scratch triple for the whole loop. `rgbToOklabInto` writes into it,
+  // where `rgbToOklab` would allocate an argument and a result per colour —
+  // 24,576 short-lived objects for a 128x96 image, which cost more than the
+  // cube roots they carry.
+  const lab = new Float64Array(3);
+  {
+    // Walking the Map's entries gives the count with the key, instead of
+    // looking each one up again.
+    let i = 0;
+    for (const [key, count] of counts) {
+      const rr = (key >> 16) & 0xff;
+      const gg = (key >> 8) & 0xff;
+      const bb = key & 0xff;
+      r[i] = rr; g[i] = gg; b[i] = bb;
+      w[i] = count;
+      if (perceptual) {
+        rgbToOklabInto(rr, gg, bb, lab, 0);
+        c0[i] = lab[0] as number; c1[i] = lab[1] as number; c2[i] = lab[2] as number;
+      } else {
+        // Scale RGB to Oklab's rough magnitude so one `spread` threshold fits both.
+        c0[i] = rr / 255; c1[i] = gg / 255; c2[i] = bb / 255;
+      }
+      i++;
     }
   }
   const coord = [c0, c1, c2] as const;
 
+  // Every bucket is a window on this one array, and a split partitions the
+  // window in place. The indices start in Map order, which is the order the
+  // colours were first met in the image.
+  const order = new Int32Array(n);
+  for (let i = 0; i < n; i++) order[i] = i;
+
   /**
-   * Widest axis, its extent, and the box's total weight — in one pass over
-   * the items rather than four.
-   *
-   * Measured next step, not taken here: holding every bucket as a range in
-   * one shared Int32Array and splitting with a weighted quickselect would
-   * drop the per-split allocation and sort (16.4 ms for a 128x96 image at 64
-   * colours today, most of it the sorts). It is left alone because the cut
-   * point has to come out identical to the sort-based weighted median, and
-   * that needs verifying against the current output before it is trusted.
+   * Widest axis, its extent, and the box's total weight for one range — in a
+   * single pass over it rather than four.
    */
-  const makeBucket = (items: number[]): ColorBucket => {
+  const makeBucket = (rangeStart: number, rangeEnd: number): ColorBucket => {
     let weight = 0;
     let lo0 = Number.POSITIVE_INFINITY;
     let hi0 = Number.NEGATIVE_INFINITY;
@@ -784,8 +796,8 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
     let hi1 = Number.NEGATIVE_INFINITY;
     let lo2 = Number.POSITIVE_INFINITY;
     let hi2 = Number.NEGATIVE_INFINITY;
-    for (let k = 0; k < items.length; k++) {
-      const i = items[k] as number;
+    for (let k = rangeStart; k < rangeEnd; k++) {
+      const i = order[k] as number;
       weight += w[i] as number;
       const v0 = c0[i] as number;
       const v1 = c1[i] as number;
@@ -804,10 +816,144 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
     let spread = d0;
     if (d1 > spread) { spread = d1; axis = 1; }
     if (d2 > spread) { spread = d2; axis = 2; }
-    return { items, weight, axis, spread };
+    const d = [d0, d1, d2] as const;
+    let second: 0 | 1 | 2 = axis === 0 ? 1 : 0;
+    for (const a of [0, 1, 2] as const) {
+      if (a !== axis && (d[a] as number) > (d[second] as number)) second = a;
+    }
+    return { start: rangeStart, end: rangeEnd, weight, axis, spread, second };
   };
 
-  const buckets: ColorBucket[] = [makeBucket([...Array(n).keys()])];
+  /**
+   * Three-way partition of `order[lo..hi]` by one coordinate, leaving
+   *
+   *     [lo, eqStart)      coordinate below the pivot
+   *     [eqStart, eqEnd)   coordinate equal to it
+   *     [eqEnd, hi]        coordinate above it
+   *
+   * and reporting the two boundaries through `eqStart` and `eqEnd` rather
+   * than a returned pair, so nothing is allocated per call. (Packing them
+   * into one number would have been neater and wrong: a photograph can hold
+   * more than two million distinct colours, which is more than half a double
+   * has room for.)
+   *
+   * Three ways, not two, because of the `rgb` space: there a coordinate is a
+   * channel over 255, so an axis holds at most 256 distinct values and a
+   * group of equal ones can run to thousands of colours. A two-way partition
+   * sends that whole group to one side, which is quickselect's quadratic
+   * case — measured as a hang, not a slowdown. Separating the equal group
+   * means every item is placed once per level and the range always shrinks.
+   */
+  let eqStart = 0;
+  let eqEnd = 0;
+  const partition3 = (arr: Float64Array, lo: number, hi: number): void => {
+    // Median of the two ends and the middle: three reads that keep a range
+    // arriving already sorted — colours come in image order, which often is —
+    // off the worst case.
+    const mid = (lo + hi) >> 1;
+    const a = arr[order[lo] as number] as number;
+    const bMid = arr[order[mid] as number] as number;
+    const cHi = arr[order[hi] as number] as number;
+    // The median of the three, spelled out: each branch names the ordering it
+    // has established, which is the only way this stays checkable by eye.
+    let pivot: number;
+    if (a < bMid) {
+      if (bMid < cHi) pivot = bMid;       // a   < bMid < cHi
+      else if (a < cHi) pivot = cHi;      // a   < cHi <= bMid
+      else pivot = a;                     // cHi <= a   < bMid
+    } else {
+      if (a < cHi) pivot = a;             // bMid <= a   < cHi
+      else if (bMid < cHi) pivot = cHi;   // bMid < cHi <= a
+      else pivot = bMid;                  // cHi  <= bMid <= a
+    }
+
+    let lt = lo;   // everything before lt is below the pivot
+    let k = lo;    // the item under inspection
+    let gt = hi;   // everything after gt is above it
+    while (k <= gt) {
+      const item = order[k] as number;
+      const v = arr[item] as number;
+      if (v < pivot) {
+        order[k] = order[lt] as number;
+        order[lt] = item;
+        lt++;
+        k++;
+      } else if (v > pivot) {
+        order[k] = order[gt] as number;
+        order[gt] = item;
+        gt--;
+      } else {
+        k++;
+      }
+    }
+    eqStart = lt;
+    eqEnd = gt + 1;
+  };
+
+  /**
+   * Where to cut `order[lo..hi]` so the left side carries `want` of the
+   * weight: the weighted median, by `axes[depth]`, then by the axis after it
+   * where that one ties, and finally by the colour's own index.
+   *
+   * The fallback chain is the whole point. Ordering by one axis leaves the
+   * colours that share its value unordered, and in the `rgb` space — 256
+   * values per axis — the cut lands inside such a group most of the time.
+   * Splitting it arbitrarily measured up to 10% worse than the sort this
+   * replaced; splitting it by the box's **next-widest** axis measured 0.94%
+   * *better* than that sort across six images, both spaces and two palette
+   * sizes, because the next axis is the one that actually tells those colours
+   * apart. Index order is the last resort, there to make the result the same
+   * from one run to the next rather than to describe the colours.
+   */
+  const selectCut = (
+    lo: number, hi: number, want: number, axes: readonly Float64Array[], depth: number,
+  ): number => {
+    if (lo >= hi) return lo + 1; // one colour left, and it tips the scale
+    if (depth >= axes.length) {
+      // Nothing left to distinguish them by. An Int32Array sort with no
+      // comparator is a numeric sort, so this is ascending index.
+      const group = order.subarray(lo, hi + 1);
+      group.sort();
+      let acc = 0;
+      let k = 0;
+      while (k < group.length) {
+        acc += w[group[k] as number] as number;
+        k++;
+        if (acc >= want) break;
+      }
+      return lo + k;
+    }
+
+    const arr = axes[depth] as Float64Array;
+    let a = lo;
+    let b = hi;
+    let left = want;
+    while (a < b) {
+      partition3(arr, a, b);
+      // Copy them out: the recursive call below partitions again and would
+      // otherwise overwrite the boundaries this frame is still reading.
+      const groupStart = eqStart;
+      const groupEnd = eqEnd;
+
+      let below = 0;
+      for (let k = a; k < groupStart; k++) below += w[order[k] as number] as number;
+      if (below >= left) {
+        b = groupStart - 1;
+        continue;
+      }
+      left -= below;
+
+      let equal = 0;
+      for (let k = groupStart; k < groupEnd; k++) equal += w[order[k] as number] as number;
+      if (equal >= left) return selectCut(groupStart, groupEnd - 1, left, axes, depth + 1);
+      left -= equal;
+      a = groupEnd;
+    }
+    return a + 1;
+  };
+
+  const buckets: ColorBucket[] = [makeBucket(0, n)];
+
 
   while (buckets.length < maxColors) {
     // Split the box that costs the most to leave merged: spread times the
@@ -816,7 +962,7 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
     let worst = 0;
     for (let i = 0; i < buckets.length; i++) {
       const bk = buckets[i] as ColorBucket;
-      if (bk.items.length < 2 || bk.spread <= 0) continue;
+      if (bk.end - bk.start < 2 || bk.spread <= 0) continue;
       const cost = bk.spread * bk.weight;
       if (cost > worst) { worst = cost; pick = i; }
     }
@@ -824,18 +970,16 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
 
     const bk = buckets[pick] as ColorBucket;
     const arr = coord[bk.axis] as Float64Array;
-    const sorted = bk.items.slice().sort((x, y) => (arr[x] as number) - (arr[y] as number));
-    // Weighted median: the cut lands where half the *pixels* are, not half
-    // the distinct colours, so a flat background cannot drag the split.
-    const half = bk.weight / 2;
-    let acc = 0;
-    let cut = 0;
-    while (cut < sorted.length - 1) {
-      acc += w[sorted[cut] as number] as number;
-      cut++;
-      if (acc >= half) break;
-    }
-    buckets.splice(pick, 1, makeBucket(sorted.slice(0, cut)), makeBucket(sorted.slice(cut)));
+
+    // The cut lands where half the *pixels* are, not half the distinct
+    // colours, so a flat background cannot drag the split. Clamping keeps the
+    // right side non-empty: the bucket count then always grows and the loop
+    // always terminates.
+    const cut = Math.max(bk.start + 1, Math.min(
+      selectCut(bk.start, bk.end - 1, bk.weight / 2, [arr, coord[bk.second]], 0),
+      bk.end - 1,
+    ));
+    buckets.splice(pick, 1, makeBucket(bk.start, cut), makeBucket(cut, bk.end));
   }
 
   return buckets.map((bk) => {
@@ -843,7 +987,8 @@ export const medianCutPalette = (pixels: PixelGrid, opts: MedianCutOptions = {})
     let sg = 0;
     let sb = 0;
     let sw = 0;
-    for (const i of bk.items) {
+    for (let k = bk.start; k < bk.end; k++) {
+      const i = order[k] as number;
       const weight = w[i] as number;
       sr += (r[i] as number) * weight;
       sg += (g[i] as number) * weight;

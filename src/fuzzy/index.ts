@@ -49,7 +49,7 @@ export const fuzzyDistance = (pattern: string, text: string): number => {
 const _distanceWith = (
   pattern: string,
   text: string,
-  peq: Map<string, number>,
+  peq: Peq,
 ): number => {
   const m = pattern.length;
   if (m === 0) return 0;
@@ -63,16 +63,40 @@ const _distanceWith = (
 // Peq[c] = bitmask of pattern positions holding character c. Depends only on
 // the pattern, so a repeated search (fuzzySearch over N candidates) builds it
 // once instead of N times — see _distanceWith.
-const _buildPeq = (pattern: string): Map<string, number> => {
-  const peq = new Map<string, number>();
+/**
+ * Pattern positions per character, as a bitmask.
+ *
+ * Keyed by character **code**, not by a one-character string. The inner loop
+ * looks a character up once per text position, and `text[j]` allocates a
+ * fresh one-character string every time — 200,000 of them for a 20,000-entry
+ * search over ten-character words, each then hashed to probe a Map.
+ */
+interface Peq {
+  /** Bitmask per ASCII code, indexed directly by the code. */
+  ascii: Int32Array;
+  /** Codes from 128 up: rare enough not to deserve 1,114,112 array slots. */
+  wide: Map<number, number> | null;
+}
+
+const _buildPeq = (pattern: string): Peq => {
+  const ascii = new Int32Array(128);
+  let wide: Map<number, number> | null = null;
   for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i] as string;
-    peq.set(ch, (peq.get(ch) ?? 0) | (1 << i));
+    const code = pattern.charCodeAt(i);
+    const bit = 1 << i;
+    if (code < 128) ascii[code] = (ascii[code] as number) | bit;
+    else {
+      wide ??= new Map<number, number>();
+      wide.set(code, (wide.get(code) ?? 0) | bit);
+    }
   }
-  return peq;
+  return { ascii, wide };
 };
 
-const _myers = (pattern: string, text: string, peq: Map<string, number>): number => {
+
+
+const _myers = (pattern: string, text: string, peq: Peq): number => {
+  const { ascii, wide } = peq;
   const m = pattern.length;
   const highBit = 1 << (m - 1);
   let pv = ~0;        // vertical positive deltas — all 1s initially
@@ -80,7 +104,10 @@ const _myers = (pattern: string, text: string, peq: Map<string, number>): number
   let score = m;      // D[m][0] = m
   let best = m;
   for (let j = 0; j < text.length; j++) {
-    const eq = peq.get(text[j] as string) ?? 0;
+    const code = text.charCodeAt(j);
+    const eq = code < 128
+      ? (ascii[code] as number)
+      : (wide === null ? 0 : (wide.get(code) ?? 0));
     const xv = eq | mv;
     const xh = ((((eq & pv) + pv) ^ pv) | eq) >>> 0;
     let ph = (mv | ~(xh | pv)) >>> 0;
@@ -298,6 +325,13 @@ export const fuzzySearch = <T>(
   // Candidate length is carried alongside each hit because the comparator
   // below needs it: deriving it there re-ran `key(value)` on every single
   // comparison, i.e. O(n log n) times instead of once per candidate.
+  // Measured and rejected: folding A-Z at the point of comparison instead of
+  // lowercasing each candidate. It looks like it should save 20,000 string
+  // allocations per search, but V8's `toLowerCase` returns the original
+  // string when nothing changes, so an already-lowercase candidate list was
+  // never allocating. The extra scan to find out whether a candidate needed
+  // real case mapping, plus a branch per character in the prefilter, cost
+  // 27% on the case where the prefilter rejects nearly everything.
   const hits: FuzzyResult<T>[] = [];
   const lengths: number[] = [];
   for (let index = 0; index < candidates.length; index++) {

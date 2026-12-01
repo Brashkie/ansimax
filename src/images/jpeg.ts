@@ -19,6 +19,7 @@
  * @since 1.10.0
  */
 
+import { clampByte } from '../utils/helpers.js';
 import type { Pixel, PixelGrid } from './index.js';
 
 /** The zig-zag order the 64 coefficients of a block are stored in. */
@@ -704,9 +705,9 @@ const toPixels = (
         }
         const black = 255 - sampleAt(c3, x, y);
         row[x] = {
-          r: clamp255(255 - Math.min(255, cyan + black)),
-          g: clamp255(255 - Math.min(255, magenta + black)),
-          b: clamp255(255 - Math.min(255, yellow + black)),
+          r: clampByte(255 - Math.min(255, cyan + black)),
+          g: clampByte(255 - Math.min(255, magenta + black)),
+          b: clampByte(255 - Math.min(255, yellow + black)),
         };
       }
     }
@@ -733,14 +734,10 @@ const ycbcrToRgb = (yy: number, cb: number, cr: number): [number, number, number
   const b2 = cb - 128;
   const r2 = cr - 128;
   return [
-    clamp255(yy + 1.402 * r2),
-    clamp255(yy - 0.344136 * b2 - 0.714136 * r2),
-    clamp255(yy + 1.772 * b2),
+    clampByte(yy + 1.402 * r2),
+    clampByte(yy - 0.344136 * b2 - 0.714136 * r2),
+    clampByte(yy + 1.772 * b2),
   ];
-};
-
-const clamp255 = (v: number): number => {
-  return Math.min(255, Math.max(0, Math.round(v)));
 };
 
 /** Namespace form, for the default export. */

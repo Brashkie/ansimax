@@ -15,6 +15,7 @@
 // ─────────────────────────────────────────────
 
 import os from 'node:os';
+import { clampByte } from './helpers.js';
 
 export const ESC = '\x1b';
 export const CSI = `${ESC}[`;
@@ -37,11 +38,6 @@ const MAX_COORD = 9999;
 
 const isFiniteNumber = (n: unknown): n is number =>
   typeof n === 'number' && Number.isFinite(n);
-
-const clampByte = (n: number): number => {
-  if (!isFiniteNumber(n)) return 0;
-  return Math.max(0, Math.min(255, Math.round(n)));
-};
 
 /** Clamp a positive integer to [min, MAX_COORD]. min defaults to 1. */
 const clampPositive = (n: number, min = 1): number => {
