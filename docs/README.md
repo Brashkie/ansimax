@@ -18,6 +18,9 @@ Pick the document that matches your project setup:
 | [`examples-mjs.md`](./examples-mjs.md) | **JavaScript ESM** (`.mjs` / `"type":"module"`) | Modern JavaScript with `import`/`export` |
 | [`examples-cjs.md`](./examples-cjs.md) | **JavaScript CommonJS** (`.cjs` / classic Node) | Legacy or simple Node scripts with `require()` |
 | [`showcase.md`](./showcase.md) | **Complete app** | A single end-to-end JavaScript app combining all modules |
+| [`gallery.md`](./gallery.md) · [`gallery.es.md`](./gallery.es.md) | **Gallery** | Every feature with a screenshot and a runnable example |
+| [`roadmap.md`](./roadmap.md) · [`roadmap.es.md`](./roadmap.es.md) | **Roadmap** | Every phase, item by item, with the version each shipped in |
+| [`release-notes.md`](./release-notes.md) · [`release-notes.es.md`](./release-notes.es.md) | **Release notes** | Every release with the examples that came with it |
 
 Each `examples-*.md` file covers **all 11 modules** with **3 runnable examples each** (33 examples per file).
 

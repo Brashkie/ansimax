@@ -22,6 +22,12 @@ coverage/
 *.lcov
 
 # ─────────────────────────────────────────────
+#  Written by the README examples when they are run
+#  (the docs harness executes every code block)
+# ─────────────────────────────────────────────
+out.png
+
+# ─────────────────────────────────────────────
 #  Benchmark output
 #
 #  bench/bench.mjs and bench/baseline.json ARE tracked — the harness is
@@ -163,5 +169,3 @@ docs-site/.cache/
 
 # Delivery bundles handed over for a release; built on demand, never source.
 *.zip
-
-COMMIT_MSG.txt

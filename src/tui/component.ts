@@ -4,8 +4,8 @@
  * A node draws a block of text and may have children, which this module
  * arranges in rows or columns. It is deliberately a *block* tree rather than
  * a constraint-solved one: ansimax already has `panels` for arrangement and
- * `compositeLayers` for overlap, and a layout engine is Phase 14's Cassowary
- * solver, not something to half-build here.
+ * `compositeLayers` for overlap, so a solver would be a second way to do what
+ * the library already does, not a missing piece.
  *
  * What this module adds on top of `panels` is the part a layout function
  * cannot give you: an addressable tree. Laying out also records where every

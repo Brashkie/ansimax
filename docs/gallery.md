@@ -1,0 +1,1081 @@
+# Ansimax — Gallery
+
+Every feature, with a screenshot and a runnable example. Every code block here is executed before each release.
+
+[← Back to the README](../README.md)
+
+---
+
+
+### Colors & Gradients
+
+<img src="../media/colors.png" alt="Colors and gradients" />
+
+```js
+import { color, gradient, rainbow } from 'ansimax';
+
+// Basic colors
+console.log(color.red('red'), color.green('green'), color.blue('blue'));
+
+// Style modifiers
+console.log(color.bold('bold'), color.italic('italic'), color.underline('underlined'));
+
+// Multi-stop gradient
+console.log(gradient('fire to ocean', ['#ff6b6b', '#feca57', '#48dbfb']));
+
+// Built-in rainbow preset
+console.log(rainbow('built-in rainbow preset'));
+```
+
+### Animated Gradients (v1.2.0)
+
+<img src="../media/animated-gradients.gif" alt="Animated gradients preview" />
+
+```js
+import { animateGradient, sleep } from 'ansimax';
+
+// Color flow animation — runs until you call stop()
+const ctrl = animateGradient('Loading...', ['#ff79c6', '#bd93f9', '#8be9fd'], {
+  duration: 2000,    // ms per cycle
+  fps: 30,
+  direction: 'forward',  // or 'reverse'
+});
+
+await sleep(3000);
+ctrl.stop();
+
+// v1.2.2: await directly (no .done needed)
+await animateGradient('Done!', ['#50fa7b', '#bd93f9'], {
+  infinite: false, cycles: 2, duration: 800,
+});
+```
+
+### Easing Curves (v1.2.0)
+
+<img src="../media/easing_curves.png" alt="Easing curves preview" />
+
+```js
+import { gradient } from 'ansimax';
+
+const stops = ['#ff79c6', '#bd93f9', '#8be9fd'];
+
+// Five built-in easings + custom function support
+console.log(gradient('hello world', stops, { easing: 'linear' }));
+console.log(gradient('hello world', stops, { easing: 'ease-in' }));
+console.log(gradient('hello world', stops, { easing: 'ease-out' }));
+console.log(gradient('hello world', stops, { easing: 'ease-in-out' }));
+console.log(gradient('hello world', stops, { easing: 'cubic-bezier' }));
+
+// Or pass your own easing function (t → eased t, both in [0,1])
+console.log(gradient('hello world', stops, { easing: (t) => t * t * t }));
+```
+
+### Conic Gradients (v1.2.0)
+
+<img src="../media/conic_gradients.png" alt="Conic gradients preview" />
+
+```js
+import { gradientRect } from 'ansimax';
+
+// Radial sweep around center — rainbow wheel
+console.log(gradientRect({
+  width: 30, height: 15,
+  colors: ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff', '#ff0000'],
+  style: 'conic',
+  startAngle: 0,   // rotation angle in degrees
+  dither: 'bayer',
+}));
+```
+
+### Reusable Gradients (v1.2.3)
+
+<img src="../media/reusable-gradients.gif" alt="Reusable gradients preview" />
+
+```js
+import { createGradient, reverseGradient, ascii } from 'ansimax';
+
+// Pre-resolve hex stops once — significantly faster for repeated use
+const fire = createGradient(['#ff5555', '#ffb86c', '#f1fa8c']);
+
+console.log(fire('First line'));
+console.log(fire('Second line'));
+console.log(fire('Third line'));
+
+// Use as a colorFn for banners — same ColorFn signature
+console.log(ascii.banner('FIRE', { colorFn: fire }));
+
+// v1.2.4: inspect metadata
+console.log('Stops:', fire.stops);             // → ['#ff5555', '#ffb86c', '#f1fa8c']
+console.log('Resolved:', fire.resolvedStops);  // → [{r:255,g:85,b:85}, ...]
+
+// v1.2.4: reverse a gradient (preserves default options)
+const ice = reverseGradient(fire);
+console.log(ice('Cool side'));
+
+// Per-call options still work — perfect for animation
+for (let p = 0; p < 1; p += 0.05) {
+  process.stdout.write('\r' + fire('flowing', { phase: p }));
+  await new Promise((r) => setTimeout(r, 50));
+}
+```
+
+### ASCII Art
+
+<img src="../media/ascii_art.png" alt="ASCII art" />
+
+```js
+import { ascii, gradient } from 'ansimax';
+
+console.log(ascii.banner('HELLO', {
+  font: 'big',
+  align: 'center',
+  colorFn: (t) => gradient(t, ['#ff79c6', '#bd93f9']),
+}));
+
+console.log(ascii.box('Rainbow box!', { padding: 1, borderStyle: 'rounded' }));
+```
+
+### Image → ASCII (v1.2.5)
+
+<div align="center">
+  <img src="../media/image-ascii-original.png" alt="Original photo" width="40%" />
+</div>
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="../media/image-ascii-1.png" alt="Monochrome mode" /><br/>
+      <sub><b>1. Monochrome</b></sub>
+    </td>
+    <td align="center">
+      <img src="../media/image-ascii-2.png" alt="Color + Floyd-Steinberg dithering" /><br/>
+      <sub><b>2. Color + Floyd-Steinberg</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="../media/image-ascii-3.png" alt="Edge detection (Sobel)" /><br/>
+      <sub><b>3. Edge detection (Sobel)</b></sub>
+    </td>
+    <td align="center">
+      <img src="../media/image-ascii-4.png" alt="Face mode for portraits" /><br/>
+      <sub><b>4. Face mode (portraits)</b></sub>
+    </td>
+  </tr>
+</table>
+
+```js
+import { ascii } from 'ansimax';
+import sharp from 'sharp';
+
+// Get raw RGB pixels from any image library — example using `sharp`.
+// You can use jimp, pngjs, canvas, or any decoder. Ansimax stays zero-deps.
+const { data, info } = await sharp('./photo.png')
+  .raw()
+  .toBuffer({ resolveWithObject: true });
+
+// Convert raw RGB buffer → PixelGrid (a 2D array of { r, g, b } objects)
+const pixels = [];
+for (let y = 0; y < info.height; y++) {
+  const row = [];
+  for (let x = 0; x < info.width; x++) {
+    const i = (y * info.width + x) * info.channels;
+    row.push({ r: data[i], g: data[i + 1], b: data[i + 2] });
+  }
+  pixels.push(row);
+}
+
+// Now use ansimax — multiple ways:
+
+// 1. Monochrome
+console.log(ascii.fromImage(pixels, { width: 80 }));
+
+// 2. Color + Floyd-Steinberg dithering + detailed ramp
+console.log(ascii.fromImage(pixels, {
+  width: 100,
+  color: true,
+  dither: 'floyd-steinberg',
+  ramp: 'detailed',
+}));
+
+// 3. Edge-detection mode (line art)
+console.log(ascii.fromImage(pixels, {
+  width: 80,
+  edgeDetect: 'sobel',
+  edgeThreshold: 50,
+  ramp: 'blocks',
+}));
+
+// 4. Face mode for portraits (boosts midtone contrast)
+console.log(ascii.fromImage(pixels, {
+  width: 60,
+  ramp: 'detailed',
+  faceMode: true,
+}));
+```
+
+### Figlet Fonts (v1.2.5)
+
+```js
+import { readFileSync } from 'node:fs';
+import { parseFiglet, ascii, gradient } from 'ansimax';
+
+// Download fonts from http://www.figlet.org/fontdb.cgi
+const font = parseFiglet(readFileSync('./standard.flf', 'utf8'));
+
+console.log(ascii.figletText('Hello!', font));
+
+// With color
+console.log(ascii.figletText('STYLE', font, {
+  colorFn: (t) => gradient(t, ['#ff79c6', '#bd93f9', '#8be9fd']),
+}));
+```
+
+### Trees
+
+<img src="../media/trees.png" alt="Trees" />
+
+```js
+import { tree, color } from 'ansimax';
+
+const project = tree({ label: 'my-app', icon: '📦', color: color.bold });
+const src = project.add({ label: 'src', icon: '📁' });
+src.addLeaf({ label: 'index.ts', icon: '📄' });
+src.addLeaf({ label: 'app.ts',   icon: '📄' });
+
+console.log(project.render({
+  style: 'rounded',
+  palette: [color.cyan, color.green, color.magenta],
+  guideColor: color.dim,
+}));
+```
+
+### Pixel Art & Canvas
+
+<img src="../media/pixel_art.png" alt="Pixel art" />
+
+```js
+import { images, createCanvas, gradientRect, SPRITES } from 'ansimax';
+
+// Built-in sprite
+console.log(images.sprite('heart'));
+
+// Smooth gradient with Bayer dither
+console.log(gradientRect({
+  width: 50, height: 4,
+  colors: ['#ff6b6b', '#feca57', '#48dbfb'],
+  dither: 'bayer',
+}));
+
+// Custom canvas
+const c = createCanvas(40, 10);
+c.fill({ r: 18, g: 18, b: 38 });
+c.drawCircle(20, 5, 4, { r: 255, g: 200, b: 0 }, true);
+const starSprite = SPRITES.star;
+if (starSprite) c.drawSprite(2, 2, starSprite.pixels);
+c.print();
+```
+
+### Components
+
+<img src="../media/components.png" alt="Components" />
+
+```js
+import { components, color } from 'ansimax';
+
+console.log(components.table([
+  ['Module',     'Status',                'Coverage'],
+  ['colors',     color.green('● ready'),  '100%'],
+  ['animations', color.green('● ready'),  '100%'],
+  ['loaders',    color.green('● ready'),  '100%'],
+], { borderStyle: 'rounded' }));
+
+console.log(components.badge('VERSION', 'v1.7.0'));
+console.log(components.badge('BUILD',   'passing'));
+```
+
+### Timeline
+
+<img src="../media/timeline.png" alt="Timeline" />
+
+```js
+import { components } from 'ansimax';
+
+console.log(components.timeline([
+  { label: 'Project init',   done: true,  time: '10:00' },
+  { label: 'Build pipeline', done: true,  time: '10:15' },
+  { label: 'Run tests',      done: false, time: '10:32' },
+  { label: 'Deploy to npm',  done: false },
+]));
+```
+
+### Loaders & Progress
+
+<img src="../media/loaders.png" alt="Loaders and progress bars preview" />
+
+```js
+import { loader, sleep } from 'ansimax';
+
+// Spinner with success/failure
+const stop = loader.spin('Loading...', { color: '#bd93f9' });
+await sleep(1500);
+stop('Done!', true);   // ✓ green icon
+
+// Animated progress bar
+await loader.progressAnimate(100, 'Downloading', {
+  color: '#50fa7b', delay: 25,
+});
+
+// Hierarchical tasks with parallel execution
+await loader.tasks([
+  {
+    text: 'Build',
+    fn: async () => await sleep(500),
+    subtasks: [
+      { text: 'TypeScript', fn: async () => await sleep(800) },
+      { text: 'Bundle',     fn: async () => await sleep(600) },
+    ],
+  },
+  { text: 'Test', fn: async () => await sleep(700) },
+], { parallel: true });
+```
+
+### Animations
+
+<img src="../media/animations-1.gif" alt="Animations preview" />
+
+```js
+import { animate, gradient, sleep } from 'ansimax';
+
+await animate.typewriter('Welcome to the deployment wizard...', {
+  speed: 30,
+  colorFn: (t) => gradient(t, ['#bd93f9', '#ff79c6']),
+});
+
+await animate.fadeIn('Loading complete', { duration: 600 });
+
+// Race steps against a timeout — never hang
+await animate.parallel([
+  async () => await sleep(500),   // simulated network check
+  async () => await sleep(700),   // simulated database check
+  async () => await sleep(400),   // simulated auth check
+], { timeout: 5000 });
+```
+
+### Themes
+
+<img src="../media/themes.png" alt="Themes" />
+
+```js
+import { themes, createTheme } from 'ansimax';
+
+// Built-in themes
+themes.use('dracula');
+console.log(themes.primary('hello'));
+
+// Listen for changes
+const off = themes.onChange((newTheme, oldTheme) => {
+  console.log(`Theme: ${oldTheme.name} → ${newTheme.name}`);
+});
+
+// Multi-tenant: each instance fully isolated
+const tenantA = createTheme('nord');
+const tenantB = createTheme('matrix');
+
+// Define a custom theme and register it ONLY in tenantA
+tenantA.register('custom', {
+  name: 'Custom',
+  primary:   '#ff5e5e',
+  secondary: '#5e5eff',
+  accent:    '#5eff5e',
+  success:   '#10b981',
+  warning:   '#fbbf24',
+  error:     '#ef4444',
+  info:      '#06b6d4',
+  muted:     '#6b7280',
+  bg:        '#1e293b',
+  surface:   '#334155',
+  text:      '#f1f5f9',
+  gradient:  ['#ff5e5e', '#5eff5e', '#5e5eff'],
+});
+
+console.log('tenantA themes include custom?', tenantA.list().includes('custom'));
+console.log('tenantB themes include custom?', tenantB.list().includes('custom'));
+//                                            ↑ false — full isolation
+```
+
+### Panels — Split Layouts (v1.3.0)
+
+<img src="../media/panels.png" alt="Panels and split layouts preview" />
+
+```js
+import { panels, ascii } from 'ansimax';
+
+// Side-by-side columns
+const left  = ascii.box('Sidebar',   { borderStyle: 'rounded' });
+const right = ascii.box('Main view', { borderStyle: 'rounded' });
+
+console.log(panels.vsplit([left, right], { gap: 2, align: 'center' }));
+
+// Vertical stacking
+console.log(panels.hsplit([
+  '── Application ──',
+  ascii.box('Body content'),
+  '── Footer ──',
+], { gap: 1, align: 'center' }));
+
+// Nested — sidebar + main inside an app shell
+console.log(panels.hsplit([
+  '── My App ──',
+  panels.vsplit([
+    ascii.box('Sidebar', { width: 20 }),
+    ascii.box('Main',    { width: 40 }),
+  ], { gap: 2 }),
+  '── End ──',
+]));
+```
+
+### JSON Pretty-print (v1.3.0)
+
+<img src="../media/json_pretty.png" alt="JSON pretty-print preview" />
+
+```js
+import { json } from 'ansimax';
+
+// Colored, depth-aware pretty-printing
+console.log(json.pretty({
+  name: 'ansimax',
+  version: '1.3.0',
+  features: ['colors', 'gradients', 'panels'],
+  stats: { tests: 2000, coverage: 0.98 },
+  active: true,
+}));
+
+// Depth limit — collapses deep objects to {...}
+const deeplyNested = { a: { b: { c: { d: { e: 'too deep' } } } } };
+console.log(json.pretty(deeplyNested, { maxDepth: 2 }));
+
+// Item limit — huge arrays show "... (N more)"
+const largeArray = Array.from({ length: 50 }, (_, i) => `item_${i}`);
+console.log(json.pretty(largeArray, { maxItems: 5 }));
+
+// Circular references handled gracefully
+const obj = { name: 'foo' };
+obj.self = obj;
+console.log(json.pretty(obj));   // → "self": [Circular]
+```
+
+### Inline Charts (v1.6.6 · v1.7.1)
+
+```js
+import { sparkline, bar, histogram, lineChart } from 'ansimax';
+
+// Sparkline — one block char per value, auto-scaled
+console.log(sparkline([1, 5, 2, 8, 3, 7, 9, 4]));   // ▁▅▂▇▃▆█▄
+
+// Bar — a 0..1 fraction to a filled bar (not an absolute value)
+console.log(bar(0.66, { width: 20 }));
+
+// Histogram — labelled rows, scaled to the max value
+console.log(histogram([
+  { label: 'GET',  value: 1240 },
+  { label: 'POST', value: 430 },
+  { label: 'PUT',  value: 85 },
+]));
+
+// Braille line chart — 8× sub-pixel, optional Wu anti-aliasing
+const wave = Array.from({ length: 60 }, (_, i) => Math.sin(i / 6));
+console.log(lineChart(wave, { width: 40, height: 8, antialias: true }));
+```
+
+### Chart Types (v1.10.0 — Phase 10 complete)
+
+```js
+import {
+  barChart, areaChart, heatmap, pieChart, scatterPlot,
+  boxPlot, candlestick, createStreamChart, composePlots,
+} from 'ansimax';
+
+// Grouped or stacked bars, vertical or horizontal. Stacked series are shaded
+// (█▓▒░) when no colorFn is given, so they stay readable without color.
+console.log(barChart([
+  { name: 'pass', values: [42, 38, 55] },
+  { name: 'fail', values: [3, 9, 2] },
+], { mode: 'stacked', height: 10, labels: ['v1', 'v2', 'v3'] }));
+
+// Area chart — eighth-blocks for sub-cell precision, fraction-aware colorFn
+const wave = Array.from({ length: 120 }, (_, i) => Math.sin(i / 9) * 40 + 50);
+console.log(areaChart(wave, { width: 60, height: 10 }));
+
+// Heatmap — any 2D grid, ragged rows and holes allowed
+console.log(heatmap([[0, 3, 9], [5, 5, 1], [2, 8, 4]], { cellWidth: 3 }));
+
+// Pie / donut — divides horizontal distance by the cell aspect so it reads round
+console.log(pieChart([
+  { label: 'cache', value: 61 },
+  { label: 'disk',  value: 27 },
+  { label: 'net',   value: 12 },
+], { radius: 9, donut: true }));
+
+// Scatter — a Braille canvas, so one cell holds up to 8 points
+console.log(scatterPlot(
+  Array.from({ length: 400 }, (_, i) => [i, Math.random() * i]),
+  { width: 60, height: 14 },
+));
+
+// Box plot and candlestick
+console.log(boxPlot([12, 15, 19, 22, 24, 31, 48], { label: 'p95', width: 44 }));
+console.log(candlestick([
+  { open: 11, high: 14, low: 10, close: 13 },
+  { open: 13, high: 13, low: 9,  close: 10 },
+], { height: 10 }));
+
+// Rolling window for a live feed — push and re-render
+const stream = createStreamChart({ width: 60, height: 8 });
+stream.push(42).push(51);
+console.log(stream.render());
+
+// Dashboard — panels padded to a common width, ANSI discounted when measuring
+console.log(composePlots([
+  { title: 'latency', content: areaChart(wave, { width: 28, height: 6 }) },
+  { title: 'errors',  content: barChart([3, 9, 2, 7], { height: 6 }) },
+], { columns: 2, gap: 3 }));
+```
+
+Every one is a pure function from data to a string: no I/O, no terminal
+queries, no dependencies. They take the scale in one pass (`minMax`), so a
+series of a million samples renders instead of throwing a stack overflow.
+
+### Bar Codes, Sixel & Image Codecs (v1.10.0 — Phase 12 complete)
+
+```js
+import {
+  encodeCode128, encodeEAN13, renderBarcode, ean13CheckDigit,
+  encodeSixel, encodeSixelDetailed, medianCutPalette,
+  decodePNG, encodePNG, renderImageAuto,
+  encodeKittyImage, encodeITerm2Image,
+  deflate, inflate, crc32, adler32,
+  detectCapabilities,
+} from 'ansimax';
+
+// ── Linear bar codes ────────────────────────────────────
+console.log(renderBarcode('ANSIMAX-1.10', { height: 6 }));
+console.log(renderBarcode('978020137962', { format: 'ean13', height: 6 }));
+
+console.log(ean13CheckDigit('978020137962'));   // → 4
+console.log(encodeEAN13('978020137962').text);  // → '9780201379624'
+console.log(encodeEAN13('978020137962').width); // → 95  (always)
+console.log(encodeCode128('1234').values);      // start C, 12, 34, checksum, stop
+
+// ── Encode and decode an image ──────────────────────────
+// A real program would read a file here; this builds a grid so the snippet
+// runs on its own. `encodePNG` and `decodePNG` are a round trip.
+const grid = Array.from({ length: 24 }, (_, y) =>
+  Array.from({ length: 48 }, (_, x) => ({ r: x * 5, g: y * 10, b: 160 })));
+
+const file = encodePNG(grid);                   // a complete PNG, bytes
+const { pixels, width, height } = decodePNG(file);
+console.log(width, height);                     // 48 24
+
+// …then render it with whatever the terminal can take. renderImageAuto
+// returns { output, method, detectedProtocol }, not a bare string.
+console.log(renderImageAuto(pixels, { asciiWidth: 60 }).output);
+
+// ── Sixel, where the terminal supports it ───────────────
+if (detectCapabilities().imageProtocol === 'sixel') {
+  process.stdout.write(encodeSixel(pixels, { maxColors: 64 }));
+}
+
+// One palette across an animation's frames, so the terminal is not
+// redefining 64 colour registers every frame:
+const animation = [grid, grid.slice().reverse()];
+const first = encodeSixelDetailed(animation[0], { maxColors: 64 });
+for (const frame of animation.slice(1)) {
+  encodeSixel(frame, { palette: first.palette });
+}
+
+// ── Vendor protocols: opt-in, never automatic ───────────
+const caps = detectCapabilities();
+if (caps.imageProtocol === 'kitty') {
+  process.stdout.write(encodeKittyImage(pixels, { png: true }));
+} else if (caps.imageProtocol === 'iterm2') {
+  process.stdout.write(encodeITerm2Image(pixels, { width: 40 }));
+}
+
+// ── The compression layer, usable on its own ────────────
+const packed = deflate(new TextEncoder().encode('...'), { level: 9 });
+console.log(inflate(packed).length);            // → the bytes back
+console.log(crc32(new TextEncoder().encode('123456789')).toString(16));  // → 'cbf43926'
+console.log(adler32(new TextEncoder().encode('abc')));                   // → 38600999
+
+// ── Palette work ────────────────────────────────────────
+const palette = medianCutPalette(pixels, { maxColors: 32 });
+console.log(palette.length);                    // 32
+
+// …and write it back out
+import { writeFileSync } from 'node:fs';
+writeFileSync('out.png', encodePNG(pixels, { level: 9 }));
+```
+
+Every codec here is written out rather than depended on, and every one was
+checked against an outside implementation before it was believed:
+
+| Piece | How it was verified |
+| --- | --- |
+| Code 128 | all 107 symbol patterns diffed module-by-module against a reference encoder; 4,000 random payloads round-tripped through an independent decoder, at identical module width |
+| EAN-13 | 3,000 codes byte-identical to a reference encoder, all ten first-digit parity rows covered |
+| DEFLATE | 2,500 random inputs across nine shapes and all ten levels, both directions, against `node:zlib` |
+| PNG | 15 non-interlaced variants from Pillow decoded pixel-exact, plus 6 genuinely Adam7-interlaced ones from ImageMagick checked against pngjs (Pillow ignores `interlace=True`, so that path went unexercised until the files came from elsewhere); our own files read back exactly by pngjs, UPNG *and* Pillow |
+| JPEG | 124 files against libjpeg: average error per channel 0.02 at 4:4:4, 0.58 at 4:2:2, 0.73 at 4:2:0 (jpeg-js, as a control on the same files: 0.85 / 13.33 / 21.25) |
+| Sixel | 400 random images decoded by an external decoder — every pixel came back as exactly the palette entry the encoder chose |
+| base64 | identical to Node's `Buffer` over 3,000 random buffers |
+
+### Fuzzy Matching (v1.7.2)
+
+```js
+import { fuzzySearch, fuzzyDistance } from 'ansimax';
+
+// Typo-tolerant ranking (Myers bit-parallel Levenshtein)
+const cmds = ['commit', 'config', 'checkout', 'clone', 'clean'];
+console.log(fuzzySearch('comit', cmds).map((r) => r.value));   // ['commit']
+
+// Raw edit distance to the best-matching substring
+console.log(fuzzyDistance('confg', 'config file'));            // 1
+```
+
+### Virtual Buffer & Layers (v1.8.0 · v1.8.1)
+
+```js
+import { createScreenBuffer, renderFrame, compositeLayers } from 'ansimax';
+
+// Compose a frame off-screen, then emit only the changed cells
+const buf = createScreenBuffer(20, 3);
+buf.text(0, 0, 'health: 100');
+const prev = buf.rows();
+buf.text(8, 0, ' 90');
+process.stdout.write(renderFrame(prev, buf.rows()));   // only the changed run
+
+// Overlap panels by z-index — a space is transparent, so lower layers show
+const bg   = { content: ['..........', '..........', '..........'], z: 0 };
+const card = { content: ['+--+', '|hi|', '+--+'], x: 3, y: 0, z: 1 };
+console.log(compositeLayers([bg, card], 10, 3).join('\n'));
+```
+
+### Plugin Pipeline (v1.8.0)
+
+```js
+import { createPipeline } from 'ansimax';
+
+// Named stages ordered by their `after` deps (register in any order)
+const p = createPipeline()
+  .use({ name: 'upper', after: ['trim'], run: (s) => s.toUpperCase() })
+  .use({ name: 'trim', run: (s) => s.trim() });
+
+console.log(await p.run('  hi  '));   // 'HI'
+console.log(p.order());               // ['trim', 'upper']
+```
+
+### Capability Detection (v1.8.1)
+
+```js
+import { detectCapabilities } from 'ansimax';
+
+// One consolidated, side-effect-free snapshot of the terminal
+const caps = detectCapabilities();
+console.log(caps.colorDepth);   // 'none' | 'basic' | '256' | 'truecolor'
+console.log(caps.isTTY, caps.isCI, caps.ciProvider);
+
+if (caps.colorDepth === 'truecolor') {
+  // ...use rich 24-bit gradients
+}
+
+// Terminal size (with the classic 80×24 fallback)
+console.log(`${caps.columns}×${caps.rows}`);
+
+// OSC 8 clickable-hyperlink support (v1.9.1)
+console.log(caps.hyperlinks);   // true on iTerm2, WezTerm, VS Code, kitty, …
+```
+
+### QR Codes (v1.10.0)
+
+```js
+import { encodeQR, renderQR, qrCapacity } from 'ansimax';
+
+// Straight to the terminal — half-blocks pack two module rows per line
+console.log(renderQR('https://npmjs.com/package/ansimax'));
+
+// Inspect the symbol
+const qr = encodeQR('https://example.com', { level: 'Q' });
+qr.version;   // → 3
+qr.size;      // → 29   (version * 4 + 17)
+qr.mask;      // → lowest-penalty mask of the eight
+qr.mode;      // → 'byte'
+qr.modules[0][0];  // → true  (top-left finder is dark)
+
+// How much fits
+qrCapacity(1, 'L', 'numeric');  // → 41
+qrCapacity(40, 'L', 'byte');    // → 2953
+
+// On a light terminal background
+console.log(renderQR('hello', { level: 'H', quiet: 4, invert: true }));
+```
+
+Output of the first line:
+
+```
+█████████████████████████████████
+██ ▄▄▄▄▄ █▀▄▄▄▀▀▄██▀▄ ▀█ ▄▄▄▄▄ ██
+██ █   █ ██▀▀ █▀█▄▀█▀▄▄█ █   █ ██
+██ █▄▄▄█ █▄▀▀█ ▄▀▀ █  ▀█ █▄▄▄█ ██
+██▄▄▄▄▄▄▄█▄█▄▀▄█▄▀▄▀ █▄█▄▄▄▄▄▄▄██
+██ ▀▄█ █▄▀▀██▀▄▀█▀  ██ █▀█▄▀█▄▀██
+██▀▄  ▄▄▄▀█ ▄  ▀ ▄ ▀▀▀██ ▀▀█▄ ▄██
+██▀ ▄██▄▄█▀▄▀▀██  ▄▄▄█ ▀ ██ █▄ ██
+██ ▀▀ ██▄█▄▄█ ▄▄█▀▄ ▀▀▄ ▀▄  █ ▄██
+██▄▀ ▀▄█▄▀█▄▄ ▄▀█▄▀ ██▀  ██ ▀▄ ██
+██▄▀  ▄▄▄ ▄█▄▀ ▀ ▀█▀ █▀█ ▀▄▀█ ▄██
+██▄█▄▄██▄█▀ ▄███ █ ▄█  ▄▄▄ █▀▀▀██
+██ ▄▄▄▄▄ ██  ▄ ▄█▀▀ █  █▄█  █▄▄██
+██ █   █ █▄ ▀▀ ▀█▄  ▀█▄▄▄▄ █▀▀ ██
+██ █▄▄▄█ █▄   ▄  ▀█   ▀█▀  ▄█▀▄██
+██▄▄▄▄▄▄▄█▄▄██▄██▄▄▄█▄▄▄█▄███▄▄██
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+```
+
+Levels recover roughly 7% (`'L'`), 15% (`'M'`), 25% (`'Q'`) and 30% (`'H'`) of
+a damaged symbol; stronger correction needs a larger version for the same
+payload.
+
+### Keyboard & Mouse Input (v1.9.0 — matcher v1.9.1, keymap v1.9.3)
+
+```js
+import { parseKey, parseMouse, matchKey } from 'ansimax';
+
+// Decode raw terminal input sequences into structured events (pure functions)
+parseKey('\x1b[A');     // { name: 'up',    ctrl: false, meta: false, shift: false, ... }
+parseKey('\x1b[1;5C');  // { name: 'right', ctrl: true,  ... }   (Ctrl+Right)
+parseKey('\x03');       // { name: 'c',     ctrl: true,  ... }   (Ctrl+C)
+
+parseMouse('\x1b[<0;10;5M');  // { x: 10, y: 5, button: 'left', action: 'down', ... }
+parseMouse('\x1b[<64;3;3M');  // { x: 3,  y: 3, button: 'none', action: 'wheel', wheel: 'up' }
+
+// Match a decoded key against a keybinding string — no manual flag checks
+matchKey(parseKey('\x03'),      'ctrl+c');    // true
+matchKey(parseKey('\x1b[1;2A'), 'shift+up');  // true
+matchKey(parseKey('q'),         'ctrl+q');    // false
+```
+
+One `data` event often carries several keypresses — a held arrow key, a fast
+typist, a paste. `parseKey` decodes exactly one sequence, so `parseKeys` splits
+the chunk first:
+
+```js
+import { parseKeys, splitSequences, parseKey, parseMouse } from 'ansimax';
+
+parseKeys('\x1b[A\x03').map((k) => k.name);  // ['up', 'c']
+parseKeys('hi').map((k) => k.name);          // ['h', 'i']
+
+// splitSequences is the raw tokenizer — lossless, and it keeps mouse
+// reports and astral-plane emoji in one piece
+splitSequences('\x1b[A\x1b[B');     // ['\x1b[A', '\x1b[B']
+splitSequences('a\x1b[<0;10;5M');   // ['a', '\x1b[<0;10;5M']
+
+// Keyboard and mouse from the same chunk
+for (const seq of splitSequences('\x1b[A\x1b[<0;10;5M')) {
+  const event = parseMouse(seq) || parseKey(seq);
+  console.log(event);
+}
+```
+
+`createKeymap` binds shortcuts to handlers, so there is no `if (matchKey(...))`
+chain to maintain. Bindings are stored canonically — `'shift+ctrl+up'` and
+`'Ctrl+Shift+Up'` are one binding — and `handle` returns `false` when nothing
+matched, which is the hook for treating the key as text:
+
+```js
+import { createKeymap, parseKeys } from 'ansimax';
+
+const keys = createKeymap()
+  .bind(['ctrl+c', 'q'], () => process.exit())
+  .bind('shift+tab', () => console.log('focus previous'))
+  .bind('tab', () => console.log('focus next'));
+
+keys.bindings();  // ['ctrl+c', 'q', 'shift+tab', 'tab']
+
+// A real raw-mode key loop:
+//   process.stdin.setRawMode(true);
+//   process.stdin.on('data', (buf) => {
+//     for (const key of parseKeys(buf.toString())) {
+//       if (!keys.handle(key)) insertText(key.sequence);
+//     }
+//   });
+```
+
+---
+
+### Prompts & Forms (v1.10.0 — Phase 11 complete)
+
+Every prompt takes its I/O as options and resolves a promise. The library
+**never calls `process.exit()`** — Ctrl+C resolves `PROMPT_CANCELLED`, so the
+caller decides what cancelling means. With no TTY each prompt resolves its
+default instead of hanging, so the same script runs in CI.
+
+```js
+import {
+  textPrompt, passwordPrompt, numberPrompt, confirmPrompt, wasCancelled,
+} from 'ansimax';
+
+// Autocomplete runs through the v1.7.2 fuzzy engine, so a typo still lands:
+// typing `comit` offers `commit`, and Tab accepts the highlighted suggestion.
+const cmd = await textPrompt({
+  message: 'Command',
+  placeholder: 'commit',
+  suggestions: ['commit', 'checkout', 'cherry-pick'],
+  history: ['commit -a', 'checkout main'],   // walked with ↑ / ↓
+});
+// ? Command comit
+// ▶ commit
+//                                              → 'commit'
+
+const port = await numberPrompt({ message: 'Port', initial: 8080, min: 1024, max: 65535 });
+// ? Port 8080  (1024–65535)        ↑ nudges   → 8081
+
+// `deliberate` drops the y/n shortcuts, so a destructive action cannot be a
+// stray keystroke — it takes the arrows and Enter.
+const go = await confirmPrompt({
+  message: 'Deploy to production?',
+  initial: false,
+  deliberate: true,
+});
+// ? Deploy to production?     Yes   ▸ No
+
+const token = await passwordPrompt({ message: 'Token', confirm: true });
+// ? Token ••••••••••••
+//   ████░ strong — add uppercase
+
+if (wasCancelled(cmd)) console.log('cancelled — nothing was changed');
+```
+
+`passwordStrength` is a pure function, so it can score a field anywhere.
+It uses `log2(pool) · min(length, distinct · 2)`, which is why repetition
+cannot buy entropy it does not carry:
+
+```js
+import { passwordStrength } from 'ansimax';
+
+passwordStrength('hunter2');
+// { score: 1, label: 'weak', bits: 36, hint: 'longer is the easiest win' }
+
+passwordStrength('aaaaaaaaaaaaaaaa');   // 16 characters, one of them
+// { score: 0, label: 'very weak', bits: 9, hint: 'add uppercase' }
+
+passwordStrength('Tr0ub4dor&3');
+// { score: 3, label: 'strong', bits: 72, hint: 'longer is the easiest win' }
+
+passwordStrength('correct horse battery staple');
+// { score: 4, label: 'very strong', bits: 153, hint: null }
+```
+
+The calendar moves by days with `←`/`→`, by weeks with `↑`/`↓`, by months with
+PageUp/PageDown and by years with Shift. All arithmetic is calendar-aware —
+31 Jan + 1 month is 28/29 Feb, never 3 Mar — and a day outside `min`/`max` is
+dimmed and **refuses** the move rather than sliding somewhere else:
+
+```js
+import { datePrompt, formatISODate, formatTime } from 'ansimax';
+
+const when = await datePrompt({
+  message: 'Release',
+  initial: new Date(2026, 11, 1, 9, 0),
+  min: new Date(2026, 10, 28),
+  weekStart: 1,            // Monday
+  time: true,              // Tab switches to the clock
+  minuteStep: 30,
+});
+// ? Release  2026-12-01 09:00
+//   December 2026
+//   Mo Tu We Th Fr Sa Su
+//       1  2  3  4  5  6
+//    7  8  9 10 11 12 13
+//   14 15 16 17 18 19 20
+//   21 22 23 24 25 26 27
+//   28 29 30 31
+//   09:00  tab
+
+formatISODate(when);   // '2026-12-03'
+formatTime(when);      // '10:00'
+```
+
+The file picker's directory lister is **injectable**, which is the point: the
+thing being browsed does not have to be a filesystem. `node:fs` is only a lazy
+fallback, loaded inside a try/catch, so importing the module never requires a
+filesystem to exist.
+
+```js
+import { filePrompt } from 'ansimax';
+
+// A real directory, filtered — directories always show, so the way through
+// the tree is never hidden by a filter meant for files
+const config = await filePrompt({
+  message: 'Config',
+  cwd: './src',
+  filter: (entry) => entry.name.endsWith('.json'),
+});
+
+// …or something that is not a filesystem at all
+const entry = await filePrompt({
+  message: 'Entry in the archive',
+  cwd: '/',
+  readDir: (path) => archive.list(path),   // → [{ name, directory, size? }]
+});
+// ? Entry in the archive  /
+// ▶ 📁 assets/
+//      manifest.json 412 B
+//                                         → '/assets/logo.png'
+```
+
+`formPrompt` composes the single prompts rather than redrawing them, so every
+field keeps its own editing keys, validation and non-TTY fallback. A `when`
+predicate makes a field conditional, and a field that stops applying drops its
+stale answer instead of leaving it in the result:
+
+```js
+import { formPrompt } from 'ansimax';
+
+const answers = await formPrompt([
+  { name: 'name',    type: 'text',    message: 'Project name', allowEmpty: false },
+  { name: 'private', type: 'confirm', message: 'Private?', initial: false },
+  { name: 'org',     type: 'text',    message: 'Organisation',
+    when: (a) => a.private === true },
+  { name: 'port',    type: 'number',  message: 'Port', min: 1024, max: 65535 },
+], { title: 'New project' });
+
+// New project
+// ✔ Project name ansimax
+// ✔ Private? yes
+// ✔ Organisation brashkie
+// ✔ Port 8080
+//
+// → { name: 'ansimax', private: true, org: 'brashkie', port: 8080 }
+```
+
+A wizard adds steps and a progress bar. **Shift+Tab steps back**, re-running
+the previous field seeded with what it answered before — and it lands on the
+last field actually *shown*, so a field that `when` skipped is never somewhere
+the user gets sent:
+
+```js
+import { wizardPrompt } from 'ansimax';
+
+const answers = await wizardPrompt([
+  { title: 'Identity', fields: [
+    { name: 'name',  type: 'text', message: 'Your name', allowEmpty: false },
+    { name: 'email', type: 'text', message: 'Email' },
+  ] },
+  { title: 'Deployment', fields: [
+    { name: 'deploy', type: 'confirm', message: 'Deploy on push?' },
+    { name: 'target', type: 'text', message: 'Target host',
+      when: (a) => a.deploy === true },
+  ] },
+], { title: 'Setup' });
+
+// Setup
+// ░░░░░░░░ 0/2 Identity
+// ✔ Your name Moises
+// ✔ Email m@example.com
+// ████░░░░ 1/2 Deployment
+// ✔ Deploy on push? yes
+// ✔ Target host prod.example.com
+// ████████ 2/2
+//
+// → { name: 'Moises', email: 'm@example.com',
+//     deploy: true, target: 'prod.example.com' }
+```
+
+---
+
+### TUI Framework (v1.10.2 — Phase 9 complete)
+
+A reactive component tree on top of everything above. State is `signal` /
+`computed` / `effect`, which discover what they depend on by watching reads —
+so the frame's dependencies are whatever the views read, a write schedules
+exactly one redraw, and a write to something nothing draws schedules none.
+Each redraw goes through `renderFrame`, so a frame that changed one row emits
+one row.
+
+Same two rules as the prompts: **the library never calls `process.exit()`** —
+Ctrl+C resolves `app.done` — and **I/O is injected**, which is why an app can
+be driven by a fake stdin and asserted on as a string.
+
+```js
+import { createApp, signal, computed } from 'ansimax';
+
+const steps = ['build', 'test', 'publish'];
+const picked = signal(0);
+const log = signal([]);
+const status = computed(() => `${log.get().length}/${steps.length} done`);
+
+const app = createApp({
+  width: 34,
+  height: 9,
+  root: {
+    layout: 'rows',
+    gap: 1,
+    children: [
+      { view: () => `ansimax  ${status.get()}` },
+      {
+        id: 'steps',
+        focusable: true,
+        view: ({ focused }) => steps.map((step, i) => {
+          const cursor = i === picked.get() ? (focused ? '▸' : '·') : ' ';
+          const done = log.get().includes(step) ? '✓' : ' ';
+          return `${cursor} ${done} ${step}`;
+        }),
+        keys: {
+          up: () => { picked.update((n) => Math.max(0, n - 1)); return true; },
+          down: () => { picked.update((n) => Math.min(steps.length - 1, n + 1)); return true; },
+          enter: () => { log.update((l) => [...l, steps[picked.peek()]]); return true; },
+        },
+        // The tree records a rectangle per node, which is what makes this
+        // possible: the row is this node's own, not the screen's.
+        onMouse: (ev) => { if (ev.action === 'down') { picked.set(ev.localY); return true; } },
+      },
+      { view: () => 'enter runs · q quits' },
+    ],
+  },
+  keys: { q: () => app.stop(log.peek()) },
+  mouse: true,
+});
+
+console.log(await app.done);
+```
+
+```text
+ansimax  0/3 done                 after ↓ and two Enters:
+                                  ansimax  2/3 done
+▸   build                 →
+    test                            ✓ build
+    publish                       ▸ ✓ test
+                                      publish
+enter runs · q quits
+                                  enter runs · q quits
+```
+
+Focus moves with Tab and Shift+Tab, wrapping; a key the focused node does not
+handle bubbles to its ancestors, so a container can own the arrows while its
+children own Enter without either knowing about the other. `app.frame()` hands
+back the last frame as lines — for a test, or a screenshot.
+
+| | |
+|---|---|
+| `signal(v, { equals })` | writable state; `get` subscribes, `peek` does not |
+| `computed(fn, { equals })` | cached derivation, glitch-free, lazy |
+| `effect(fn)` | runs now and on change; returns its disposer |
+| `onCleanup(fn)` | teardown for the current effect run |
+| `batch(fn)` / `flushEffects()` | apply writes as one / drain the queue now |
+| `untrack(fn)` | read without subscribing |
+| `createApp(opts)` | mount a tree: `done`, `stop`, `redraw`, `focus`, `frame` |
+| `layoutTree(root, size, id)` | lines plus a rectangle per node |
+| `nodeAt(nodes, x, y)` | the deepest node under a point |
+
+---

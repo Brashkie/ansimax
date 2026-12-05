@@ -1,0 +1,1673 @@
+# Ansimax — Notas de release
+
+Cada release, con los ejemplos que vinieron con él. El historial escueto y
+legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
+
+[← Volver al README](../README.es.md)
+
+---
+
+
+### v1.10.2 — Fase 9 cerrada: el framework TUI reactivo
+
+- 🧬 **Fase 9 completa — `createApp`** — un árbol de componentes reactivo
+  construido sobre las piezas que dejaron las fases anteriores, no sobre
+  piezas nuevas. `signal` / `computed` / `effect` rastrean dependencias
+  observando las lecturas, así que un cuerpo que lee `b` solo cuando `a` es
+  verdadero deja de depender de `b` en el momento en que `a` se vuelve falso;
+  una derivación cuyas entradas se movieron pero cuyo resultado no, detiene la
+  propagación. `layoutTree` acomoda nodos en filas o columnas y registra un
+  rectángulo por nodo — la parte que una función de layout no puede darte, y
+  lo que hace posible el orden de foco y el hit-testing. El loop es un único
+  `effect` alrededor del layout, así que una escritura programa exactamente un
+  redibujado y cada redibujado pasa por `renderFrame`. Las teclas se enrutan
+  primero a la app, después al nodo con foco y sus ancestros, burbujeando.
+  116 tests, sin ninguna terminal de por medio
+- 🐛 **Corregido: un nodo que no dibujaba nada movía todos los de después** —
+  `panels.hsplit` renderiza un bloque vacío como una fila en blanco mientras
+  `vsplit` no le da columnas, así que en un layout `rows` un hijo cuyo `view`
+  devolvía `''` empujaba a todos los hermanos siguientes una fila debajo del
+  rectángulo que ellos mismos reportaban, y un clic sobre uno de ellos no
+  acertaba nada. Un nodo que no dibuja nada ahora no ocupa nada, en ninguno de
+  los dos ejes, gap incluido
+- ⚡ **`deflate` hasta 1.88x** — y el perfil dijo lo contrario de lo que
+  habría adivinado un plan: el matching LZ77, el sospechoso obvio, era el 4.5%
+  del tiempo y el **planificador de bloques el 42%**. El costo en bits de un
+  bloque ahora se calcula desde sus tablas de frecuencias (`Σ freq × (len +
+  extra)`) en lugar de una segunda pasada por los tokens, los candidatos a
+  fusión suman las frecuencias de sus dos mitades en vez de re-escanear, y los
+  símbolos de longitud y distancia salen de tablas planas en lugar de un
+  escaneo hacia atrás sobre las bases del RFC. Los tres son exactos, así que
+  la salida es byte-idéntica en 55 casos de corpus y 16.000 verificaciones de
+  conformidad contra `node:zlib`, en las dos direcciones
+- ⚡ **`scatterPlot` hasta 2.79x, `heatmap` 1.91x, `areaChart` 1.71x,
+  `barChart` hasta 1.40x** — los charts dejaron de copiar su entrada y de
+  re-derivar lo que ya tenían. `scatterPlot` lee los puntos del llamador donde
+  están en vez de copiarlos a objetos `{x, y}` y después a dos arrays más para
+  encontrar el extent; `areaChart` resuelve la altura de cada columna una vez
+  en lugar de `height` veces; `heatmap` mide su grid en el lugar; `barChart` ya
+  no copia en profundidad cada serie al entrar. Salida idéntica en 556
+  combinaciones de opciones, `colorFn` con estado incluidas
+- ⚡ **`passwordStrength` 1.46x, tipear 1.26x** — la estimación de fortaleza
+  hacía dos spreads a arrays, un `Set` de strings de un carácter y cuatro
+  escaneos regex de todo el string donde una sola pasada responde las cuatro
+  preguntas. `withCaret`, que corre en cada pulsación, dejó de construir un
+  array de caracteres para obtener tres substrings — verificado en todas las
+  posiciones del caret de 14 strings, con secuencias emoji ZWJ y marcas
+  combinantes incluidas
+- 🧹 **Eliminado** — `lengthCode` / `distanceCode` (las tablas planas los
+  reemplazaron), los cuatro regex de `CLASSES`, y un resolver placeholder que
+  el ejecutor de la `Promise` nunca podía dejar invocable. `extent` en
+  `charts` se partió para que la regla de un rango fijado o constante viva en
+  un solo lugar
+- ↩️ **La regresión de `barChart` de v1.10.1 quedó pagada** — esa release
+  listó una fila que iba para el lado equivocado (27 → 38 µs, el precio de
+  medir las etiquetas por ancho visible en lugar de longitud UTF-16) en vez
+  de esconderla. La corrección se queda y el costo se fue:
+  `barChart/3x24-stacked` ahora mide **20 µs**, por debajo de donde estaba
+  antes de la corrección, porque las copias que hacía de su entrada valían
+  más de lo que la medición costó nunca
+- 🔬 **Medido y descartado, anotado en el código** — el unrolling DO16 de
+  zlib para `adler32` da **0.83x**, o sea más lento, porque V8 optimiza mejor
+  el bucle tenso que la forma desenrollada a mano; pasar el mapeador de paleta
+  por `rgbToOklabInto` midió entre 0.91x y 1.24x entre corridas, que es decir
+  que no midió nada
+- 🧪 **4.175 tests** en 47 suites, 100% de statements, functions y lines,
+  `biome ci` sin warnings
+
+### v1.10.1 — Fases 11 y 12 más rápidas, cinco clamps en uno
+
+- ⚡ **`medianCutPalette` 3,59x** — cada bucket es un rango sobre un único
+  `Int32Array` compartido, la mediana ponderada sale de una partición de tres
+  vías en vez de un sort con comparador, y la conversión Oklab dejó de asignar
+  dos objetos por color. Salida byte-idéntica en el espacio `oklab` por defecto
+- ⚡ **QR 2,69x–2,84x** — `penaltyScore` recibía cada línea como un callback
+  `get(i)`, así que leer un módulo costaba una llamada indirecta por cada
+  módulo de cada máscara. Grid plano `Uint8Array`, siete variables locales en
+  vez de un array desplazado para el historial de la regla 3, y el símbolo
+  construido una vez en lugar de una por máscara. Byte-idéntico en 244 casos
+- ⚡ **`fuzzySearch` hasta 1,81x** — la tabla del patrón era un
+  `Map<string, number>`, y `peq.get(text[j])` asignaba un string de un
+  carácter por posición de texto: 200.000 por búsqueda sobre un pool de
+  20.000. Ahora es un `Int32Array` indexado por código de carácter. Verificado
+  en 69.600 comparaciones sin una sola diferencia
+- 🎯 **Dos de los tres planes estaban mal, y medir primero lo detectó** — las
+  notas de v1.10.0 decían que el costo de QR era reconstruir el símbolo por
+  máscara y que el de `fuzzySearch` era el ancho del registro de Myers. El
+  perfil de CPU puso `buildCanvas` en el 1,5% del tiempo de QR y `_myers` en
+  el 4,6% del de la búsqueda
+- 🐛 **Las etiquetas de un chart se medían mal** — `plots.ts` quitaba sólo los
+  escapes de color y medía el ancho con `.length`, así que una etiqueta CJK o
+  emoji quedaba dispuesta a la mitad del ancho que ocupa y el chart salía
+  desalineado. `heatmap` con etiquetas `温度` y `湿度` ahora produce filas del
+  mismo ancho visible. Cuesta 27 → 38 µs en `barChart`, y está en el changelog
+  en vez de escondido
+- 🐛 **`decodeJPEG` podía poner NaN en un canal** — su clamp era
+  `Math.min(255, Math.max(0, Math.round(v)))`, y las dos comparaciones contra
+  NaN son falsas, así que un scan corrupto envenenaba todo lo que venía detrás
+- 🐛 **`clamp01(NaN)` devolvía NaN**, desde la función cuyo único trabajo es
+  mantener un valor dentro de `[0, 1]`. Sólo NaN es caso especial — un chequeo
+  de finitud a secas habría movido `Infinity` de `1` a `0`, que es lo que hizo
+  el primer intento y lo detectó su propio test
+- 🐛 **Una paleta se rompía en silencio pasados 2.097.152 colores distintos** —
+  el split empaquetaba sus dos límites de grupo en un número, 21 bits cada
+  uno. Sin error, sólo los rangos equivocados
+- 🧹 **Cinco clamps de byte en uno, tres regex SGR en ninguno** — cuatro de
+  los cinco eran la misma función escrita de cuatro maneras y el quinto era el
+  bug de JPEG; los módulos de charts y JSON ahora usan el `stripAnsi` y el
+  `visibleLen` de la propia librería
+- 🧪 **4.023 tests**, 100% de cobertura, lint en cero warnings
+
+### v1.10.0 — Fases 10, 11 y 12 completas, prefiltro fuzzy
+
+- 🖼️ **Fase 12 cerrada** — cinco módulos nuevos y lo que faltaba de imagen:
+  `encodeCode128` / `encodeEAN13` / `renderBarcode` (los tres code sets de
+  Code 128 con cambio automático, el primer dígito de EAN-13 en la tabla de
+  paridad), `encodeSixel` (el formato abierto de DEC, paleta por median cut en
+  Oklab), `decodePNG` / `encodePNG` (todas las formas no animadas de PNG,
+  Adam7 incluido), `decodeJPEG` (baseline secuencial, cualquier submuestreo,
+  intervalos de restart), y `encodeKittyImage` / `encodeITerm2Image` — esos
+  dos siguen siendo **opt-in**, porque `renderImageAuto` nunca emite un
+  protocolo propietario
+- 🗜️ **DEFLATE y zlib, escritos desde cero** — `deflate` / `inflate` /
+  `crc32` / `adler32`. PNG los necesita e importar `node:zlib` ataría a
+  cualquiera que use el código de imagen a un runtime con forma de Node.
+  Comprime igual o mejor que zlib nivel 6 en todo el corpus, tras dos
+  hallazgos: el Huffman fijo por sí solo no comprimía las scanlines de PNG
+  **en absoluto**, y una vez resuelto con tablas dinámicas, lo que quedaba de
+  diferencia eran los **límites de bloque** y no el Huffman — así que el
+  encoder corta fino y fusiona bloques adyacentes mientras fusionar cueste
+  medidamente menos bits
+- 🎨 **`medianCutPalette` y `createPaletteMapper`** — median cut de Heckbert
+  con los cortes en Oklab y la mediana ponderada por píxeles, más un mapper
+  que precalcula la paleta en vez de rederivarla en cada píxel. Ese mapper
+  llevó el encode Sixel de una imagen 320×240 de 3.448 ms a 71 ms (**48.6x**):
+  `nearestPerceptual` estaba convirtiendo las 256 entradas de paleta a Oklab
+  **por cada píxel**, 19,7 millones de raíces cúbicas
+- ⚡ **Gamma sRGB tabulada** — el `Math.pow` de la función de transferencia es
+  la parte cara de cualquier conversión a Oklab, y la entrada es un byte, así
+  que hay exactamente 256 respuestas. No es una aproximación: un canal entero
+  recibe el mismo double. Convertir 12.288 colores a Oklab pasó de 5,8 ms a
+  2,2 ms, y `medianCutPalette` es 1,28x más rápido
+- 🧪 **Fase 12 verificada contra implementaciones externas**, nunca contra sus
+  propios tests: los 107 patrones de Code 128 y 4.000 payloads ida y vuelta;
+  3.000 códigos EAN-13; 2.500 entradas DEFLATE en ambos sentidos contra
+  `node:zlib`; 15 variantes de PNG de Pillow decodificadas píxel a píxel y
+  nuestros archivos releídos por pngjs, UPNG *y* Pillow; 124 JPEG contra
+  libjpeg (error medio por canal 0,02 en 4:4:4 frente a 0,85 de jpeg-js); 400
+  imágenes Sixel por un decoder externo
+
+- 🧾 **Fase 11 cerrada** — ocho controles interactivos en un módulo `prompts`
+  nuevo: `textPrompt` (editor de línea sobre code points, teclas de shell,
+  historial, autocomplete fuzzy), `passwordPrompt` (+ `passwordStrength`),
+  `numberPrompt`, `confirmPrompt`, `datePrompt` (calendario + reloj),
+  `filePrompt`, `formPrompt` y `wizardPrompt`
+- 🚪 **La librería nunca llama a `process.exit()`** — Ctrl+C resuelve el
+  centinela `PROMPT_CANCELLED`, así que quien llama decide qué significa
+  cancelar. Una librería que sale en Ctrl+C toma esa decisión por todo
+  programa que la importe, incluidos los que corren dentro de un build
+- 🔌 **La I/O se inyecta, nunca se va a buscar** — cada prompt recibe `input`
+  y `output`, y eso es lo que hace al módulo testeable sin terminal (los 187
+  tests de prompts manejan un stdin falso) y lo que permite correr un prompt
+  sobre un socket o una pty. Sin TTY cada uno resuelve su default en vez de
+  colgarse, así el mismo script funciona en CI
+- 🧩 **Un solo núcleo de sesión** — `runSession` es dueño del modo raw, del
+  listener de `parseKeys`, del redibujado consciente del wrap, del teardown
+  idempotente y de los handlers de señales que restauran el cursor. Un solo
+  lugar donde una terminal puede quedarse sin cursor, y un solo lugar que lo
+  arregla
+- 📅 **Aritmética de calendario, no de fechas** — 31 ene + 1 mes es 28/29 feb
+  y nunca 3 mar, y un día fuera de `min`/`max` se atenúa y **rechaza** el
+  movimiento en lugar de deslizarse a otro
+- 🗂️ **El listador del picker de archivos es inyectable** — así lo que se
+  navega no tiene que ser un filesystem (un archivo comprimido, un bucket, un
+  host remoto); `node:fs` es solo un fallback perezoso dentro de un try/catch
+- 🔙 **Shift+Tab retrocede en un wizard**, re-ejecutando el campo anterior con
+  lo que había respondido — y aterrizando en el último campo realmente
+  *mostrado*, así un campo que `when` salteó nunca es un lugar al que mandar
+  al usuario
+- 🐛 **Cuatro bugs encontrados ejecutando el código, no leyéndolo** — el
+  autocomplete daba `"develop"` para `"fea"` (el matcher no está anclado, así
+  que 2 errores sobre una consulta de 3 caracteres matchea casi todo; el
+  presupuesto ahora escala con la consulta); `Number('')` es `0`, así que un
+  campo numérico vacío empujaba desde cero y quedaba clampeado, a una tecla
+  del mínimo; un filtro más Enter en el picker **subía un nivel** porque `..`
+  quedaba seleccionado y sin matchear; y `/` era su propio padre, así que
+  seguir `..` en la raíz recargaba `/` para siempre
+- 🧹 **Tres marcas `istanbul ignore` eliminadas** del núcleo de sesión —
+  estaban *dentro* de sus bloques `catch`, donde la marca solo cubre la
+  sentencia siguiente, así que no ocultaban nada y marcaban como inalcanzables
+  caminos que no lo son. Un `render()` que lanza, un `onKey()` que lanza y un
+  stdin que rechaza el modo raw ahora tienen tests reales, y cada uno devuelve
+  la terminal antes de resolver
+
+- 📊 **Fase 10 cerrada** — siete tipos de chart nuevos, todos funciones puras
+  de datos a string: `barChart` (vertical/horizontal × agrupadas/apiladas),
+  `areaChart`, `heatmap`, `pieChart` (y donut), `scatterPlot` (braille, 8
+  puntos por celda), `boxPlot` + `boxStats`, `candlestick`,
+  `createStreamChart` (ventana móvil) y `composePlots` (grid de dashboard)
+- 🧮 **`minMax`** — mínimo y máximo finitos en una pasada. No es una
+  comodidad: `Math.min(...valores)` pasa un argumento por elemento, así que
+  **todos** los charts lanzaban `RangeError: Maximum call stack size exceeded`
+  pasadas unos cientos de miles de muestras. `areaChart`, `heatmap`,
+  `sparkline` y `lineChart` reventaban con una serie de 300k y ahora renderizan
+  un millón
+- ⚡ **`heatmap` 1.66x** — cada paso del ramp se ensancha una vez en lugar de
+  llamar a `repeat` por celda (un grid 40×20: 800 allocations → 8)
+- 🎨 **Barras apiladas legibles sin color** — sin `colorFn` todas las series
+  apiladas se dibujaban con `█` y eran indistinguibles; ahora se sombrean
+  `█▓▒░▚▞`, y quien pasa un `colorFn` sigue recibiendo bloques sólidos
+- 📐 **Una serie constante ya no sale en blanco** — una serie plana ensanchaba
+  su banda hacia arriba, dejando todas las muestras en el suelo: un canvas
+  vacío que parecía falta de datos. Ahora la banda se centra cuando no hay
+  límite fijado, y se ensancha alejándose del límite que sí fijó quien llama
+- 🔳 **Generación de códigos QR** — `encodeQR`, `renderQR`, `qrCapacity`. Las
+  40 versiones, 4 niveles ECC, modos numérico/alfanumérico/UTF-8, todos los
+  patrones de función, format y version info con BCH, y las 8 máscaras
+  puntuadas con las reglas del estándar. Construido sobre la capa Reed-Solomon
+  de v1.7.5, sin dependencias. Con half-blocks, mitad de alto que de ancho
+- 🔎 **Prefiltro de caracteres en `fuzzySearch`** — un candidato al que le
+  faltan más de `maxErrors` caracteres del patrón se descarta sin correr Myers:
+  **2.3x** cuando nada matchea, 1.35x en conjuntos diversos, y 0.99x en los
+  homogéneos porque el filtro se autodesactiva cuando no rinde
+- 🧹 **Tres marcas `istanbul ignore` eliminadas** del núcleo de sesión de los
+  prompts — estaban *dentro* de sus bloques `catch`, donde la marca solo cubre
+  la sentencia siguiente, así que no ocultaban nada y marcaban como
+  inalcanzables caminos que no lo son. Un `render()` que lanza, un `onKey()`
+  que lanza y un stdin que rechaza el modo raw ahora tienen tests reales, y
+  cada uno devuelve la terminal antes de resolver
+- 🎯 **`scatterPlot` descarta los puntos fuera de la ventana en vez de pegarlos
+  al borde** — un punto a la derecha de `xMax` se dibujaba *sobre* el borde
+  derecho, y uno debajo de `yMin` en la fila de abajo: una marca donde no hay
+  muestra. Los puntos a la izquierda o arriba ya se descartaban, así que ni
+  siquiera era simétrico. Un punto exactamente sobre un límite sigue dibujándose
+- 🥧 **El último límite de `pieChart` ahora es abierto** — las fracciones son
+  floats y seis porciones iguales suman 0,9999999999999999, dejando una astilla
+  del círculo sin asignar; abriendo el límite, todo ángulo cae en una porción
+  por construcción y no por un fallback
+- 🗂️ **Una raíz de filesystem o de unidad no tiene padre** — `/` es su propio
+  último separador, así que `..` aparecía en la raíz y seguirlo recargaba `/`
+  para siempre. `C:` y `C:\` también son tope
+- 🧹 **Código muerto eliminado de `deflate`** — un `get offset()` que nadie
+  llamaba, y un término de corrección del header zlib que nunca podía dispararse:
+  RFC 1950 pide que `CMF * 256 + FLG` sea múltiplo de 31, y `0x7801` es
+  exactamente `31 * 991`
+- 🪟 **El separador del picker de archivos ahora usa el de la plataforma** por
+  defecto cuando se usa el lister de `node:fs` — en Windows se leía
+  `C:\Users\me/Documents/notes.txt`. Con un `readDir` propio sigue siendo
+  `/`, porque un archivo comprimido o un bucket tienen su propia convención
+- 🔢 **`createCounter` reportaba `0/s` a alta velocidad** — la tasa se mide
+  entre ticks y `Date.now()` tiene resolución de milisegundo, así que los
+  ticks dentro del mismo milisegundo daban `dt === 0` y **se descartaban de la
+  tasa por completo**. Un contador con miles de eventos por milisegundo — el
+  único caso para el que existe un medidor de tasa — marcaba cero. Ahora esos
+  eventos se retienen y se cuentan contra el próximo intervalo que sí se puede
+  medir: 150 ticks en un milisegundo y uno 100 ms después da ~`1.5K/s`
+- 📄 **Todos los ejemplos de ambos READMEs ahora se ejecutan** — los 170
+  bloques de JavaScript se extraen y se corren contra el paquete compilado, y
+  sus imports se verifican contra los exports reales. 164 corren con sólo
+  `ansimax` instalado; los 6 que necesitan `sharp` o un `.flf` de figlet lo
+  dicen. El pase encontró tres **imports faltantes** (`renderImageAuto`,
+  `encodeSixelDetailed` y `gradient` se llamaban sin importarlos), comentarios
+  de salida que el código nunca producía, dos formas de argumento equivocadas,
+  33 bloques con variables sin definir, y diez bloques en español a los que
+  les faltaba el setup que el inglés ya tenía
+- 🧪 **4.020 tests** en 44 suites, **100% de cobertura de statements, líneas
+  y funciones**, lint en cero warnings.
+  `passwordStrength` corre a 1,89 M/s y `formatISODate` a 11,6 M/s
+
+```js
+import { renderQR, encodeQR, qrCapacity } from 'ansimax';
+
+console.log(renderQR('https://npmjs.com/package/ansimax'));
+
+const qr = encodeQR('https://example.com', { level: 'Q' });
+qr.version;  // → 3
+qr.size;     // → 29   (version * 4 + 17)
+
+qrCapacity(40, 'L', 'byte');  // → 2953
+```
+
+Salida de la primera línea:
+
+```
+█████████████████████████████████
+██ ▄▄▄▄▄ █▀▄▄▄▀▀▄██▀▄ ▀█ ▄▄▄▄▄ ██
+██ █   █ ██▀▀ █▀█▄▀█▀▄▄█ █   █ ██
+██ █▄▄▄█ █▄▀▀█ ▄▀▀ █  ▀█ █▄▄▄█ ██
+██▄▄▄▄▄▄▄█▄█▄▀▄█▄▀▄▀ █▄█▄▄▄▄▄▄▄██
+██ ▀▄█ █▄▀▀██▀▄▀█▀  ██ █▀█▄▀█▄▀██
+██▀▄  ▄▄▄▀█ ▄  ▀ ▄ ▀▀▀██ ▀▀█▄ ▄██
+██▀ ▄██▄▄█▀▄▀▀██  ▄▄▄█ ▀ ██ █▄ ██
+██ ▀▀ ██▄█▄▄█ ▄▄█▀▄ ▀▀▄ ▀▄  █ ▄██
+██▄▀ ▀▄█▄▀█▄▄ ▄▀█▄▀ ██▀  ██ ▀▄ ██
+██▄▀  ▄▄▄ ▄█▄▀ ▀ ▀█▀ █▀█ ▀▄▀█ ▄██
+██▄█▄▄██▄█▀ ▄███ █ ▄█  ▄▄▄ █▀▀▀██
+██ ▄▄▄▄▄ ██  ▄ ▄█▀▀ █  █▄█  █▄▄██
+██ █   █ █▄ ▀▀ ▀█▄  ▀█▄▄▄▄ █▀▀ ██
+██ █▄▄▄█ █▄   ▄  ▀█   ▀█▀  ▄█▀▄██
+██▄▄▄▄▄▄▄█▄▄██▄██▄▄▄█▄▄▄█▄███▄▄██
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+```
+
+Vale señalar la verificación: cada QR se decodificó con un decoder **externo**
+y cada matriz se comparó módulo a módulo contra un encoder de referencia — eso
+detectó dos entradas erróneas en los 320 valores de las tablas de versión. La
+suite de charts verifica geometría (cuántas filas, dónde cae la tinta, entrada
+degenerada) en lugar de snapshots, y seis casos renderizan series de 400k–1M
+muestras solo para que el desborde de pila no vuelva.
+
+Una medición salió al revés de lo esperado y quedó anotada en el código: el
+chequeo de finitud hecho a mano `v === v && v !== Infinity && v !== -Infinity`
+dentro de `minMax` es **1.30x más lento** que `Number.isFinite(v)`, que V8
+compila a una sola comprobación. La versión "lista" se eliminó.
+
+### v1.9.5 — Dos cuelgues corregidos, lint limpio, `fuzzySearch` 2.7x
+
+Corrección de bugs, limpieza y optimización. Sin cambios de API; 3.382 tests
+verdes y `biome ci` en **cero warnings** por primera vez.
+
+- 🐛 **`gcd`/`lcm` colgaban el proceso** con `NaN` o `Infinity` — el bucle de
+  Euclides no puede terminar porque `NaN % NaN` es `NaN` y `NaN !== 0` siempre
+  es verdadero. No lanzaba, se quedaba girando. Y no hace falta abusar de los
+  tipos: ambos son `number` normales, así que un valor mal calculado llegaba
+  con tipos válidos. Ahora devuelve `0`.
+- 🐛 **`createScreenBuffer` crasheaba o se quedaba sin memoria** —
+  `Math.max(0, NaN)` es `NaN`, así que `new Array(NaN)` lanzaba, y
+  `createScreenBuffer(1e9, 1)` allocaba hasta matar el proceso. Las dimensiones
+  no finitas ahora son `0`, y un tamaño absurdo lanza un
+  `ANSIMAX_BUFFER_TOO_LARGE` legible.
+- ⚡ **`fuzzySearch` 2.7x más rápido**, resultados idénticos — el bitmask de
+  Myers se reconstruía por cada candidato (20.000 `Map` idénticos por búsqueda)
+  y el comparador re-ejecutaba `key()` en cada comparación.
+- 🧹 **41 warnings de lint → 0.** Se rechazó un autofix: reescribir
+  `slope > 0 ? slope : 0` como `Math.max(slope, 0)` **no** es equivalente
+  (`Math.max(NaN, 0)` es `NaN`) y habría añadido la misma clase de bug.
+
+Los dos bugs se encontraron haciendo fuzzing de la API pública, no leyéndola.
+
+### v1.9.4 — Fast paths de ancho: `wrapAnsi` 168x más rápido
+
+Optimización pura — **sin cambios de API ni de comportamiento**. Cada ancho y
+cada wrap es idéntico byte a byte a v1.9.3, verificado con 39.663 comparaciones
+directas entre ambos builds antes de correr la suite. 3.364 tests verdes.
+
+`visibleLen` era el cuello de toda la librería, y `Intl.Segmenter` era el 96%
+de su coste: 7,8 de 8,2 µs haciendo segmentación de grafemas con ICU para
+establecer que once letras latinas ocupan una celda cada una. El ASCII
+imprimible — y el ASCII envuelto en escapes, que es el caso común aquí — ahora
+toma un atajo exacto, y `wrapAnsi` dejó de medir dos veces cada palabra que no
+se parte.
+
+```
+wrapAnsi/1kb-80          2110.489 → 12.567 µs   167.9x
+balancedWrap/1kb-80      2314.826 → 30.573 µs    75.7x
+visibleLen/ascii-1kb      427.416 →  2.944 µs   145.2x
+wrapAnsi/colored-1kb     2327.029 → 106.072 µs    21.9x
+visibleLen/colored-1kb    502.462 → 77.062 µs     6.5x
+```
+
+CJK y emoji no cambian por diseño — necesitan segmentación real de grafemas.
+Ningún caso empeoró. Añade también `npm run bench`, un harness sin dependencias.
+
+### v1.9.3 — Decodificación de chunks + dispatcher de atajos
+
+Solo aditivo; nada existente cambió de comportamiento. 3.419 tests verdes.
+
+- ⌨️ **`parseKeys` / `splitSequences`** — un solo evento `data` de stdin suele
+  traer varias teclas; `parseKey` procesa exactamente una, así que un chunk
+  completo devolvía `'unknown'`. El splitter no pierde nada, mantiene enteros
+  los reportes de mouse SGR y nunca parte un emoji en mitades surrogate — Fase 9
+- 🗺️ **`createKeymap()`** — asocia atajos a handlers en vez de una cadena de
+  `if (matchKey(...))`; dedup canónico (`'shift+ctrl+up'` ≡ `'Ctrl+Shift+Up'`),
+  match exacto de modificadores, y `handle` devuelve `false` para que las teclas
+  no mapeadas pasen como texto — primer ladrillo de la capa TUI
+- 🧪 **+26 tests**
+
+```js
+import { parseKeys, createKeymap } from 'ansimax';
+
+parseKeys('\x1b[A\x03').map((k) => k.name);  // ['up', 'c']
+
+const keys = createKeymap().bind(['ctrl+c', 'q'], () => process.exit());
+keys.handle(parseKeys('\x03')[0]);  // true
+```
+
+### v1.9.2 — Biome, releases por tag, trusted publishing
+
+Solo infraestructura — **no cambió código de runtime** y la API pública es
+idéntica. Los 3.419 tests siguen verdes.
+
+- 🧹 **Biome reemplaza ESLint + Prettier** — una sola herramienta, seis dev
+  deps menos, `npm run ci` en local y en CI; el lint ahora sí bloquea
+- 🏷️ **Las releases se disparan por tag** — `npm version patch && git push
+  --follow-tags` publica; la cadena release → publish anterior nunca podía
+  dispararse, porque GitHub no lanza workflows desde eventos del `GITHUB_TOKEN`
+- 🔐 **El publish ahora vive en el workflow del tag** — se autentica con el
+  secret `NPM_TOKEN` (token granular, *Bypass 2FA*) y lleva una attestation de
+  provenance firmada; pasar a OIDC es cambiar una línea
+- 📖 **Docs** — badges de npm/CI en vivo, conteos de tests corregidos (las
+  tablas seguían en v1.3.0), link a `CONTRIBUTING.md` arreglado, imagen
+  inexistente eliminada y nueva sección de Desarrollo / Publicar
+
+### v1.9.1 — Matcher de atajos + detección de hyperlinks
+
+- ⌨️ **`matchKey`** — compara un evento de tecla decodificado contra un string
+  de atajo (`'ctrl+c'`, `'shift+tab'`, `'alt+enter'`); alias de modificador/tecla,
+  exacto en modificadores — Fase 9
+- 🔗 **`supportsHyperlinks`** — detección de enlaces clicables OSC 8 (solo env);
+  también integrado en `detectCapabilities()` como el flag `hyperlinks` — Fase 8
+- 🧪 **+15 tests**
+
+```js
+import { parseKey, matchKey, supportsHyperlinks } from 'ansimax';
+
+matchKey(parseKey('\x03'), 'ctrl+c');   // true   (Ctrl+C)
+supportsHyperlinks();                    // true en iTerm2, WezTerm, VS Code, kitty, …
+```
+
+### v1.9.0 — Parsing de input (Fase 9) + Fase 8 completada
+
+- ⌨️ **Módulo `input`** — `parseKey` / `parseMouse`: parsers puros que convierten secuencias de escape crudas en eventos estructurados de teclado/mouse (flechas, modificadores, teclas de función, mouse SGR) — Fase 9
+- 📐 **Tamaño del terminal** — `detectCapabilities()` ahora reporta `columns`/`rows` (fallback 80×24) — **Fase 8 completada** ✅
+- 📓 **Showcase** — añadido un ejemplo de teclado y mouse
+- 🧪 **+40 tests**
+
+```js
+import { parseKey, parseMouse } from 'ansimax';
+
+parseKey('\x1b[1;5C');        // { name: 'right', ctrl: true, ... }  (Ctrl+Right)
+parseMouse('\x1b[<0;10;5M');  // { x: 10, y: 5, button: 'left', action: 'down', ... }
+```
+
+Reemplazo directo de `1.8.1`.
+
+### v1.8.1 — Base de capacidades (Fase 8) + layering z-index (Fase 9)
+
+- 🧭 **`detectCapabilities()`** — un snapshot consolidado y sin efectos secundarios (TTY, CI + proveedor, colorDepth, programa, Windows Terminal, protocolo de imagen, aspecto de celda) — Fase 8
+- 🗂️ **`compositeLayers()`** — aplana capas superpuestas por prioridad z con transparencia por celda (popups sobre un fondo) — Fase 9
+- 📓 **Showcase actualizado** — ejemplos copy-paste de charts, fuzzy, buffer + capas, pipeline y detección de capacidades
+- 🧪 **+25 tests**
+
+```js
+import { detectCapabilities, compositeLayers } from 'ansimax';
+
+detectCapabilities().colorDepth;   // 'none' | 'basic' | '256' | 'truecolor'
+
+// A layer's `content` is one string per row, so a block is an array of lines.
+const bg = { content: Array.from({ length: 4 }, () => '·'.repeat(20)), z: 0 };
+const popup = { content: ['┌────────┐', '│ Saved! │', '└────────┘'], x: 5, y: 1, z: 1 };
+console.log(compositeLayers([bg, popup], 20, 4).join('\n'));
+// ····················
+// ·····┌────────┐·····
+// ·····│·Saved!·│·····
+// ·····└────────┘·····
+```
+
+Reemplazo directo de `1.8.0`.
+
+### v1.8.0 — Buffer de pantalla virtual, pipeline de plugins, dither Sierra-Lite
+
+Un minor grande. Dos fases cierran sobre las bases de 1.7.x, más un 7º kernel de dithering.
+
+- 🖥️ **Módulo `buffer`** — `createScreenBuffer` compone el frame fuera de pantalla; `renderFrame` / `renderFrameCost` emiten el ANSI mínimo (cursor-move + runs) para actualizarlo (usa `diffRow`) — Fase 9
+- 🔌 **Módulo `pipeline`** — `createPipeline`: etapas con nombre y deps `after`, ejecutadas en orden de dependencias pasando el valor, sync o async (usa `topoSort`) — Fase 13
+- 🎞️ **Dither Sierra-Lite** — el kernel de 3 taps más barato; el set ahora es 7 — mejora de la Fase 3
+- 🧪 **+45 tests**
+
+```js
+import { createScreenBuffer, renderFrame, createPipeline } from 'ansimax';
+
+const buf = createScreenBuffer(40, 10);
+buf.text(0, 0, 'health: 100');
+const prev = buf.rows();
+buf.text(8, 0, ' 90');
+process.stdout.write(renderFrame(prev, buf.rows())); // solo el run cambiado
+
+await createPipeline()
+  .use({ name: 'upper', after: ['trim'], run: (s) => s.toUpperCase() })
+  .use({ name: 'trim', run: (s) => s.trim() })
+  .run('  hi  ');                                     // 'HI'
+```
+
+Reemplazo directo de `1.7.7`.
+
+### v1.7.7 — Diff intra-línea (Fase 9) + wrap con guionado
+
+- 🩹 **Módulo `diff`** — `diffRow` / `diffRowCost`: diff de daño a nivel de columna con fusión por costo en bytes ANSI (los huecos cortos se sobrescriben en vez de saltar), O(N) — Fase 9
+- ✂️ **Wrap con guionado** — `wrapAnsi(text, width, { hyphenate: true })` corta palabras largas con un `-` final — mejora de la Fase 4
+- 🧪 **+35 tests**
+
+```js
+import { diffRow, wrapAnsi } from 'ansimax';
+
+diffRow('the quick brown fox', 'the slow  brown fox'); // [{ col: 4, text: 'slow ' }]
+wrapAnsi('superlongword', 6, { hyphenate: true });     // ['super-','longw-','ord']
+```
+
+Reemplazo directo de `1.7.6`.
+
+### v1.7.6 — Orden topológico (Fase 13) + ETA por regresión lineal
+
+- 🔗 **Módulo `dag`** — `topoSort` / `tryTopoSort` (algoritmo de Kahn): orden de dependencias determinista con un `CycleError` accionable que nombra el bucle — Fase 13
+- 📈 **ETA suavizado lineal** — `createETA({ smoothing: 'linear' })` ajusta una recta de mínimos cuadrados sobre la ventana; aguanta muestras intermedias ruidosas — mejora de la Fase 7
+- 🧪 **+35 tests**
+
+```js
+import { topoSort, createETA } from 'ansimax';
+
+topoSort(['render', 'layout'], [{ before: 'layout', after: 'render' }]); // ['layout','render']
+createETA({ total: 1000, smoothing: 'linear' });
+```
+
+Reemplazo directo de `1.7.5`.
+
+### v1.7.5 — Reed-Solomon (GF 2^8) + dithering Bayer 8×8
+
+- 🧮 **Módulo `ecc`** — corrección Reed-Solomon sobre GF(2^8): `reedSolomonEncode`, `rsGeneratorPoly`, `gfMul`, `gfPow` (el núcleo matemático de QR) — Fase 12; verificado contra el vector canónico de QR
+- 🎞️ **Bayer 8×8** — `gradientRect({ dither: 'bayer8' })` para control de banding más fino — mejora de la Fase 2
+- 🧪 **+30 tests**
+
+```js
+import { reedSolomonEncode, gradientRect } from 'ansimax';
+
+reedSolomonEncode([0x10, 0x20, 0x0c, 0x56], 10);   // 10 bytes de ECC
+gradientRect({ width: 60, height: 20, preset: 'viridis', dither: 'bayer8' });
+```
+
+Reemplazo directo de `1.7.4`.
+
+### v1.7.4 — Dithering de color perceptual + kernels Stucki/Burkes
+
+- 🎨 **`ditherColor`** — cuantización de color con difusión de error que elige cada pixel por ΔE de Oklab, no por distancia RGB — Fase 12 (combina la métrica de v1.7.0 con los kernels de v1.6.2)
+- 🧩 **2 kernels más** — `'stucki'` y `'burkes'` se suman al set de dithering (ahora 6), usables en `fromImage` y `ditherColor` — mejora de la Fase 3
+- 🧪 **+30 tests**
+
+```js
+import { ditherColor } from 'ansimax';
+
+const palette = [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }, { r: 255, g: 0, b: 0 }];
+const pixels = Array.from({ length: 2 }, (_, y) =>
+  Array.from({ length: 4 }, (_, x) => ({ r: x * 60, g: y * 120, b: 128 })));
+const dithered = ditherColor(pixels, palette, { algorithm: 'stucki', metric: 'oklab' });
+// Every pixel that comes back is one of the three palette entries.
+console.log(dithered[0][0]);   // { r: 0, g: 0, b: 0 }
+```
+
+Reemplazo directo de `1.7.3`.
+
+### v1.7.3 — Tween spline por keyframes (Catmull-Rom)
+
+- 〰️ **Spline por keyframes** — `keyframes` recorre N waypoints con un spline Catmull-Rom C¹ (velocidad continua en cada frame, sin quiebres) — mejora de la Fase 6
+- 🧮 **`interpolateSpline`** — muestreo spline puro y consciente de forma; pasa exactamente por cada waypoint, cae a lineal con dos frames
+- 🧩 **`keyframeStep`** — `AnimationStep` componible; los tres también en el namespace `tween`
+- 🧪 **+35 tests**
+
+```js
+import { keyframes, interpolateSpline } from 'ansimax';
+
+console.log(interpolateSpline([0, 100, 0], 0.5));   // 100 — a través del pico
+
+const drawBar = (v) => process.stdout.write(`\r${'█'.repeat(Math.round(v / 5))} ${Math.round(v)}%  `);
+await keyframes({ frames: [0, 100, 60, 80], duration: 1200, onUpdate: drawBar });
+process.stdout.write('\n');
+```
+
+Reemplazo directo de `1.7.2`.
+
+### v1.7.2 — Líneas Wu anti-aliased + matching fuzzy
+
+- 〰️ **Anti-aliasing Wu** — `lineChart(..., { antialias: true })` reparte la intensidad de cada paso entre los dos sub-píxeles más cercanos; los pesos fraccionales viajan en la cobertura por celda del `colorFn` (mejora de la Fase 10)
+- 🔎 **Matching fuzzy** — nuevo módulo `fuzzy`: `fuzzyDistance`, `fuzzyMatch`, `fuzzyScore`, `fuzzySearch` (Levenshtein bit-paralelo de Myers, tolerante a typos, `O(m·⌈n/32⌉)`) — comienza la Fase 11
+- 📓 **Showcase** — pasos de métricas en vivo (sparkline + lineChart Wu) y paleta de comandos fuzzy
+- 🧪 **+40 tests**
+
+Reemplazo directo de `1.7.1`.
+
+### v1.7.1 — Gráficos de línea braille + relación de aspecto de celda
+
+- 📈 **Gráfico de línea braille** — `lineChart` renderiza una serie (o varias) como canvas braille 2×4 sub-pixel, 8× la resolución de un sparkline, unido con Bresenham (Fase 10)
+- 📐 **Relación de aspecto de celda** — `cellAspectRatio` / `aspectScale` resuelven `R = cell_width/cell_height` para que los canvas sub-pixel mantengan círculos redondos; sync, sobreescribible, por defecto 0.5 (Fase 8)
+- 🧪 **+30 tests**
+
+Reemplazo directo de `1.7.0`.
+
+### v1.7.0 — Color perceptual, pantalla gestionada, gradientes spline, cronómetro de vueltas
+
+Un minor grande. Destacados:
+
+- 🎨 **Cuantización perceptual** — `rgbTo256Perceptual`, `nearestPerceptual`, `oklabDistance` (ΔE de Oklab — mata el banding vs RGB L2)
+- 🖥️ **Pantalla alternativa gestionada** — `createScreen` (pantalla completa estilo vim/htop con restauración garantizada) — fundación TUI
+- 🌈 **Gradientes spline** — `gradientColorSpline` (Catmull-Rom C¹, suave a través de multi-stops)
+- ⏱️ **Cronómetro de vueltas** — `createStopwatch` (splits con etiqueta, `report()`, `slowest()`)
+- 🧪 **+60 tests**
+
+```js
+import { createScreen, rgbTo256Perceptual, gradientColorSpline, createStopwatch } from 'ansimax';
+
+await createScreen().run((s) => { s.moveTo(1, 1); s.write('App pantalla completa'); });
+
+console.log(rgbTo256Perceptual(128, 64, 32));   // xterm-256 más cercano por ΔE perceptual
+
+// Los stops son objetos RGB, no strings hex.
+const stops = [{ r: 255, g: 0, b: 0 }, { r: 0, g: 255, b: 0 }, { r: 0, g: 0, b: 255 }];
+console.log(gradientColorSpline(stops, 0.25));  // { r: 128, g: 143, b: 0 }
+
+const sw = createStopwatch();
+sw.lap('load');
+console.log(sw.laps());                         // [ { label: 'load', duration: …, total: … } ]
+```
+
+Drop-in replacement para `1.6.7`.
+
+### v1.6.7 — Auto-render universal de imagen + easing cubic-bezier + contador de eventos
+
+- 🖼️ **`renderImageAuto`** — elige half-blocks (color) o ASCII (sin color) según capacidad; portable, sin encoders propietarios
+- 📐 **`cubicBezier(x1,y1,x2,y2)`** — factory de easing estilo CSS (resolución Newton–Raphson; admite overshoot)
+- 🔢 **`createCounter`** — contador de eventos con tasa EMA, total y promedio de vida
+- 🧪 **+50 tests**
+
+```js
+import { renderImageAuto, cubicBezier, createCounter } from 'ansimax';
+
+const pixels = Array.from({ length: 4 }, (_, y) =>
+  Array.from({ length: 8 }, (_, x) => ({ r: x * 30, g: y * 60, b: 140 })));
+const { output, method } = renderImageAuto(pixels);
+console.log(method);                           // 'halfblock' | 'ascii'
+console.log(output.split('\n').length);         // 2 filas de medios bloques
+
+console.log(cubicBezier(0.25, 0.1, 0.25, 1)(0.5));   // "ease" de CSS, ~0.8
+
+// La tasa se mide entre ticks, así que necesita dos con tiempo en medio — un
+// solo tick todavía no tiene intervalo que medir.
+const c = createCounter();
+c.tick();
+await new Promise((r) => setTimeout(r, 100));
+c.tick(120);
+console.log(c.formatRate());                   // "1.2K/s"
+```
+
+> **Sobre protocolos de imagen:** ansimax renderiza con métodos universales que genera él mismo (half-blocks / ASCII) y funcionan en cualquier terminal. Sixel/Kitty/iTerm son *solo detección* — se exponen para que quien quiera conecte su propio encoder, nunca se emiten por defecto.
+
+Drop-in replacement para `1.6.6`.
+
+### v1.6.6 — Charts inline (comienza Fase 10) + easings escalonados
+
+- 📊 **Charts inline** — `sparkline`, `bar`, `histogram` (además del namespace `chart`)
+- 🪜 **Easings escalonados** — `steps(n, position)`, `stepStart`, `stepEnd` (estilo CSS `steps()`)
+- 〰️ **Easings smoothstep** — `smoothStep`, `smootherStep` (curvas S de shader)
+- 🧪 **+45 tests**
+
+```js
+import { sparkline, bar, histogram, steps } from 'ansimax';
+
+sparkline([1, 5, 2, 8, 3, 7, 9, 4]);   // '▁▅▂▇▃▆█▄'
+bar(0.66, { width: 12 });               // precisión de octavos de celda
+histogram([{ label: 'GET', value: 1240 }, { label: 'POST', value: 430 }]);
+steps(4);                               // easing escalonado
+```
+
+Drop-in replacement para `1.6.5`.
+
+### v1.6.5 — Detección de ancho Unicode + suavizado de ETA + alineación numérica
+
+- 📏 **Detección de ancho Unicode** — `stringWidth`, `isFullWidth`, `isEmoji`, `isCombining`
+- 📊 **Formatters de tasa** — `formatPercent`, `formatRate` (`"1.5 MB/s"`, `"1.2K req/s"`)
+- 📈 **Suavizado EMA en ETA** — `createETA({ smoothing: 'ema' })` reacciona más rápido a cambios de velocidad
+- 🔢 **Columnas numéricas auto-alineadas** — `ascii.table({ autoAlignNumbers: true })`
+- 🧪 **+40 tests**
+
+```js
+import { stringWidth, formatRate, createETA, ascii } from 'ansimax';
+
+console.log(stringWidth('中文'));                      // 4
+console.log(formatRate(1572864));                    // "1.5 MB/s"
+console.log(createETA({ total: 1000, smoothing: 'ema' }).eta());  // "—" hasta tener muestras
+
+const rows = [['Región', 'Pedidos'], ['us-east', '1200'], ['eu-west', '840']];
+console.log(ascii.table(rows, { autoAlignNumbers: true }));  // números a la derecha
+```
+
+Drop-in replacement para `1.6.4`.
+
+### v1.6.4 — Detección de protocolo de imagen + timer + refactor de colors
+
+- 🖼️ **Detección de protocolo de imagen** — `detectImageProtocol()` → `'kitty'` / `'iterm'` / `'sixel'` / `'none'`
+- ⏱️ **`createTimer`** — cronómetro de tiempo transcurrido (start/stop/reset, con pausa)
+- 🧹 **Refactor de colors** — núcleo compartido movido a `colors/internal.ts`; API pública idéntica byte a byte
+- 🧪 **+40 tests**
+
+```js
+import { detectImageProtocol, supportsInlineImages, createTimer } from 'ansimax';
+
+detectImageProtocol();     // 'kitty' | 'iterm' | 'sixel' | 'none'
+supportsInlineImages();    // boolean
+
+const t = createTimer();
+t.start(); /* ...trabajo... */ t.stop();
+t.formatted();             // "1.5s"
+```
+
+Drop-in replacement para `1.6.3`.
+
+### v1.6.3 — Refactor: separar animations + contraste/a11y + escala de gradiente
+
+- 🧹 **Animations separado** — el módulo de ~1.100 líneas ahora son 5 archivos enfocados; API pública idéntica byte a byte
+- ♿ **Helpers de contraste WCAG** — `relativeLuminance`, `contrastRatio`, `readableTextColor`, `meetsContrast`
+- 🎨 **`gradientScale()`** — muestrea un gradiente en N colores de paleta discretos
+- 🧪 **+30 tests**
+
+```js
+import { contrastRatio, readableTextColor, gradientScale } from 'ansimax';
+
+contrastRatio({ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }); // 21 (máx)
+readableTextColor({ r: 255, g: 235, b: 59 });                    // negro sobre amarillo
+gradientScale(['#ff0000', '#0000ff'], 3);      // ['#ff0000','#800080','#0000ff']
+```
+
+Drop-in replacement para `1.6.2`.
+
+### v1.6.2 — Algoritmos avanzados: dithering, wrap balanceado, estadística
+
+- 🖼️ **4 algoritmos de dithering** — `floyd-steinberg`, `atkinson`, `jjn`, `sierra` (kernels de difusión de error)
+- 📐 **Wrap balanceado en tablas** — word wrap de mínima irregularidad (`balancedWrap: true`) para líneas parejas
+- 🧮 **7 helpers matemáticos** — `median`, `variance`, `stddev`, `percentile`, `quantize`, `catmullRom`, `gaussian`
+- 🧪 **+45 tests**
+
+```js
+import { ascii, balancedWrap, catmullRom, percentile } from 'ansimax';
+
+const pixels = Array.from({ length: 8 }, (_, y) =>
+  Array.from({ length: 16 }, (_, x) => ({ r: x * 16, g: y * 30, b: 90 })));
+console.log(ascii.fromImage(pixels, { width: 16, dither: 'atkinson' }));  // nítido, alto contraste
+
+const rows = [['Nota'], ['una celda larga que tiene que cortarse en algún lado']];
+console.log(ascii.table(rows, { maxWidth: 24, wrap: true, balancedWrap: true }));
+
+console.log(balancedWrap('I am a very long sentence here', 11));  // mínima irregularidad
+console.log(catmullRom(0, 10, 20, 30, 0.5));             // → 15 (spline suave)
+console.log(percentile([1, 2, 3, 4, 5], 50));            // → 3
+```
+
+Drop-in replacement para `1.6.1`.
+
+### v1.6.1 — Fase 7 completa (grupos de progreso) + reuso de presets de gradiente
+
+- 📊 **`createProgressGroup`** — varias barras con nombre bajo un título/tema, sin parpadeo (completa la **Fase 7**)
+- 🎨 **`presetStops(name)`** + **`hasPreset(name)`** — reutiliza los colores de un preset en cualquier parte
+- 🖼️ **`gradientRect({ preset })`** — rellena un rectángulo desde un preset con nombre
+- 🧪 **+45 tests**
+
+```js
+import { createProgressGroup, gradient, presetStops, gradientRect } from 'ansimax';
+
+const group = createProgressGroup({ title: 'Deploying' });
+group.add('api', 'API').add('web', 'Web');
+group.update('api', 0.4, '12 MB/s');
+group.complete('web');
+group.render();
+
+console.log(gradient('text', presetStops('viridis'), { mirror: true }));
+console.log(gradientRect({ width: 40, height: 10, preset: 'plasma' }));
+```
+
+Drop-in replacement para `1.6.0`.
+
+### v1.6.0 — Medidores de progreso de Fase 7 + más presets de gradiente
+
+- ⏱️ **`createETA`** — estimador de tiempo restante por promedio móvil (`eta()`, `rate()`, `progress()`)
+- 📊 **`createThroughput`** — bytes/seg u ops/seg con unidades auto-escaladas (`"1.5 MB/s"`)
+- 🖥️ **`createLiveRegion`** — región multi-línea sin parpadeo: redibuja solo las líneas que cambiaron
+- 🎨 **8 presets de gradiente nuevos** — `viridis`, `plasma`, `pastel`, `cyberpunk`, `mono`, `mint`, `dusk`, `cotton` (16 en total)
+- 🧪 **+35 tests**
+
+```js
+import { createETA, createThroughput, createLiveRegion } from 'ansimax';
+
+// Both are rate meters, so they need two samples with time in between: one
+// `update` has no interval to measure against and reports nothing yet.
+const eta = createETA({ total: 1000 });
+eta.update(0);
+await new Promise((r) => setTimeout(r, 100));
+eta.update(250);
+console.log(eta.eta());              // "300ms" — 750 left at 2500/s
+
+const tp = createThroughput({ unit: 'bytes' });
+tp.update(0);
+await new Promise((r) => setTimeout(r, 100));
+tp.update(1572864);
+console.log(tp.format());            // "15 MB/s"
+
+const region = createLiveRegion();
+region.render(['A: 10%', 'B: 0%']);
+region.render(['A: 100%', 'B: 0%']); // solo se reescribe la línea A
+```
+
+Drop-in replacement para `1.5.2`.
+
+### v1.5.2 — Auditoría de documentación: cada ejemplo verificado copy-paste-funcional
+
+- ✅ **Los 52 ejemplos del README** ejecutados contra el paquete real y corregidos (imports faltantes, snippets autocontenidos)
+- ✅ **docs/examples-{mjs,cjs,ts}.md** — 33/33 bloques pasan cada uno (ejecutados ESM/CJS, type-check en TS); corregidos 8 bugs reales de API/tipos en TS
+- 🎬 **showcase.md reescrito** como una app enterprise cohesiva ("Stardust Deploy") que combina todos los módulos — no snippets aislados
+- 📝 **Sin cambios en el código** — versión de calidad, solo documentación
+
+Drop-in replacement para `1.5.1`.
+
+### v1.5.1 — Mejoras de tween/spring: repeat, yoyo, callbacks, stagger
+
+- 🔁 **`repeat` + `yoyo`** — repite un tween N veces (o `Infinity`), alternando dirección
+- 📣 **`onStart` / `onComplete`** — callbacks de ciclo de vida en `tween` y `spring` (no se disparan al abortar)
+- 🎞️ **`stagger()`** — anima una lista en cascada, cada una desfasada por `gap × índice`
+- 🧪 **+22 tests**
+- 🔵 **Roadmap**: se declaró el pipeline de estilos **AXSS → AXB** con diseño congelado (Fase 15, esperando `ansimax-native`)
+
+```js
+import { tween, stagger } from 'ansimax';
+
+const draw = (v) => process.stdout.write(`\r${'▁▂▃▄▅▆▇█'[Math.round(v * 7)]} `);
+
+// `repeat: Infinity` necesita un AbortSignal, o no termina nunca.
+const forever = new AbortController();
+setTimeout(() => forever.abort(), 600);
+await tween({
+  from: 0, to: 1, duration: 200, repeat: Number.POSITIVE_INFINITY,
+  yoyo: true, onUpdate: draw, signal: forever.signal,
+});
+
+const rows = Array.from({ length: 3 }, () => ({ setOpacity: (v) => draw(v) }));
+await stagger(rows.map((row) => (s) =>
+  tween({ from: 0, to: 1, duration: 200, onUpdate: (v) => row.setOpacity(v), signal: s })
+), 80);
+process.stdout.write('\n');
+```
+
+Drop-in replacement para `1.5.0`.
+
+### v1.5.0 — Cierre de Fase 6: motor de tween, física de spring, DSL de composición
+
+- 🎬 **Motor de tween** — `tween()` interpola números, arrays y objetos en el tiempo con easing
+- 🌱 **Física de spring** — `spring()` estilo react-spring (stiffness/damping/mass)
+- 🔗 **DSL de composición** — `sequence`, `parallel`, `delay`, `tweenStep`, `springStep`
+- 🧪 **+40 tests** · **Fase 6 completa**
+
+```js
+import { tween, spring, sequence, delay } from 'ansimax';
+
+const draw = (v) => process.stdout.write(`\r${'█'.repeat(Math.round(v / 5))} ${Math.round(v)}%  `);
+
+await tween({ from: 0, to: 100, duration: 1000, easing: 'easeOutCubic', onUpdate: draw });
+await spring({ from: 0, to: 100, config: { stiffness: 210, damping: 20 }, onUpdate: draw });
+
+await sequence([
+  (s) => tween({ from: 0, to: 100, duration: 300, onUpdate: draw, signal: s }),
+  delay(200),
+  (s) => tween({ from: 100, to: 0, duration: 300, onUpdate: draw, signal: s }),
+]);
+```
+
+Todo consciente de `AbortSignal` y `reducedMotion`. Drop-in replacement para `1.4.13`.
+
+### v1.4.13 — Mejoras de Fase 2 y 3: gradientes espejo, interpolación HSL, registry de ramplas
+
+- 🔁 **Gradientes espejo** — `mirror: true` refleja la paleta (`A→B→C→B→A`) en `gradient`, `createGradient`, `gradientRect`
+- 🎨 **Espacio de interpolación** — `interpolation: 'rgb' | 'hsl' | 'oklab'` para mezclas vívidas o perceptualmente suaves
+- 🖼️ **Registry de ramplas ASCII** — `registerAsciiRamp` + 3 presets nuevos (`minimal`, `thermal`, `hearts`)
+- 🧪 **+27 tests**
+
+```js
+import { gradient, registerAsciiRamp, ascii } from 'ansimax';
+
+gradient('simétrico', ['#ff0000', '#00ff00', '#0000ff'], { mirror: true });
+gradient('vívido', ['#ff0000', '#0000ff'], { interpolation: 'hsl' });
+
+registerAsciiRamp('retro', ' .oO0');
+const pixels = Array.from({ length: 6 }, (_, y) =>
+  Array.from({ length: 12 }, (_, x) => ({ r: x * 20, g: y * 40, b: 100 })));
+console.log(ascii.fromImage(pixels, { width: 12, ramp: 'retro' }));
+```
+
+Drop-in replacement para `1.4.12`.
+
+### v1.4.12 — Integración de logging + mejoras de Fase 4/2
+
+- 🪵 **Logging** — `createLogger()` con 7 niveles, campos estructurados, child loggers, transports intercambiables
+- 🔌 **Shims drop-in** — `asConsole`, `pinoShim`, `winstonTransport`
+- 🖊️ **`==highlight==` en markdown** — soporte de marca GFM/Obsidian
+- 📋 **Caption en `ascii.table`** — nota atenuada y centrada bajo la tabla
+- 🧪 **+40 tests**
+
+```js
+import { createLogger } from 'ansimax';
+
+const log = createLogger({ level: 'debug', name: 'api' });
+log.info('server started', { port: 3000 });
+log.child({ reqId: 'abc' }).debug('handling request');
+```
+
+**La Fase 4 queda completa** (logging era el último item). Drop-in replacement para `1.4.11`.
+
+### v1.4.11 — Cierre de Fase 4: registry de temas, footnotes, bloques HTML
+
+- 🎨 **Temas markdown personalizados** — `registerMarkdownTheme(name, palette)`, validado al registrar
+- 📌 **Footnotes** — `[^label]` + `[^label]: texto`, numeradas por primera referencia (comportamiento GFM)
+- 🏷️ **Bloques HTML** — `htmlMode: 'strip' | 'raw' | 'hide'` (CommonMark §4.6)
+- 🧪 **+38 tests**
+
+```js
+import { registerMarkdownTheme, markdown } from 'ansimax';
+
+registerMarkdownTheme('solarized', {
+  h1: ['#b58900', '#cb4b16'], h2: '#cb4b16', h3: '#d33682',
+  h4: '#6c71c4', h5: '#268bd2', h6: '#2aa198',
+  code: '#b58900', codeBlockBorder: '#586e75', link: '#268bd2',
+  blockquote: '#586e75', hr: '#586e75', tableHeader: '#cb4b16',
+});
+
+markdown.render('# Título\n\nCitado[^a].\n\n[^a]: La nota.', { theme: 'solarized' });
+```
+
+**La Fase 4 queda completa.** Drop-in replacement para `1.4.10`.
+
+### v1.4.10 — Split del módulo ascii + minColWidth en tablas
+
+- 🧩 **Split del módulo `ascii/`** — `index.ts` de 1575 líneas → 9 módulos enfocados (types/fonts/render/shapes/image/figlet/stream/table/index)
+- 📏 **`minColWidth` en `ascii.table`** — piso para el encogimiento de columnas, mantiene columnas angostas legibles
+
+```js
+import { ascii } from 'ansimax';
+
+const rows = [['ID', 'Descripción muy larga'], ['1', 'algo que hay que cortar']];
+console.log(ascii.table(rows, { maxWidth: 30, minColWidth: 4 }));
+// Ninguna columna baja de 4 chars visibles
+```
+
+El split es puro reordenamiento — el namespace `ascii` y todos los exports son 100% backward-compatible. El grafo de dependencias es estrictamente en capas y acíclico. Drop-in replacement para `1.4.9`.
+
+### v1.4.9 — Wrapping de celdas en tablas + coverage hardening
+
+- 📝 **Wrapping de celdas en `ascii.table`** — `wrap: true` envuelve celdas largas a múltiples líneas en vez de truncar
+- 🧪 **Coverage hardening** — cerrados los gaps de branches de v1.4.8 (alcanzables → tests, inalcanzables → `istanbul ignore` documentado)
+
+```js
+import { ascii } from 'ansimax';
+
+ascii.table([
+  ['id', 'descripción'],
+  ['1', 'una descripción bastante larga que se envuelve limpiamente en varias líneas'],
+], { maxWidth: 40, wrap: true });
+```
+
+El column sizing corre primero (water-filling), luego las celdas se envuelven dentro de los anchos resultantes. Las filas crecen para caber su celda más alta. `wrap: false` (default) mantiene el comportamiento de ellipsis de v1.4.8.
+
+Drop-in replacement para `1.4.8`.
+
+### v1.4.8 — Grids, tablas, wrapping + scroll regions
+
+Cuatro features aditivas, cero breaking changes:
+
+- 📊 **`ascii.table`** — tablas auto-layout con 6 estilos de borde + column sizing water-filling
+- 🔲 **`panels.wrap`** — flujo de blocks estilo flex-wrap (bin-packing greedy)
+- 📐 **`grid` align per-cell** — `cellAlign: ['start', 'center', 'end']`
+- 🖥️ **`cursor.scrollRegion` + `cursor.batch`** — scroll regions DECSTBM + writes atómicos (Fase 5)
+- 🧪 **+36 tests**
+
+```js
+import { ascii, panels, cursor } from 'ansimax';
+
+// Tabla auto-dimensionada (la columna más ancha se encoge primero al exceder el budget)
+ascii.table([
+  ['Nombre', 'Rol', 'Commits'],
+  ['Ada', 'Autora', '1200'],
+], { align: ['left', 'left', 'right'], maxWidth: 40 });
+
+// Wrap de cards para caber en el ancho del terminal
+const cards = ['A', 'B', 'C', 'D'].map((c) => ascii.box(c, { padding: 1 }));
+console.log(panels.wrap(cards, { maxWidth: 60, gapX: 2, gapY: 1 }));
+
+// Header/footer fijo con body scrolleable
+process.stdout.write(cursor.scrollRegion(2, 23));
+```
+
+Drop-in replacement para `1.4.7`.
+
+### v1.4.7 — Reference links + layout flexbox
+
+Dos items del roadmap, cero breaking changes:
+
+- 🔗 **Reference links en markdown** — `[text][ref]`, `[text][]`, `[shortcut]` + definiciones `[ref]: url "title"`
+- 📐 **`panels.flex`** — layout estilo flexbox con `justify` (start/end/center/between/around/evenly) + pesos `grow`
+- 🧪 **+30 tests**
+
+```js
+import { panels, markdown, ascii } from 'ansimax';
+
+const [boxA, boxB, boxC] = ['A', 'B', 'C'].map((c) => ascii.box(c, { padding: 1 }));
+
+// Layout flexbox
+console.log(panels.flex([boxA, boxB, boxC], { width: 60, justify: 'between' }));
+console.log(panels.flex([boxA, boxB], { width: 40, grow: [3, 1] }));  // A crece 3× más
+
+// Reference links
+markdown.render(`
+Ver [la docs][docs] y [shortcut].
+
+[docs]: https://docs.example.com "Documentación"
+[shortcut]: https://example.com
+`);
+```
+
+Ambos construyen sobre las bases de v1.4.6 (placeholders de links + `distribute`). Cada estrategia justify de `flex` conserva el ancho total exactamente.
+
+Drop-in replacement para `1.4.6`.
+
+### v1.4.6 — Consolidación v4 + toolkit matemático + autolinks
+
+Release de mantenimiento + feature. Cero breaking changes:
+
+- 🧹 **`HEX_RE` consolidado** — 5 copias duplicadas → 1 (`isHexColor`)
+- 🔢 **Nuevo toolkit `utils/math`** — `lerp`, `smoothstep`, `mod`, `gcd`, `distribute`, y más (15 funciones puras)
+- 🔗 **Autolinks en markdown** — `<https://…>` y URLs bare renderizan como hyperlinks de terminal
+- 🧪 **+44 tests**
+
+```js
+import { smoothstep, distribute, mod } from 'ansimax';
+
+smoothstep(0, 1, 0.25);      // → 0.15625 (easing Hermite)
+distribute(10, 3);           // → [4, 3, 3] (suma exactamente 10)
+mod(-1, 4);                  // → 3 (módulo verdadero)
+
+import { markdown } from 'ansimax';
+markdown.render('Docs en https://example.com');  // link clickeable
+```
+
+Drop-in replacement para `1.4.5`.
+
+### v1.4.5 — Refactor panels + resaltado de sintaxis
+
+Dos grandes mejoras, cero breaking changes:
+
+- 🎨 **Resaltado de sintaxis** para code blocks (js/ts/json/bash con aliases)
+- 📁 **Módulo panels refactorizado** de monolito de 1116 líneas → 7 submódulos enfocados
+- 🧩 **`grid` descompuesto** en 3 fases puras (resolve → pack → render)
+- ➕ **3 nuevos exports**: `highlightCode`, `tokenizeCode`, `isHighlightSupported`
+- 🧪 **+50 tests**
+
+```js
+import { markdown } from 'ansimax';
+
+console.log(markdown.render(`
+\`\`\`js
+const greet = (name) => \`Hola, \${name}!\`;
+\`\`\`
+`));
+// Renderiza con highlighting de keywords (const), colores en strings, etc.
+```
+
+Lenguajes soportados: **js/javascript/jsx**, **ts/typescript/tsx**, **json**, **bash/sh/shell/zsh**.
+
+API directa:
+
+```js
+import { highlightCode, tokenizeCode, isHighlightSupported } from 'ansimax';
+
+highlightCode('const x = 42;', 'js');    // String con ANSI codes
+tokenizeCode('const x = 42;', 'js');     // [{ kind, text }, ...]
+isHighlightSupported('rust');            // false
+```
+
+Drop-in replacement para `1.4.4`.
+
+### v1.4.4 — Grid areas + task lists + setext headings
+
+Release patch finalizando el roadmap de Fase 4:
+
+- 🎨 **`panels.gridAreas`** — template areas estilo CSS Grid con validación matemática de rectángulos
+- ✅ **Task lists** en markdown: `- [ ]` y `- [x]` (sintaxis GFM)
+- 📄 **Setext headings** en markdown: `text\n===` (h1) y `text\n---` (h2)
+- 🧪 **+27 tests** para todas las features nuevas
+
+```js
+import { panels, markdown, ascii } from 'ansimax';
+
+// CSS Grid template areas
+panels.gridAreas(
+  { header: 'HEAD', sidebar: 'SIDE', main: 'MAIN', footer: 'FOOT' },
+  {
+    areas: [
+      ['header',  'header', 'header'],
+      ['sidebar', 'main',   'main'  ],
+      ['footer',  'footer', 'footer'],
+    ],
+  }
+);
+
+// Task lists renderizan como [ ] / [✓]
+markdown.render(`
+- [ ] pendiente
+- [x] hecho
+- item regular
+`);
+
+// Setext headings funcionan igual que # H1 / ## H2
+markdown.render(`
+Título
+======
+
+Subtítulo
+---------
+`);
+```
+
+Validación de rectángulos detecta áreas no-contiguas al compilar:
+```
+Error: areas: "foo" is not a rectangle — cells at [0,0]..[1,1]
+       have 3 occurrences, expected 4
+```
+
+Drop-in replacement para `1.4.3`.
+
+### v1.4.3 — Grid rowSpan + escapes markdown + listas anidadas
+
+Release patch con 3 features nuevas significativas:
+
+- 🎯 **`panels.grid` rowSpan** — layouts multi-fila estilo CSS Grid usando algoritmo mark-and-pack
+- ⛓️ **Escapes CommonMark** en markdown: `\*`, `\_`, `\``, `\\`, `\[`, `\]`, `\~`
+- 🌳 **Listas anidadas** en markdown — sublistas recursivas por indentación con bullets por profundidad
+- 🧪 **+27 tests** para todas las features nuevas
+
+```js
+import { panels, markdown, ascii } from 'ansimax';
+
+const [sidebar, top, bottom, side2] = ['nav', 'top', 'bottom', 'aside']
+  .map((c) => ascii.box(c, { padding: 1 }));
+
+// Layout estilo CSS Grid
+console.log(panels.grid([sidebar, top, bottom, side2], {
+  columns: 3,
+  colSpan: [1, 2, 2, 1],
+  rowSpan: [2, 1, 1, 1],
+  cellHeight: 4,
+}));
+
+// Escapar caracteres literales de markdown
+markdown.render('Mostrar \\*asteriscos literales\\*');
+
+// Listas anidadas
+markdown.render(`
+- Exterior
+  - Anidado
+    - Profundo
+`);
+```
+
+**Nota**: items de `Block.type === 'list'` ahora son `ListItem[]` (antes `string[]`).
+Solo afecta código externo que use `parseBlocks` directamente; usuarios de `markdown.render` no requieren cambios.
+
+### v1.4.2 — Consolidación interna v3
+
+Release patch continuando el trabajo DRY de v1.3.7. Cero cambios de comportamiento:
+
+- ➕ **`ensureString(value)`** — coerce a string (null/undefined → '')
+- ➕ **`clampNonNeg(n, fallback?)`** — entero no-negativo con fallback seguro
+- ➕ **`clampPositiveInt(n, fallback?)`** — entero positivo (≥ 1) con fallback seguro
+- 🧹 Removidas **10 implementaciones inline duplicadas** entre components, frames, loaders, trees
+- 🧪 **+18 tests** para los helpers consolidados
+
+```js
+import { ensureString, clampNonNeg, clampPositiveInt } from 'ansimax';
+
+ensureString(null)              // → ''
+clampNonNeg(-3)                 // → 0
+clampPositiveInt(0)             // → 1  (clamped up)
+clampPositiveInt(NaN, 10)       // → 10 (fallback)
+```
+
+Drop-in replacement para `1.4.1`.
+
+### v1.4.1 — Grid v2 + refactor markdown
+
+Release patch. Cero breaking changes:
+
+- 🎯 **`panels.grid` — colSpan**: span de columnas por bloque (auto-flow estilo CSS Grid)
+- 📏 **`panels.grid` — cellHeight**: alturas de fila uniformes (complementa `cellWidth`)
+- 🔀 **`panels.grid` — flow**: dirección de auto-flow `'row'` (default) o `'column'`
+- 📁 **`markdown` refactorizado** de monolito de 522 líneas → 5 submódulos enfocados (API sin cambios)
+- 🌳 Imports de submódulo habilitados: `import { parseBlocks } from 'ansimax/markdown/block-parser'`
+- 🧪 **+32 tests**
+
+```js
+import { panels, ascii } from 'ansimax';
+
+const [header, sidebar, content] = ['Header', 'Nav', 'Contenido']
+  .map((c) => ascii.box(c, { padding: 1 }));
+
+// Header span ambas columnas, luego sidebar + content lado a lado
+console.log(panels.grid([header, sidebar, content], {
+  columns: 2,
+  colSpan: [2, 1, 1],
+  cellHeight: 10,    // altura de fila uniforme
+}));
+```
+
+Drop-in replacement para `1.4.0`.
+
+### v1.4.0 — Cierre de Fase 4: Renderizado Markdown 🎉
+
+**Release minor** completando la Fase 4 con el nuevo módulo `markdown`:
+
+- 📝 **`markdown.render(source, opts?)`** — pipeline completo markdown → terminal
+- 🧩 **`markdown.parseBlocks` + `markdown.parseInline`** — helpers de bajo nivel
+- 🎨 **Temas**: `'dark'` (default) y `'light'`
+- 📐 Renderiza headings (h1–h6), bold/italic/strikethrough/code, listas, tablas, blockquotes, HRs, links
+- 🔗 Links usan hyperlinks OSC 8 (clickables en terminales modernos)
+- 📦 Bloques de código renderizados en `ascii.box` con label de lenguaje
+- 🚀 **Cero dependencias nuevas** — reusa `color`, `gradient`, `ascii`, `components`, `hyperlink`
+- 🧪 **+54 tests** para parser + renderer
+
+```js
+import { markdown } from 'ansimax';
+
+console.log(markdown.render(`
+# Bienvenido
+
+Esto es **bold** con \`code\` y [un link](https://example.com).
+
+- Feature uno
+- Feature dos
+
+\`\`\`js
+const x = 42;
+\`\`\`
+`));
+```
+
+La Fase 4 está completa. Refinamientos posteriores en v1.4.x: listas anidadas + task lists (v1.4.3–v1.4.4) ✅, syntax highlighting (v1.4.5) ✅, autolinks (v1.4.6) ✅. Pendiente: CommonMark estricto (reference links, footnotes).
+
+### v1.3.7 — Consolidación interna + helpers clamp
+
+Release de mantenimiento enfocado en limpieza de código. Cero cambios de comportamiento:
+
+- ➕ **`clampPercent(value)`** — clamp + coerce a rango 0–100 (NaN/no-numérico → 0)
+- ➕ **`clampInt(value, min, max, fallback?)`** — clamp de enteros con fallback seguro
+- 🧹 Removidas 5 copias duplicadas de `isFiniteNumber` entre módulos (ahora importadas desde `utils/helpers`)
+- 🧹 Removidas 2 copias duplicadas de `clampPercent` (components + loaders)
+- 🧹 Removida 1 copia duplicada de `clampInt` en images
+- 🧪 **+13 tests** para los helpers consolidados
+
+```js
+import { clampPercent, clampInt } from 'ansimax';
+
+clampPercent(150)              // → 100  (clamped)
+clampPercent(NaN)              // → 0    (fallback seguro)
+clampInt(50.7, 0, 100)         // → 50   (floored + clamped)
+clampInt(NaN, 0, 100, 25)      // → 25   (fallback con inválidos)
+```
+
+Drop-in replacement para `1.3.6`.
+
+### v1.3.6 — Mejoras de branch coverage
+
+Release de mantenimiento. Cero cambios de comportamiento:
+
+- 🧪 **+19 tests** cubriendo branches defensivos en panels, frames, loaders
+- 🧹 Mejorados comentarios `istanbul ignore` para branches genuinamente inalcanzables
+- ✅ Drop-in replacement para `1.3.5` — mismo `dist/` output
+
+### v1.3.5 — Color science matemático + limpieza
+
+Release patch enfocado en profundidad matemática y limpieza de código. Cero breaking changes:
+
+- 🎨 **Espacio de color Oklab** — `rgbToOklab` / `oklabToRgb`. Gradientes perceptualmente uniformes
+- 🌈 **Espacio de color HSL** — `rgbToHsl` / `hslToRgb`. Rotación de matiz, manipulación de color
+- 🎯 **`lerpColor` / `gradientColor` / `gradientStops`** ahora aceptan `space: 'rgb' | 'hsl' | 'oklab'` (default `'rgb'`, retro-compatible)
+- 🥄 **`mixColors(a, b, t, space)`** — alias semántico, acepta hex strings o RGB
+- 📐 **`quantizeColor(color, levels)`** — reducción de paleta (efecto posterize)
+- ⚡ **Librería `easings`** — set completo de Robert Penner (quad/cubic/quart/quint/sine/expo/circ/back/elastic/bounce en in/out/inOut)
+- 🧮 **`isFiniteNumber` + `safeInt` + `clampByte`** — helpers numéricos exportados (consolida 25+ patrones defensivos duplicados)
+- 🧪 **+82 tests** incluyendo validación de correctitud matemática
+
+```js
+import { lerpColor, easings, animate, mixColors } from 'ansimax';
+
+// Midpoint de gradiente perceptualmente uniforme
+mixColors('#ff0000', '#0000ff', 0.5, 'oklab');
+// → { r: 140, g: 83, b: 162 } — magenta vibrante
+// (vs RGB naive: { r: 128, g: 0, b: 128 } — púrpura turbio)
+
+// Contador con animación bouncing
+await animate.countUp(0, 1000, {
+  duration: 2000,
+  easing: easings.easeOutBounce,
+});
+```
+
+Drop-in replacement para `1.3.4`.
+
+### v1.3.4 — Features para animations, configure, utils
+
+Release patch con features opt-in en varios módulos. Cero breaking changes:
+
+- 🎬 **`animate.shake(text, opts)`** — efecto tremor horizontal para errores
+- 🔢 **`animate.countUp(from, to, opts)`** — contadores numéricos animados con format/easing
+- ⚙️ **`setConfigValue(key, value)`** — atajo single-key + alias `subscribeConfig`
+- 🔗 **`hyperlink(url, label)`** — links clickables vía OSC 8 (VS Code, iTerm2, WezTerm, Kitty...)
+- 🧹 **`clearLine()`** — helper conveniente para render loops
+- 🎨 **`gradientStops(start, end, count)`** — N stops procedurales entre dos colores
+- 🛡️ **`escapeForRegex(str)`** — escapa input de usuario para regex literals
+- 📏 **`measureBlock(block)`** — dimensiones ANSI-aware de texto multi-línea
+- 📐 **`node-globals.d.ts`** — añadidos tipos `AsyncIterator`/`AsyncIterable`/`AsyncGenerator`
+- 🧪 **+45 tests** entre animations, configure, utils
+
+```js
+import { animate, hyperlink } from 'ansimax';
+
+await animate.countUp(0, 1000, {
+  duration: 1500,
+  format: (n) => `$${n.toLocaleString()}`,
+});
+
+console.log(`Ver ${hyperlink('https://npmjs.com/ansimax', 'la página de npm')}`);
+```
+
+Drop-in replacement para `1.3.3`.
+
+### v1.3.3 — Features para panels, json, ascii
+
+Release patch con nuevas features opt-in. Cero breaking changes:
+
+- 📐 **`panels.grid(blocks, opts)`** — layout de grid en N columnas con auto-flow, gaps, alineación, y opción de ancho uniforme de celda
+- 🎯 **`panels.frame` + `ascii.box` + `ascii.divider`** todos reciben opción `titleAlign` (o `align`): `'left'`, `'center'` (default), `'right'`
+- 🏷️ **`ascii.box` nueva opción `title`** — muestra un label en el borde superior (expande el box si el title es más ancho que el contenido)
+- 📅 **`json.pretty` soporta Map / Set / Date nativamente** — `Date(...)`, `Map(N) [...]`, `Set(N) [...]` en modo display
+- 📤 **`json.pretty` nueva opción `mode: 'json'`** — produce JSON estricto y parseable (sin colores, descarta undefined/functions/symbols, lanza en circulares)
+- 🧪 **+38 tests** entre panels + json + ascii
+
+```js
+import { panels, json, ascii } from 'ansimax';
+
+const cards = ['Usuarios: 1.2k', 'Ingresos: $4.5k', 'Errores: 3', 'Uptime: 99.9%']
+  .map((c) => ascii.box(c, { padding: 1 }));
+const data = { users: 1200, revenue: 4500 };
+
+// Grid de 2×2 con metric cards
+console.log(panels.grid(cards, { columns: 2, gapX: 2 }));
+
+// Title en el borde del box
+console.log(ascii.box('content', { title: 'Section', titleAlign: 'left' }));
+
+// Output JSON estricto (parseable)
+const out = json.pretty(data, { mode: 'json' });
+JSON.parse(out);   // ✓ funciona
+```
+
+Drop-in replacement para `1.3.2`.
+
+### v1.3.2 — Pulido de documentación para frames + images
+
+Release patch con cobertura JSDoc + IntelliSense significativamente mejorada:
+
+- 📝 **Módulo `frames`** — `play`, `generate`, `live`, `morph`, `presets` ahora tienen JSDoc completo con 17 ejemplos ejecutables
+- 📝 **Módulo `images`** — `renderPixelArt`, `gradientRect`, `createCanvas`, `SPRITES` ahora tienen 18 ejemplos ejecutables
+- 🎯 **Total**: +35 nuevos bloques `@example` visibles en tu editor
+
+```js
+// Pasando el cursor sobre frames.play() en VS Code ahora muestra patrones de uso:
+import { frames, color } from 'ansimax';
+
+const myFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧'];
+const ctrl = new AbortController();
+setTimeout(() => ctrl.abort(), 2000);   // para a los 2s
+
+await frames.play(myFrames, {
+  interval: 80,
+  loop: true,
+  signal: ctrl.signal,
+  onFrame: (f, i) => color.cyan(`[${i}] ${f}`),
+}).promise;
+```
+
+Release puramente de documentación — cero cambios en código, API o tests.
+Drop-in replacement para `1.3.1`.
+
+### v1.3.1 — Pulido de panels + json
+
+Release patch que mejora los módulos de v1.3.0 con quality-of-life:
+
+- 🎯 **`panels.center(block, opts)`** — centra un block horizontalmente (y opcionalmente verticalmente) en un ancho conocido
+- 🖼️ **`panels.frame(block, opts)`** — alternativa más ligera a `ascii.box`: solo top/bottom con title + padding opcionales
+- 📋 **`json.pretty` opción `sortKeys`** — orden alfabético de keys para diffs deterministas
+- 📐 **`json.pretty` opción `inlineArrayMaxLength`** — arrays cortos de primitivos ahora se renderizan como `[1, 2, 3]` en una línea (threshold default: 60 chars)
+- 🧪 **+26 tests** entre panels + json
+
+```js
+import { panels, json, ascii } from 'ansimax';
+
+// Centrar un box dentro de la terminal
+console.log(panels.center(ascii.box('Hello'), { width: 80 }));
+
+// Frame decorativo más ligero
+console.log(panels.frame('Body', { title: 'Header', padding: 1 }));
+
+// Sorted, con inline arrays
+console.log(json.pretty({ zebra: [1, 2, 3], apple: 'A' }, { sortKeys: true }));
+// {
+//   "apple": "A",
+//   "zebra": [1, 2, 3]
+// }
+```
+
+Drop-in replacement para `1.3.0`.
+
+### v1.3.0 — Avance Fase 4: Panels + JSON pretty-print
+
+Release minor que añade dos nuevos módulos top-level — split layouts y pretty-print de JSON:
+
+- 🪟 **Módulo `panels`** — `vsplit` (columnas) + `hsplit` (filas) con consciencia ANSI, alineación (`start`/`center`/`end`), gap, modo ancho fijo, anidamiento
+- 🎨 **Módulo `json`** — pretty-printer coloreado con límite de profundidad, límite de items, truncamiento de strings, detección de referencias circulares
+- 🛣️ **Fase 4 del roadmap**: 8/15 → **10/15** completo
+
+```js
+import { panels, json, ascii } from 'ansimax';
+
+// Columnas lado a lado
+console.log(panels.vsplit([
+  ascii.box('Sidebar', { width: 20 }),
+  ascii.box('Main',    { width: 40 }),
+], { gap: 2 }));
+
+// Pretty-print JSON
+console.log(json.pretty({ name: 'app', tests: 2000 }, { maxDepth: 3 }));
+```
+
+Drop-in replacement para `1.2.8`. Dos módulos nuevos, cero breaking changes.
+
+### v1.2.8 — Pulido de documentación
+
+Release patch con cobertura JSDoc + IntelliSense masivamente mejorada:
+
+- 📝 **Módulo `components`** — `table`, `badge`, `status`, `timeline` ahora tienen JSDoc completo con ejemplos ejecutables
+- 📝 **Módulo `loaders`** — `loader.spin` y `loader.tasks` ahora muestran patrones de uso en IntelliSense
+- 📝 **Módulo `themes`** — JSDoc completo con ejemplos de cambio, registro y suscripción
+- 📝 **Módulo `animations`** — `animate.typewriter` y `animate.fadeIn` muestran cómo usar abort signals, reduced-motion, colores custom
+- 📝 **`ascii.box`** — 4 ejemplos (básico, multilínea, ancho fijo, con color)
+- 📖 **Sección Códigos de error** en README — los 8 códigos `ANSIMAX_*` documentados
+
+Total: ~30 nuevos bloques `@example` visibles en tu editor. Cero cambios en código —
+tus programas existentes corren idéntico.
+
+Drop-in replacement para `1.2.7`.
+
+### v1.2.7 — Correcciones + robustez
+
+Release patch enfocado en manejo de edge cases y mejor DX:
+
+- 🐛 **`fromImage` rechaza dimensiones inválidas explícitamente** — `width: 0`, `NaN`, `Infinity` ahora retornan `''` en vez de clampear silenciosamente
+- 🐛 **`figletText('')` retorna `''`** — antes retornaba filas vacías
+- 🛡️ **Grids no-rectangulares manejados con gracia** — filas de distinto largo ya no crashean `fromImage`
+- 🎯 **Códigos de error añadidos en todo el módulo ASCII** — `ANSIMAX_INVALID_FIGLET_HEADER`, `ANSIMAX_INVALID_FONT_NAME`, etc. para `catch` programático
+- 📝 **Mejores mensajes de error** — `parseFiglet` ahora incluye snippet del input problemático
+
+```js
+try {
+  ascii.registerFont('big', myFont);  // 'big' está reservado
+} catch (e) {
+  if (e.code === 'ANSIMAX_RESERVED_FONT_NAME') {
+    ascii.registerFont('big', myFont, { force: true });  // override
+  }
+}
+```
+
+Drop-in replacement para `1.2.6`.
+
+### v1.2.6 — Mejoras del módulo ASCII
+
+Release patch con mejoras al motor ASCII:
+
+- 🎨 **4 ramps built-in nuevos** — `binary`, `dots`, `shades`, `ascii64`
+- 🖼️ **Opción `bgColor`** en `fromImage` — colores van al background (excelente con `ramp: 'binary'` para efecto foto)
+- 🔆 **`brightness` y `contrast`** pre-ajuste en `fromImage` — afina el rango tonal sin re-procesar
+- 📏 **Opción `kerning`** en `figletText` — controla el espacio entre glyphs
+- 📄 **`figletText` multi-línea** — input con `\n` renderiza múltiples bloques FIGfont con `lineSpacing` opcional
+
+```js
+import { ascii, ASCII_RAMPS } from 'ansimax';
+
+const pixels = Array.from({ length: 40 }, (_, y) =>
+  Array.from({ length: 80 }, (_, x) => ({ r: x * 3, g: y * 6, b: 160 })));
+
+// Renderizado tipo-foto con bloques coloreados en background
+console.log(ascii.fromImage(pixels, {
+  width: 80,
+  bgColor: true,
+  ramp: 'binary',
+  brightness: 0.1,
+  contrast: 0.2,
+}));
+
+console.log(Object.keys(ASCII_RAMPS));   // las rampas disponibles
+
+// Figlet multi-línea con espaciado — `font` sale de ascii.parseFlfFont(...),
+// así que este trozo necesita un .flf cargado antes.
+```
+
+Drop-in replacement para `1.2.5`.
+
+### v1.2.5 — Fase 3 completa: motor de imagen-a-ASCII
+
+Release minor que cierra el roadmap del motor ASCII con 5 features nuevas:
+
+- 🖼️ **`ascii.fromImage(pixels, opts)`** — Conversor Imagen → ASCII (input: `PixelGrid`)
+- 🎨 **Renderizado ASCII en color** — `color: true` preserva los colores fuente
+- 📐 **Dithering Floyd-Steinberg** — `dither: 'floyd-steinberg'` para gradientes tonales más suaves
+- 👤 **Modo optimizado para rostros** — `faceMode: true` mejora contraste de tonos medios en retratos
+- 🔠 **Soporte Figlet (.flf)** — `parseFiglet()` + `ascii.figletText()` para 250+ fuentes de comunidad
+- ⚡ **Bonus: detección de bordes Sobel** — `edgeDetect: 'sobel'` para efectos line-art
+
+```js
+import { readFileSync } from 'node:fs';
+import { ascii, parseFiglet } from 'ansimax';
+
+// Construye un PixelGrid pequeño a mano (usa sharp/jimp/etc para imágenes
+// reales — ver sección Imagen → ASCII arriba)
+const pixels = [
+  [{ r: 255, g: 0, b: 0 }, { r: 0, g: 255, b: 0 }],
+  [{ r: 0, g: 0, b: 255 }, { r: 255, g: 255, b: 0 }],
+];
+
+// Imagen a ASCII (input desde sharp/jimp/etc, sin dependencia de decoder)
+console.log(ascii.fromImage(pixels, {
+  width: 80,
+  color: true,
+  dither: 'floyd-steinberg',
+  ramp: 'detailed',
+}));
+
+// Renderizado Figlet
+const font = parseFiglet(readFileSync('./standard.flf', 'utf8'));
+console.log(ascii.figletText('¡Hola!', font));
+```
+
+Drop-in replacement para `1.2.4`.
+
+### v1.2.4 — Utilidades de gradiente + inspectabilidad
+
+Release patch añadiendo metadata de inspección y un helper `reverseGradient()`:
+
+- 🔍 **`ReusableGradient` expone `.stops`, `.resolvedStops`, `.defaultOptions`** — todos congelados, todos de solo lectura
+- 🔄 **Helper `reverseGradient()`** — invierte el orden de stops de un gradiente (funciona con arrays o `ReusableGradient`)
+- 🎯 **`presets` exportado con su nombre canónico** — junto al alias existente `colorPresets`
+
+```js
+import { createGradient, reverseGradient } from 'ansimax';
+
+const fire = createGradient(['#ff5555', '#ffb86c', '#f1fa8c']);
+const ice  = reverseGradient(fire);
+
+console.log(fire.stops);  // ['#ff5555', '#ffb86c', '#f1fa8c']  — read-only
+console.log(fire('cálido'));
+console.log(ice('frío'));
+```
+
+Drop-in replacement para `1.2.3`.
+
+### v1.2.3 — Factory de gradientes + performance
+
+Release patch añadiendo una API orientada a performance:
+
+- ⚡ **Factory `createGradient()`** — pre-resuelve los stops de hex una vez para reuso, ~40-60% más rápido en loops de animación y colorizado en bulk
+- 📖 Más JSDoc con ejemplos ejecutables
+- 🎯 Coincide con la firma `ColorFn` — funciona como `colorFn` en `ascii.banner`, themes, etc.
+
+```js
+import { createGradient, ascii } from 'ansimax';
+
+const fire = createGradient(['#ff5555', '#ffb86c', '#f1fa8c']);
+console.log(fire('¡Colores reusados!'));
+console.log(ascii.banner('FIRE', { colorFn: fire }));
+```
+
+Drop-in replacement para `1.2.2`.
+
+### v1.2.2 — Pulido de calidad
+
+Release patch enfocado en ergonomía de API y refinamientos de robustez.
+
+- ✨ **`animateGradient` ahora es thenable** — `await animateGradient(...)` directo sin `.done`
+- 🎯 **Códigos de error estables** — los errores de tema llevan propiedad `.code` (`ANSIMAX_UNKNOWN_THEME`, etc.) para `catch` programático
+- 🛡️ **Seguridad en sandboxes** — `animateGradient` ya no crashea cuando `process.stdout` no está disponible (workers, edge runtimes)
+- 📖 **Mejor JSDoc** — `gradient()` ahora muestra IntelliSense completo con ejemplos
+- 🐛 **Fix de README** — snippet de Easing Curves ahora es ejecutable copy-paste
+
+Drop-in replacement para `1.2.0`.
+
+### v1.2.0 — Fase 2 completa: gradientes animados, easing y cónicos
+
+Release minor que cierra el roadmap del motor de gradientes con tres features potentes:
+
+- 🌊 **`animateGradient()`** — flujo de color en el tiempo con ciclo de vida apropiado (Promise, signal, fps, direction)
+- 📐 **Curvas de interpolación** — `linear` / `ease-in` / `ease-out` / `ease-in-out` / `cubic-bezier` / funciones personalizadas
+- ⭕ **Gradientes cónicos** — `gradientRect({ style: 'conic', startAngle })` para barridos radiales
+
+```js
+import { animateGradient } from 'ansimax';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const ctrl = animateGradient('Cargando...', ['#ff79c6', '#bd93f9', '#8be9fd']);
+await sleep(3000);
+ctrl.stop();
+```
+
+Totalmente retrocompatible — todo programa 1.1.x corre idénticamente.
+
+### v1.1.2 — Madurez y robustez
+
+Release patch enfocado en refinamientos de calidad — sin cambios en la API.
+
+- 🛡️ **Bump defensivo de `process.setMaxListeners`** — previene `MaxListenersExceededWarning` en setups con HMR / nodemon / ts-node-dev donde los módulos de ansimax re-registran handlers de restauración de cursor
+- 🧪 **`TypeError` uniforme para validación de themes** — `themes.register()` ahora arroja consistentemente `TypeError` para errores estructurales / de tipo (antes era mezcla de `Error` y `TypeError`)
+- 🎯 **`themes.use()` arroja `RangeError`** para nombres de tema desconocidos (antes `Error`) — mejor match semántico con "valor fuera del set permitido"
+- 📝 **Re-exports más limpios en el barrel** — comentario de header ahora documenta aliases legacy y recomienda nombres canónicos
+
+Drop-in replacement para `1.1.1`.
+
+### v1.1.1 — Fixes de bugs + ejemplos limpios
+
+Release patch que arregla dos bugs encontrados en testing real de v1.1.0, más una carpeta de ejemplos refrescada.
+
+- 🐛 **Fix de crash en `box()`** con `padding: { x, y }` — ahora cae graciosamente al default para padding no-numérico (también maneja NaN, Infinity, strings)
+- 🐛 **Fix de leak de cursor en `components.menu()`** al salir abruptamente (Ctrl+C, SIGTERM) — handlers de cleanup de emergencia ahora restauran el cursor incluso cuando el proceso se mata mid-menu
+- 📚 **Nuevos ejemplos** — 10 ejemplos en TypeScript + 2 variantes en JS puro (`all-in-one.mjs` para ESM, `all-in-one.cjs` para CommonJS)
+- 📖 **READMEs actualizados** — GIFs de preview en el header, GIF de showcase completo en el footer
+
+Sin cambios en la API — drop-in replacement para `1.1.0`.
+
+### v1.1.0 — Hardening exhaustivo + nuevas features
+
+Una pasada masiva de robustez sobre todo módulo, más un nuevo módulo `trees`. **100% retrocompatible** — toda API existente funciona idéntica.
+
+**Highlights:**
+
+- 🌳 **Nuevo módulo `trees`** — API builder + API data-plana, 4 estilos, detección de ciclos, algoritmos (`walk`, `find`, `count`, `map`, `filter`)
+- ⚙️ **Mejoras de `configure.ts`** — `onConfigKeyChange`, `pauseListeners` / `resumeListeners`, `withConfig()`, modo strict
+- 🎨 **Themes** — aislamiento por instancia (multi-tenant safe), `tryUse`, listeners `onChange`, `unregister`, helpers `bg*`, accesor dinámico `style(name)`
+- 🌈 **Colors** — `registerPreset` / `listPresets`, caché LRU acotada, RGB safe ante NaN/Infinity, UX de gradient single-stop
+- 🖼️ **Images** — `Pixel` / `PixelGrid` exportados, deep-clone en `canvas.pixels`, coords defensivas, caché ANSI LRU acotada
+- 🔠 **ASCII** — `hasFont`, `measure`, `stream` con AbortSignal, grapheme-aware
+- 🎞️ **Frames** — cursor con conteo de refs, restauración crash-safe, `repeat: 0` = infinito, fps cap a 60, corrección de drift
+- 🧱 **Components** — `menu([])` retorna `MENU_CANCELLED` (no throw), inputs numéricos defensivos en todas partes
+- 🛠️ **Utils** — `setTitle`, `link` (hyperlinks OSC 8), `bell`, `safeJson` (BigInt + circular), `once`, `escapeRegex`, `padBoth`, `nextTick`, `memoize` con keyFn personalizado, `debounce` con `maxWait`, `onResize` con throttle
+- 🧪 **Tests** — 4.023 tests en 44 suites, todos verdes, 100% de cobertura
+
+Ver [CHANGELOG.md](../CHANGELOG.md) para el historial completo de versiones con desglose por módulo.
+
+### v1.0.0 — Release inicial
+
+- Módulos core: `color`, `animate`, `ascii`, `loader`, `frames`, `components`, `themes`, `images`, `configure`
+- Tipos TypeScript exportados, build dual ESM + CJS
+- Renderizado de color adaptativo (detección NO_COLOR / FORCE_COLOR / TTY)
+- Soporte de `AbortSignal` en todas las APIs bloqueantes
+- 750+ tests, 85%+ cobertura
+
+---

@@ -30,9 +30,10 @@ rather than reimplementing any of them. Three new modules under `tui/`:
   synchronously for a test. An effect that feeds itself throws
   `ANSIMAX_TUI_EFFECT_LOOP` after 100 passes rather than hanging the process.
 - **`layoutTree` / `nodeAt` / `walkSpecs`** — the component tree. Deliberately
-  a *block* tree composed with `panels` rather than a constraint-solved one:
-  a layout engine is Phase 14's Cassowary solver, and half-building it here
-  would be worse than not. What this adds over a layout function is an
+  a *block* tree composed with `panels` rather than a constraint-solved one,
+  because `panels` and `compositeLayers` already arrange and overlap blocks —
+  a solver would be a second way to do what the library does, not a missing
+  piece. What this adds over a layout function is an
   **addressable** tree — laying out also records where every node landed,
   which is what makes Tab focus order and mouse hit-testing possible at all.
 - **`createApp`** — the loop. One `effect` around the whole layout pass, so

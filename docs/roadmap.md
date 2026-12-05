@@ -1,0 +1,237 @@
+# Ansimax — Roadmap
+
+Every phase, item by item, with the version each one shipped in.
+
+[← Back to the README](../README.md)
+
+---
+
+
+Ansimax is being built toward a **full terminal rendering platform** — a Node-native answer to what Python developers get from `rich` + `textual` combined, with Node-specific improvements where it matters.
+
+The roadmap intentionally targets — and aims to surpass — gaps that even mature Python TUI libraries haven't fully solved: live-diff renderers, animated gradients, terminal image protocols, and a true reactive layer.
+
+### ✅ Phase 1 — Core foundation
+- [x] Styling engine — ANSI 16 / 256 / truecolor with adaptive fallback
+- [x] Hex + RGB helpers with clamping and validation
+- [x] `NO_COLOR` / `FORCE_COLOR` env support + non-TTY auto-detection
+- [x] `AbortSignal` integration across animations and loaders
+- [x] `compose()` style stacking with single-reset emission
+- [x] Bounded LRU escape cache (512 entries, packed-RGB keyed)
+- [x] Custom preset registry (`registerPreset`, `listPresets`)
+
+### ✅ Phase 2 — Gradient engine
+- [x] Linear gradients (multi-stop)
+- [x] Rainbow + 6 built-in presets
+- [x] Radial gradients (in `gradientRect`)
+- [x] Diagonal gradients
+- [x] Arbitrary-angle gradients
+- [x] Bayer 4×4 dithering for smooth tonal transitions; **Bayer 8×8** (`dither: 'bayer8'`) for finer-grain banding control (v1.7.5)
+- [x] Single-stop UX (CSS-style behavior)
+- [x] **Animated gradients** — color flow over time with `animateGradient()` (v1.2.0)
+- [x] **Gradient interpolation curves** — `linear` / `ease-in` / `ease-out` / `ease-in-out` / `cubic-bezier` / custom (v1.2.0)
+- [x] **Conic gradients** — radial sweep with `style: 'conic'` (v1.2.0)
+- [x] **Mirror gradients** — symmetric `A→B→C→B→A` fill via `mirror` (v1.4.13)
+- [x] **Interpolation space** — `rgb` / `hsl` / `oklab` color-space blending (v1.4.13)
+- [x] **16 named gradient presets** — `viridis`, `plasma`, `pastel`, `cyberpunk`, and more (v1.6.0)
+- [x] **`presetStops()` + `gradientRect({ preset })`** — reuse named preset colors anywhere (v1.6.1)
+- [x] **`gradientScale()`** — sample a gradient into N discrete palette colors (v1.6.3)
+
+### ✅ Phase 3 — ASCII engine
+- [x] Block fonts (`big`, `small`)
+- [x] Banner with gradient + alignment + per-char coloring
+- [x] Box drawing (6 border styles)
+- [x] Divider with style variants
+- [x] Logo composer (gradient + box wrapping)
+- [x] Custom font registry (`registerFont`, `hasFont`, `listFonts`)
+- [x] Stream API (`ascii.stream()` with AbortSignal)
+- [x] **Image → ASCII** converter — `ascii.fromImage()` with luminance mapping (v1.2.5)
+- [x] **Color ASCII** rendering — preserve image colors via `color: true` (v1.2.5)
+- [x] **Image dithering** — Floyd-Steinberg error diffusion (v1.2.5)
+- [x] **7 dithering algorithms** — Floyd-Steinberg, Atkinson, JJN, Sierra (v1.6.2); Stucki, Burkes (v1.7.4); Sierra-Lite (v1.8.0)
+- [x] **Face-optimized ASCII** — histogram stretching for portraits (v1.2.5)
+- [x] **Figlet font support** — `.flf` parser + renderer (`parseFiglet` + `ascii.figletText`) (v1.2.5)
+- [x] **Edge detection** — Sobel operator integrated in `fromImage` (v1.2.5, bonus)
+- [x] **ASCII ramp registry** — `registerAsciiRamp` + named presets (v1.4.13)
+
+### ✅ Phase 4 — Terminal UI primitives
+- [x] Tables (irregular rows, multi-line cells, ANSI-aware)
+- [x] Boxes with multiple styles
+- [x] Status messages + badges (with border option)
+- [x] Timelines with done/pending states
+- [x] Interactive menus (single + multi-select)
+- [x] Columns layout (truncate/wrap overflow)
+- [x] Sections (gradient headers with auto-width)
+- [x] Trees (collapsible, max-depth, cycle-safe)
+- [x] **Panels** — split layouts: `hsplit`, `vsplit` with alignment + nesting (v1.3.0)
+- [x] **Balanced table wrap** — minimum-raggedness word wrap for even cell lines (v1.6.2); **hyphenated wrap** for over-long words (`wrapAnsi(text, width, { hyphenate: true })`) (v1.7.7)
+- [x] **JSON/YAML pretty-printing** — colored, depth-limit, circular-safe (v1.3.0)
+- [x] **Grid system** — CSS Grid-inspired: `colSpan`, `rowSpan` (mark-and-pack), `flow`, `cellWidth`/`cellHeight`, and `gridAreas` template areas (v1.4.1–v1.4.4)
+- [x] **Markdown rendering** — headings (ATX + setext), lists (nested + task lists), code blocks, tables, blockquotes, inline styles, CommonMark escapes, autolinks, reference links, footnotes, HTML blocks (v1.4.0–v1.4.11)
+- [x] **Markdown theme registry** — custom palettes via `registerMarkdownTheme` (v1.4.11)
+- [x] **Syntax highlighting** — built-in grammars for JS/TS/JSON/Bash with aliases (v1.4.5)
+- [x] **Layouts** — CSS Grid (`grid`/`gridAreas`) + flexbox-style flow (`flex` with justify + grow, v1.4.7)
+- [x] **Logging integration** — createLogger with levels, fields, child loggers, transports + console/pino/winston shims (v1.4.12)
+
+### ✅ Phase 5 — Cursor & screen control
+- [x] Cursor visibility, save/restore, positioning, line navigation
+- [x] Screen clearing (line, area, full)
+- [x] Reference-counted cursor (overlapping calls safe)
+- [x] Crash-safe restore (exit/SIGINT/SIGTERM handlers)
+- [x] Terminal hyperlinks (OSC 8)
+- [x] Window title (OSC 2)
+- [x] Bell (BEL)
+- [x] **Managed alternate screen** — `createScreen` (alt buffer, guaranteed restore on crash) — TUI foundation (v1.7.0)
+
+### ✅ Phase 6 — Animation engine
+- [x] Typewriter, fadeIn, fadeOut, slide, pulse, wave, glitch, reveal
+- [x] All `AbortSignal`-aware
+- [x] `reducedMotion` mode for accessibility
+- [x] Frame morph (text → text interpolation, cinematic decryption)
+- [x] `parallel()` with timeout
+- [x] Signal propagation to nested animations
+- [x] **Easing functions library** (31 standard easings: cubic, elastic, bounce, back) (v1.3.5)
+- [x] **Animation composition** (`parallel + sequence + delay` DSL) (v1.5.0)
+- [x] **Spring physics** animations (`react-spring` style) (v1.5.0)
+- [x] **Tween engine** (interpolate any value type) (v1.5.0)
+- [x] **Keyframe spline tween** — `keyframes` / `interpolateSpline` glide through N waypoints on a Catmull-Rom C¹ spline (continuous velocity across every frame) (v1.7.3)
+
+### ✅ Phase 7 — Progress ecosystem
+- [x] Spinners (11 styles) with color + AbortSignal
+- [x] Animated progress bars
+- [x] Multi-task runners (sequential + parallel)
+- [x] Countdown timers
+- [x] Multi-spinner manager (stacked concurrent spinners)
+- [x] Hierarchical tasks (parent + subtasks rollup)
+- [x] **Live ETA estimation** — rolling average (v1.6.0); EMA smoothing (v1.6.5); least-squares **linear regression** smoothing (`smoothing: 'linear'`) (v1.7.6)
+- [x] **Live refresh diff renderer** (no flicker, only redraw changed lines) (v1.6.0)
+- [x] **Progress groups** (named groups with shared theme) (v1.6.1)
+- [x] **Throughput meters** (bytes/sec, ops/sec with auto-scaling units) (v1.6.0)
+
+### ✅ Phase 8 — Capability detection
+- [x] TTY detection (auto-disable in pipes/CI)
+- [x] `NO_COLOR` / `FORCE_COLOR` env support
+- [x] Color depth detection (16 / 256 / truecolor)
+- [x] CI provider detection (GitHub Actions, CircleCI, GitLab, Buildkite, Drone, Travis)
+- [x] Terminal program detection (iTerm, vscode, WezTerm, Hyper, Apple_Terminal)
+- [x] Windows Terminal detection (`WT_SESSION`)
+- [x] **Unicode width detection** (CJK halfwidth/fullwidth, emoji clusters, ZWJ sequences) (v1.6.5)
+- [x] **Image protocol detection** — *detection only*, not an encoder: reports which protocol the terminal advertises so callers can plug in their own; ansimax itself renders via the universal path (v1.6.4)
+- [x] **Terminal capability database** — `detectCapabilities()` one consolidated snapshot (TTY, CI + provider, colorDepth, program, Windows Terminal, image protocol, cell aspect, **columns/rows** v1.9.0, **hyperlinks** v1.9.1); env-only, side-effect-free (v1.8.1)
+- [x] **Hyperlink detection** — `supportsHyperlinks()` reports OSC 8 clickable-link support (iTerm2, WezTerm, VS Code, kitty, VTE ≥ 0.50, Windows Terminal); env-only (v1.9.1)
+- [x] **Font metrics detection** — cell aspect ratio (`cellAspectRatio`, `aspectScale`) for pixel-accurate sub-cell layouts; overridable, defaults to the near-universal 0.5 (v1.7.1)
+
+### ✅ Phase 9 — Advanced rendering
+- [x] Dirty-rectangle canvas (only redraw changed pixels)
+- [x] Bounded LRU caches (escape sequences, render cache, ANSI cache)
+- [x] Drift-corrected timing (animations stay locked to wall-clock)
+- [x] **Diff renderer** — line-level (`diffLines`, v1.6.0), **column-level** `diffRow` with an ANSI byte-cost merge (v1.7.7), and **`renderFrame`** emitting the minimal cursor-move + run ANSI for a full frame transition (v1.8.0)
+- [x] **Virtual buffer** — `createScreenBuffer` composes a frame off-screen; `renderFrame` damage-tracks it to stdout (v1.8.0)
+- [x] **Z-index / layering** — `compositeLayers` flattens layers by z priority with per-cell transparency (popups over a background) (v1.8.1)
+- [x] **Mouse event support** — `parseMouse` decodes the SGR protocol (button, drag, wheel, modifiers, 1-based coords) (v1.9.0)
+- [x] **Keyboard event abstraction** — `parseKey` normalizes arrows, modifiers (Ctrl/Alt/Shift), function/navigation keys, and Ctrl-letter codes into `{ name, ctrl, meta, shift }` (v1.9.0); **`matchKey`** tests an event against a keybinding string like `'ctrl+c'` / `'shift+tab'` (v1.9.1)
+- [x] **Multi-sequence chunk decoding** — `splitSequences` tokenizes one raw stdin chunk losslessly (mouse reports and astral-plane code points stay whole); `parseKeys` decodes every key in it (v1.9.3)
+- [x] **Keymap dispatcher** — `createKeymap()` binds shortcuts to handlers with canonical dedup and exact modifier matching; `handle` returns `false` so unmatched keys fall through as text (v1.9.3)
+- [x] **Full TUI framework** — `createApp`: a reactive component tree on top of the pieces above. `signal` / `computed` / `effect` track dependencies by watching reads, so the frame's dependencies are whatever the views read and a write schedules exactly one redraw — a derivation whose result did not change stops the propagation. `layoutTree` arranges nodes in rows or columns and records a rectangle per node, which is what makes Tab focus order and mouse hit-testing possible; each redraw goes through `renderFrame`, so a frame that changed one row emits one row. I/O is injected and the library never calls `process.exit` (v1.10.2)
+
+### ✅ Phase 10 — Terminal charts
+- [x] Bar charts (horizontal + vertical, grouped, stacked) — horizontal bar + histogram (v1.6.6); **`barChart`** adds vertical/horizontal × grouped/stacked, eighth-block sub-cell precision, centred labels and a legend; stacked series are shaded `█▓▒░` so they read without color (v1.10.0)
+- [x] Line charts (with braille for sub-character resolution) — `lineChart`, 8× sub-pixel, multi-series, per-cell coverage color (v1.7.1); **Xiaolin Wu anti-aliasing** via `antialias` — fractional edge weights projected onto coverage (v1.7.2)
+- [x] Sparklines (inline mini-charts for status bars) (v1.6.6)
+- [x] **Area charts** — `areaChart`: filled to the curve with eighth-blocks, resampled to any width, the row fraction passed to `colorFn` so a vertical gradient is one line (v1.10.0)
+- [x] **Heatmaps** — `heatmap`: any 2D grid, ragged rows and holes allowed, custom ramp, row labels, cell fraction passed to `colorFn`; each ramp step is widened once instead of per cell (1.66x) (v1.10.0)
+- [x] **Pie / donut charts** — `pieChart`: wedge angles from `atan2` clockwise from 12 o'clock, horizontal distance divided by the cell aspect ratio so the circle reads round in a terminal, per-wedge characters, percentage legend (v1.10.0)
+- [x] **Scatter plots** — `scatterPlot`: a Braille canvas at 2×4 sub-cells, so one cell carries up to 8 points; optional plain marker, dot coverage passed to `colorFn` (v1.10.0)
+- [x] **Box plots / candlesticks** — `boxPlot` + `boxStats` (five-number summary with interpolated quartiles) and `candlestick` (body between open and close, wick to the extremes, doji rule, separate up/down color hooks) (v1.10.0)
+- [x] **Real-time streaming charts** — `createStreamChart`: a bounded rolling window with `push`/`pushAll`/`clear` chaining, auto-scaling to the window or a pinned scale, rendered as an area or bars (v1.10.0)
+- [x] **Plot composer** — `composePlots`: panels into a grid with titles, padded to a common width with ANSI escapes discounted when measuring, so coloured charts align with plain ones (v1.10.0)
+
+### ✅ Phase 11 — Forms & Input
+
+**Philosophy:** every prompt takes its I/O as options and resolves a promise.
+The library **never calls `process.exit()`** — Ctrl+C resolves the
+`PROMPT_CANCELLED` sentinel, so the caller decides what cancelling means.
+Raw mode, the key listener, wrap-aware redrawing and teardown live in one
+session core, which means there is a single place where a terminal could be
+left without its cursor, and a single place that fixes it. With no TTY each
+prompt resolves its default instead of hanging, so the same script works in CI.
+
+- [x] **Fuzzy matcher** — Myers bit-parallel Levenshtein (`fuzzyDistance`, `fuzzyMatch`, `fuzzyScore`, `fuzzySearch`); typo-tolerant, end-free substring search, `O(m·⌈n/32⌉)`, zero deps (v1.7.2)
+- [x] **Text input prompts** — `textPrompt`: a full line editor over **code points** (so an emoji deletes as one character), shell keys (`←`/`→`, Home/End, Ctrl+A/E/U/K/W), `placeholder`, and `history` walked with the arrows. Autocomplete runs through the v1.7.2 fuzzy engine with the error budget scaled to the query length — a 3-character query is matched exactly, `comit` still finds `commit` (v1.10.0)
+- [x] **Password prompts** — `passwordPrompt`: configurable `mask` (empty hides the length), optional `confirm` round that requires a match, and a live strength meter. `passwordStrength` scores by `log2(pool) · min(length, distinct · 2)` — repeating a character cannot buy entropy it does not carry — and returns the bits, a label and the one change that would help most (v1.10.0)
+- [x] **Confirm dialogs** — `confirmPrompt`: arrows/Tab/Space to switch, Enter takes the highlighted side, `y`/`n` (or the first letter of custom labels) answer immediately — and `deliberate: true` drops the shortcuts, so a destructive action cannot be a stray keystroke (v1.10.0)
+- [x] **Numeric input** — `numberPrompt`: `min`/`max`/`step`/`integer`, arrows nudge, and non-numeric characters are refused at the keystroke rather than at submit. An empty field nudges to the minimum, not from zero (`Number('')` is `0`, which would land one keypress short) (v1.10.0)
+- [x] **Date/time pickers** — `datePrompt`: a month grid with arrows for days and weeks, PageUp/PageDown for months, Shift for years, `t` for today, `weekStart`, localizable day and month names. All arithmetic is calendar-aware, so 31 Jan + 1 month is 28/29 Feb and never 3 Mar; out-of-range days are dimmed and the cursor **refuses** the move rather than sliding somewhere else. `time: true` adds a clock on Tab (v1.10.0)
+- [x] **File picker** — `filePrompt`: the directory lister is **injectable**, so the thing being browsed can be an archive, a bucket or a remote host, and `node:fs` is only a lazy fallback. Fuzzy filter as you type, directories first, human sizes, `directories: true` to pick a folder, and a file `filter` that never hides the way through the tree (v1.10.0)
+- [x] **Form composer** — `formPrompt`: a discriminated union of the six field types, answers keyed by `name`, `when` predicates for conditional fields (a field that stops applying drops its stale answer), per-field validation, and a `✔ label value` line per answer with passwords masked (v1.10.0)
+- [x] **Wizard flows** — `wizardPrompt`: steps with their own titles and `when` conditions, answers accumulating so a later step can depend on an earlier one, and a progress bar across the flow. **Shift+Tab steps back**, re-running the previous field seeded with what it answered before — and it lands on the last field actually *shown*, not the previous index, so a skipped field is never somewhere the user gets sent (v1.10.0)
+
+### ✅ Phase 12 — Image & media
+
+**Philosophy:** ansimax renders images through *universal, self-generated*
+methods that work in any terminal — never by depending on a proprietary
+protocol. Kitty/iTerm/Sixel are treated as *detection* (Phase 8); emitting
+them is optional and left to the caller. `renderImageAuto` already picks the
+best portable method automatically.
+
+- [x] **Universal auto-render** — `renderImageAuto` picks half-blocks (color) or ASCII (no color) by capability (v1.6.7)
+- [x] **Half-block rendering** — `▀`/`▄` with fg/bg color, double vertical resolution, any truecolor terminal
+- [x] **Sixel encoder** — `encodeSixel` / `encodeSixelDetailed`: palette derived by median cut in Oklab (or supplied, so an animation can share one), optional error-diffusion mapping, transparency, RLE, one pass per colour per six-row band. Verified by decoding 400 random images with an external Sixel decoder — every pixel came back as exactly the palette entry the encoder chose (v1.10.0)
+- [x] **Perceptual quantization** — `rgbTo256Perceptual` / `nearestPerceptual` via Oklab ΔE (kills banding vs RGB L2) (v1.7.0)
+- [x] **Perceptual color dithering** — `ditherColor` error-diffuses to a palette choosing by Oklab ΔE, across any of the 6 kernels (v1.7.4)
+- [x] **Adaptive palette** — `medianCutPalette`: Heckbert's median cut with the splits taken in Oklab and the cut at the pixel-weighted median, plus `createPaletteMapper` for mapping an image without re-deriving the palette per pixel (v1.10.0)
+- [x] **DEFLATE / zlib from scratch** — `deflate` / `inflate` / `crc32` / `adler32` (RFC 1950 and 1951): LZ77 over a hash chain, fixed *and* dynamic Huffman, and block boundaries chosen by measurement rather than a constant. Compresses at or better than zlib level 6 across the corpus; 2,500 random inputs validated both ways against `node:zlib` (v1.10.0)
+- [x] **PNG/JPEG decode → pixel grid** — `decodePNG` (every non-animated form: colour types 0/2/3/4/6, bit depths 1–16, `tRNS`, Adam7 interlacing) and `decodeJPEG` (baseline sequential, any sampling factors, restart intervals, greyscale/YCbCr/CMYK/YCCK, interpolated chroma upsampling). Plus `encodePNG`, on a from-scratch DEFLATE. Verified against libjpeg, Pillow, pngjs and UPNG (v1.10.0)
+- [x] **QR code generation** — `encodeQR` / `renderQR` / `qrCapacity`: all 40 versions, all 4 ECC levels, numeric/alphanumeric/UTF-8 byte modes, block interleaving, every function pattern, format and version info (BCH), and all 8 masks scored by the standard's penalty rules. Rendered with half-blocks, so a symbol is half as tall as it is wide. Built on the v1.7.5 Reed-Solomon layer; verified by decoding every symbol with an external decoder and comparing matrices module-by-module against a reference (v1.10.0)
+- [x] **Bar code generation** — `encodeCode128` (all three code sets with automatic switching and shifts, FNC1–FNC4, mod-103 checksum) and `encodeEAN13` (parity-table first digit, check digit), plus `renderBarcode`. All 107 Code 128 patterns diffed against a reference encoder, and 4,000 random payloads round-tripped through an independent decoder at identical module width (v1.10.0)
+- [x] **iTerm2 / Kitty encoders** — `encodeKittyImage` (raw RGB/RGBA or PNG, 4096-byte base64 chunking) and `encodeITerm2Image` (OSC 1337, optional tmux passthrough), on a from-scratch `base64Encode`. **Still opt-in: `renderImageAuto` never emits a vendor protocol** (v1.10.0)
+
+### 🟡 Phase 13 — Plugin system
+- [x] **Pipeline ordering** — `topoSort` / `tryTopoSort` (Kahn's algorithm): deterministic stage order + actionable cycle error naming the loop (v1.7.6)
+- [x] **Plugin pipeline** — `createPipeline`: register named stages with `after` deps, run them in dependency order threading the value (sync or async) (v1.8.0)
+- [ ] Theme marketplace
+- [ ] Custom font registration via npm packages
+- [ ] Community animations registry
+- [ ] Capability provider interface (plug in custom detectors)
+- [ ] Renderer plugins (swap stdout for any writable stream)
+
+### 🟡 Phase 14 — Reactivity layer (TUI framework)
+
+Four of these shipped in v1.10.2 as Phase 9's last item, which is why that
+item and this phase describe the same work — the roadmap grew the duplication
+over time and the four below are where it actually landed.
+
+- [x] **Component lifecycle** (mount/unmount/update hooks) — `onMount` returns its own teardown, `onCleanup` registers teardown per effect run, and stopping the app unmounts the whole tree (v1.10.2)
+- [x] **Reactive state** (auto re-render on data change, signals or hooks) — `signal` / `computed` / `effect`, tracking dependencies by watching reads (v1.10.2)
+- [x] **Virtual DOM diffing** (line-level updates) — every redraw goes through `renderFrame`, which emits only the rows that changed (v1.10.2)
+- [x] **Application loop** (single render tree with full lifecycle) — `createApp`: one effect around the layout pass, so a write schedules exactly one redraw (v1.10.2)
+- [ ] **Event bus** (component communication) — key and mouse events bubble through ancestors today, which is routing, not a bus any two nodes can publish to
+- [ ] **Routing** (multi-screen apps with history)
+- [ ] **DevTools integration** (inspect component tree, mark changed nodes)
+- [ ] **CSS-in-TS styling** (scoped styles per component)
+
+### 🔵 Phase 15 — AXSS / AXB styling pipeline (ecosystem)
+
+A dedicated stylesheet language for terminal UIs (**AXSS** — *Ansi eXtended
+Style Sheets*) that compiles to a portable binary format (**AXB** — *Ansi
+Binary*) consumed by `ansimax-native`. The design is **frozen**;
+implementation waits on `ansimax-native` (there is no engine to consume AXB
+yet, so this is deliberately not rushed).
+
+- [ ] **AXSS language** — high-level terminal stylesheets (`Button { color: yellow; padding: 1 2; }`) with type / id / multi-class / state selectors
+- [ ] **AXB binary format** — portable, versioned, little-endian bytecode; magic + format version + minimum engine version + CRC; extensible sections
+- [ ] **Declarative model** — AXB describes *state per selector*, not imperative instructions; the engine decides when each state applies
+- [ ] **Compile-time cascade & specificity** — resolved by the compiler (`id > class > type`, ties → last rule wins); the runtime receives flattened `StyleState`s
+- [ ] **Stable ID tables** — `PropertyId` / `StateId` / `ColorKind` are part of the spec with explicit values, never reordered or recycled
+- [ ] **Color encoding** — named / ANSI-256 / RGB tri-form with a discriminant byte
+- [ ] **`ansimax axb inspect`** — a disassembler/debugger born alongside the compiler (with optional debug metadata: `background: BLUE ← inherited from Button`)
+- [ ] **Multiple frontends** (later) — CSS / TOML / YAML / JSON / XML all producing the same AST → the same AXB, making AXB the engine's universal format
+
+> **Note:** AXSS is the human-readable frontend; AXB is the compact binary
+> the engine consumes. `.axb` is *bytecode* — low-level relative to AXSS, but
+> high-level relative to the hardware (closer to WASM/SPIR-V than to machine
+> code). It is designed to be shipped with your app, like a compiled shader.
+
+**Legend:** ✅ Complete · 🟡 Partial · 🔴 Planned · 🔵 Designed (awaiting `ansimax-native`)
+
+---
