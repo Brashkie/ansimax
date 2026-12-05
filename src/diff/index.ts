@@ -30,14 +30,50 @@ export interface RowEdit {
 /** Options for {@link diffRow}. @since 1.7.7 */
 export interface DiffRowOptions {
   /**
-   * Approximate byte cost of a cursor move (a CSI column/relative move is
-   * ~6–10 bytes). Unchanged gaps *shorter* than this are overwritten rather
-   * than jumped, merging the runs on either side. Default `7`. A `moveCost`
-   * of `0` never merges (every changed run is emitted separately); a very
-   * large one merges the whole row into a single run.
+   * Flat byte cost to assume for a cursor move. Unchanged gaps *shorter* than
+   * this are overwritten rather than jumped, merging the runs on either side.
+   * A `moveCost` of `0` never merges (every changed run is emitted
+   * separately); a very large one merges the whole row into a single run.
+   *
+   * **Omit it** and the cost is taken from the move that will actually be
+   * emitted (v1.10.3) — see {@link DiffRowOptions.relativeMoves}.
    */
   moveCost?: number;
+  /**
+   * Price a gap as a *relative* move rather than an absolute one.
+   * Default `false`.
+   *
+   * This is not a style preference, it is the cost model. An absolute `CUP`
+   * runs six to ten bytes, so a gap of up to about seven columns is cheaper
+   * to overwrite — which is exactly the flat `7` this module has used since
+   * v1.7.7. A relative `CUF` is three or four, so the same trade tips at
+   * around four columns instead.
+   *
+   * Set it to match what the renderer will emit; a mismatch does not make the
+   * output wrong, only a few bytes larger than it needed to be.
+   *
+   * @since 1.10.3
+   */
+  relativeMoves?: boolean;
 }
+
+/**
+ * Bytes in the shortest relative forward move across `gap` columns.
+ *
+ * `CUF` with no parameter means one column, so a gap of exactly 1 costs three
+ * bytes (`ESC [ C`); every other gap pays for its digits.
+ */
+const forwardCost = (gap: number): number => (gap === 1 ? 3 : 3 + String(gap).length);
+
+/**
+ * What an absolute move costs, when the row and column are not known here.
+ *
+ * `ESC [ r ; c H` is six bytes at `1;1` and ten at `24;120`, so seven is the
+ * middle of the range a real frame lives in — and it is the number this
+ * module has used since v1.7.7, which is why leaving the default alone leaves
+ * the output alone.
+ */
+const ABSOLUTE_COST = 7;
 
 /**
  * Column-level diff of one row: the minimal runs of `next` a renderer must
@@ -67,9 +103,12 @@ export const diffRow = (
   next: string,
   opts: DiffRowOptions = {},
 ): RowEdit[] => {
-  const moveCost = Number.isFinite(opts.moveCost) && (opts.moveCost as number) >= 0
+  // A caller who names a cost gets the flat model they asked for; otherwise
+  // each gap is priced by what crossing it actually costs.
+  const flat = Number.isFinite(opts.moveCost) && (opts.moveCost as number) >= 0
     ? Math.floor(opts.moveCost as number)
-    : 7;
+    : null;
+  const relative = opts.relativeMoves === true;
 
   const a = [...prev];
   const b = [...next];
@@ -99,7 +138,14 @@ export const diffRow = (
     const [s, e] = runs[r] as [number, number];
     const last = merged[merged.length - 1] as [number, number];
     const gap = s - last[1];
-    if (gap < moveCost) last[1] = e;   // overwrite the gap → extend
+    // Overwrite the gap when that is no more expensive than moving over it.
+    // The tie goes to overwriting: the same bytes, one escape sequence fewer.
+    const worthOverwriting = flat !== null
+      ? gap < flat
+      : relative
+        ? gap <= forwardCost(gap)
+        : gap < ABSOLUTE_COST;
+    if (worthOverwriting) last[1] = e;   // → extend the previous run
     else merged.push([s, e]);
   }
 
@@ -118,11 +164,32 @@ export const diffRowCost = (
   next: string,
   opts: DiffRowOptions = {},
 ): number => {
-  const moveCost = Number.isFinite(opts.moveCost) && (opts.moveCost as number) >= 0
+  const flat = Number.isFinite(opts.moveCost) && (opts.moveCost as number) >= 0
     ? Math.floor(opts.moveCost as number)
-    : 7;
+    : null;
+  const relative = opts.relativeMoves === true;
   const edits = diffRow(prev, next, opts);
   let cost = 0;
-  for (const e of edits) cost += moveCost + [...e.text].length;
+  let at = -1;
+  for (const e of edits) {
+    const len = [...e.text].length;
+    if (flat !== null) {
+      cost += flat;
+    } else if (at < 0) {
+      // The first run of a row has to be positioned absolutely, and the row
+      // number is the caller's, so this prices it at row 1. For the exact
+      // byte count of a whole frame use `renderFrameCost`, which measures the
+      // string it would really write.
+      cost += `\x1b[1;${e.col + 1}H`.length;
+    } else if (relative) {
+      // Runs that survived the merge are at least one column apart — adjacent
+      // changed cells are one run — so there is always a gap to cross.
+      cost += forwardCost(e.col - at);
+    } else {
+      cost += ABSOLUTE_COST;
+    }
+    cost += len;
+    at = e.col + len;
+  }
   return cost;
 };

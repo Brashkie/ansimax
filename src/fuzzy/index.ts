@@ -29,8 +29,10 @@ const BITS = 32;
  * is `1`, because "confg"→"config" is one insertion and the surrounding text
  * is free.
  *
- * Uses Myers' bit-parallel algorithm when `pattern.length ≤ 32`, and an
- * equivalent O(m·n) dynamic-programming fallback for longer patterns.
+ * Uses Myers' bit-parallel algorithm in one 32-bit register up to 32
+ * characters and across two up to 64 (v1.10.3), with an equivalent O(m·n)
+ * dynamic-programming fallback beyond that. All three return the same number;
+ * which one runs is a question of cost.
  *
  * @since 1.7.2
  */
@@ -38,23 +40,7 @@ export const fuzzyDistance = (pattern: string, text: string): number => {
   const m = pattern.length;
   if (m === 0) return 0;          // empty pattern matches everywhere, 0 errors
   if (text.length === 0) return m; // nothing to match against → m insertions
-  return m <= BITS
-    ? _myers(pattern, text, _buildPeq(pattern))
-    : _searchDP(pattern, text);
-};
-
-// Same distance as {@link fuzzyDistance}, with the pattern's bitmask table
-// supplied by the caller. Lets a batch search hoist that table out of its
-// loop; the result is bit-for-bit identical.
-const _distanceWith = (
-  pattern: string,
-  text: string,
-  peq: Peq,
-): number => {
-  const m = pattern.length;
-  if (m === 0) return 0;
-  if (text.length === 0) return m;
-  return m <= BITS ? _myers(pattern, text, peq) : _searchDP(pattern, text);
+  return _dispatch(pattern, text, _buildPeq(pattern));
 };
 
 // Myers' bit-parallel approximate search. Tracks the DP value D[m][j] for each
@@ -62,7 +48,7 @@ const _distanceWith = (
 // the error count of the best occurrence ending anywhere in the text.
 // Peq[c] = bitmask of pattern positions holding character c. Depends only on
 // the pattern, so a repeated search (fuzzySearch over N candidates) builds it
-// once instead of N times — see _distanceWith.
+// once instead of N times — see the loop in `fuzzySearch`.
 /**
  * Pattern positions per character, as a bitmask.
  *
@@ -72,16 +58,31 @@ const _distanceWith = (
  * search over ten-character words, each then hashed to probe a Map.
  */
 interface Peq {
-  /** Bitmask per ASCII code, indexed directly by the code. */
+  /** Bitmask per ASCII code, indexed directly by the code — pattern bits 0-31. */
   ascii: Int32Array;
   /** Codes from 128 up: rare enough not to deserve 1,114,112 array slots. */
   wide: Map<number, number> | null;
+  /**
+   * The same two, for pattern positions 32-63.
+   *
+   * Only built for a pattern that needs them, so the common short-pattern
+   * path allocates and touches exactly what it did before (v1.10.3).
+   */
+  asciiHi: Int32Array | null;
+  wideHi: Map<number, number> | null;
 }
 
 const _buildPeq = (pattern: string): Peq => {
+  const m = pattern.length;
   const ascii = new Int32Array(128);
   let wide: Map<number, number> | null = null;
-  for (let i = 0; i < pattern.length; i++) {
+
+  // The short-pattern loop is kept exactly as it was, with no high-word
+  // branch in it. Measured: folding both cases into one loop cost 7% on a
+  // 20,000-candidate search, because that branch runs once per pattern
+  // character per candidate and almost every pattern is short.
+  const low = Math.min(m, BITS);
+  for (let i = 0; i < low; i++) {
     const code = pattern.charCodeAt(i);
     const bit = 1 << i;
     if (code < 128) ascii[code] = (ascii[code] as number) | bit;
@@ -90,10 +91,49 @@ const _buildPeq = (pattern: string): Peq => {
       wide.set(code, (wide.get(code) ?? 0) | bit);
     }
   }
-  return { ascii, wide };
+  if (m <= BITS) return { ascii, wide, asciiHi: null, wideHi: null };
+
+  const asciiHi = new Int32Array(128);
+  let wideHi: Map<number, number> | null = null;
+  const high = Math.min(m, BITS * 2);
+  for (let i = BITS; i < high; i++) {
+    const code = pattern.charCodeAt(i);
+    const bit = 1 << (i - BITS);
+    if (code < 128) asciiHi[code] = (asciiHi[code] as number) | bit;
+    else {
+      wideHi ??= new Map<number, number>();
+      wideHi.set(code, (wideHi.get(code) ?? 0) | bit);
+    }
+  }
+  return { ascii, wide, asciiHi, wideHi };
 };
 
 
+
+/** What all three implementations look like from outside. */
+type Matcher = (pattern: string, text: string, peq: Peq) => number;
+
+/**
+ * Pick the widest register the pattern fits in.
+ *
+ * One word up to 32 characters, two up to 64, and the table beyond that. The
+ * three agree exactly — they are the same recurrence — so this is a choice of
+ * cost, never of answer.
+ *
+ * It hands back the function rather than calling it, because the choice
+ * depends only on the pattern: a search over twenty thousand candidates
+ * decides once and then calls directly, instead of re-deciding and paying for
+ * another call frame on every one of them.
+ */
+const _pickMatcher = (pattern: string): Matcher => {
+  const m = pattern.length;
+  if (m <= BITS) return _myers;
+  if (m <= BITS * 2) return _myers64;
+  return _searchDP as Matcher;
+};
+
+const _dispatch = (pattern: string, text: string, peq: Peq): number =>
+  _pickMatcher(pattern)(pattern, text, peq);
 
 const _myers = (pattern: string, text: string, peq: Peq): number => {
   const { ascii, wide } = peq;
@@ -119,6 +159,91 @@ const _myers = (pattern: string, text: string, peq: Peq): number => {
     mh = (mh << 1) >>> 0;
     pv = (mh | ~(xv | ph)) >>> 0;
     mv = (ph & xv) >>> 0;
+    if (score < best) best = score;
+  }
+  return best;
+};
+
+/**
+ * Myers over two 32-bit registers, for patterns of 33 to 64 characters.
+ *
+ * Every step of the recurrence is bitwise and so splits across two words for
+ * nothing — except one, `(eq & pv) + pv`, which is an *addition*, and an
+ * addition is the only place where the low word has something to say to the
+ * high one. That carry is the whole difficulty, and JavaScript makes it easy
+ * to get right: the sum of two 32-bit values is exact as a double, so testing
+ * it against `0xFFFFFFFF` reads the carry out directly instead of
+ * reconstructing it from the truncated result.
+ *
+ * Not `BigInt`: the register here is advanced tens of times per candidate and
+ * millions of times per search, and a BigInt allocates on every operation.
+ * Two numbers in two locals stay in registers.
+ *
+ * This removes a cliff rather than shaving a constant. A 33-character pattern
+ * used to fall through to the O(m·n) table and cost about three times what a
+ * 32-character one did; now it costs the same, and the cost stops tracking
+ * the pattern's length up to 64.
+ *
+ * @since 1.10.3
+ */
+const _myers64 = (pattern: string, text: string, peq: Peq): number => {
+  const { ascii, wide } = peq;
+  const asciiHi = peq.asciiHi as Int32Array;
+  const { wideHi } = peq;
+  const m = pattern.length;
+  // The pattern's last position is bit m-1, which for m > 32 lives in the
+  // high word at m-1-32.
+  const highBit = 1 << (m - BITS - 1);
+  let pvLo = ~0;
+  let pvHi = ~0;
+  let mvLo = 0;
+  let mvHi = 0;
+  let score = m;
+  let best = m;
+
+  for (let j = 0; j < text.length; j++) {
+    const code = text.charCodeAt(j);
+    let eqLo: number;
+    let eqHi: number;
+    if (code < 128) {
+      eqLo = ascii[code] as number;
+      eqHi = asciiHi[code] as number;
+    } else {
+      eqLo = wide === null ? 0 : (wide.get(code) ?? 0);
+      eqHi = wideHi === null ? 0 : (wideHi.get(code) ?? 0);
+    }
+
+    const xvLo = (eqLo | mvLo) >>> 0;
+    const xvHi = (eqHi | mvHi) >>> 0;
+
+    // (eq & pv) + pv, carried from the low word into the high one.
+    const tLo = (eqLo & pvLo) >>> 0;
+    const tHi = (eqHi & pvHi) >>> 0;
+    const sumLo = tLo + (pvLo >>> 0);
+    const carry = sumLo > 0xffffffff ? 1 : 0;
+    const xhLo = (((sumLo >>> 0) ^ pvLo) | eqLo) >>> 0;
+    const xhHi = ((((tHi + (pvHi >>> 0) + carry) >>> 0) ^ pvHi) | eqHi) >>> 0;
+
+    let phLo = (mvLo | ~(xhLo | pvLo)) >>> 0;
+    let phHi = (mvHi | ~(xhHi | pvHi)) >>> 0;
+    let mhLo = (pvLo & xhLo) >>> 0;
+    let mhHi = (pvHi & xhHi) >>> 0;
+
+    if (phHi & highBit) score++;
+    else if (mhHi & highBit) score--;
+
+    // Shift both deltas up one position, the low word's top bit crossing into
+    // the high word.
+    phHi = ((phHi << 1) | (phLo >>> 31)) >>> 0;
+    phLo = (phLo << 1) >>> 0;
+    mhHi = ((mhHi << 1) | (mhLo >>> 31)) >>> 0;
+    mhLo = (mhLo << 1) >>> 0;
+
+    pvLo = (mhLo | ~(xvLo | phLo)) >>> 0;
+    pvHi = (mhHi | ~(xvHi | phHi)) >>> 0;
+    mvLo = (phLo & xvLo) >>> 0;
+    mvHi = (phHi & xvHi) >>> 0;
+
     if (score < best) best = score;
   }
   return best;
@@ -313,6 +438,9 @@ export const fuzzySearch = <T>(
   // every _myers call — it depends only on the pattern, so scanning 20,000
   // candidates was rebuilding the identical Map 20,000 times.
   const peq = _buildPeq(p);
+  // v1.10.3: the algorithm depends only on the pattern, so it is chosen here
+  // and called directly below rather than re-decided per candidate.
+  const matcher = _pickMatcher(p);
 
   // v1.10.0 prefilter. It is pure overhead when every candidate shares the
   // pattern's characters, so it watches its own rejection rate over the first
@@ -347,7 +475,9 @@ export const fuzzySearch = <T>(
       if (skip) continue;
     }
 
-    const distance = _distanceWith(p, text, peq);
+    const distance = p.length === 0
+      ? 0
+      : text.length === 0 ? p.length : matcher(p, text, peq);
     if (distance > max) continue;
     const score = p.length === 0 ? 1 : 1 - distance / p.length;
     lengths.push(raw.length);

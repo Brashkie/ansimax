@@ -879,3 +879,183 @@ captura.
 | `nodeAt(nodes, x, y)` | el nodo más profundo bajo un punto |
 
 ---
+
+## Ventanas sobre una lista larga (v1.10.3)
+
+`viewport` decide en tiempo constante qué porción de una lista está en
+pantalla, así que una vista rebana sus datos y dibuja solo eso — una lista de
+10.000 filas cuesta la ventana, no el largo. No guarda estado: la ventana se
+deriva del cursor, así que no pueden desincronizarse.
+
+```js
+import { createApp, signal, viewport, scrollbar } from 'ansimax';
+
+const rows = Array.from({ length: 10_000 }, (_, i) => `row ${String(i).padStart(5)}`);
+const cursor = signal(0);
+
+const app = createApp({
+  width: 24,
+  height: 8,
+  root: {
+    id: 'list',
+    focusable: true,
+    view: ({ height }) => {
+      const win = viewport({ total: rows.length, height, cursor: cursor.get(), margin: 2 });
+      const bar = scrollbar(win, win.size);
+      return rows.slice(win.start, win.end).map((row, i) => {
+        const here = win.start + i === cursor.get();
+        const thumb = bar && i >= bar.start && i < bar.start + bar.size ? '█' : '│';
+        return `${here ? '▸' : ' '} ${row} ${thumb}`;
+      });
+    },
+    keys: {
+      down: () => { cursor.update((n) => Math.min(rows.length - 1, n + 1)); return true; },
+      up: () => { cursor.update((n) => Math.max(0, n - 1)); return true; },
+    },
+  },
+});
+
+await app.done;
+```
+
+```text
+▸ row     0 █            después de 40 ↓:
+  row     1 │              row    35 │
+  row     2 │              row    36 █
+  row     3 │              row    37 │
+  row     4 │              row    38 │
+  row     5 │              row    39 │
+  row     6 │            ▸ row    40 │
+  row     7 │              row    41 │
+                           row    42 │
+```
+
+`margin: 2` es por qué el cursor se detiene dos filas antes del borde. El thumb
+queda una fila más abajo en vez de arriba del todo porque la ventana **sí**
+scrolleó — en un track de ocho filas sobre diez mil, la proporción redondea al
+tope, y un scrollbar que dice "arriba del todo" cuando no lo está es peor que
+uno corrido una fila.
+
+---
+
+## Plugins (v1.10.3 — Fase 13)
+
+Un plugin es un objeto plano que exporta un paquete. Sin clase que extender,
+sin ciclo de vida que implementar — lo que significa que un paquete que aporta
+dos temas no necesita depender de ansimax para hacerlo.
+
+```js
+import {
+  applyPlugin, fonts, stringRenderer, withCapabilities, resolveCapabilities, createApp,
+} from 'ansimax';
+
+const installed = applyPlugin({
+  name: 'acme',
+  fonts: { slab: { height: 3, glyphs: { A: ['###', '# #', '###'] } } },
+  animations: { pulse: { frames: ['·', 'o', 'O', 'o'], interval: 90 } },
+  capabilities: (caps) => (caps.isCI ? { colorDepth: 'none' } : undefined),
+});
+
+console.log(installed.keys);                      // ['acme/slab', 'acme/pulse']
+console.log(fonts.get('acme/slab').glyphs.A.join('\n'));
+
+// La salida como valor: verificarla, snapshotearla, enviarla.
+const screen = stringRenderer({ columns: 20, rows: 3 });
+const app = createApp({
+  input: { isTTY: false, on: () => {}, removeListener: () => {} },
+  output: screen,
+  root: { view: () => 'rendered to a string' },
+});
+await app.done;
+console.log(screen.lines());                      // ['rendered to a string', '']
+
+// Forzar un perfil para un test, y recuperar el real al salir.
+console.log(withCapabilities({ colorDepth: 'none', isCI: true },
+  () => resolveCapabilities().colorDepth));       // 'none'
+
+installed.remove();
+console.log(fonts.has('acme/slab'));              // false
+```
+
+Los aportes viven en `scope/nombre`, así que dos paquetes que traen un tema
+`dracula` son `acme/dracula` y `other/dracula` y ninguno puede quedarse con el
+lugar del otro. Un nombre repetido *dentro* de un scope lanza en vez de
+sobrescribir, porque reemplazar en silencio el trabajo de otro paquete es
+justamente lo que un registro existe para evitar. Todo se valida antes de
+registrar nada, así que un plugin con una fuente mal formada no se instala a
+medias.
+
+---
+
+## Layout por restricciones (v1.10.3)
+
+`panels` parte un bloque en dos. Esto responde otra pregunta: dado un conjunto
+de *relaciones* entre tamaños, ¿qué asignación las cumple? Tres paneles que
+quieren 40 columnas cada uno en una terminal de 80 no pueden tener todos lo
+que piden, y lo interesante es cuál cede y cuánto.
+
+`createSolver` es Cassowary — el simplex incremental que usa Auto Layout de
+Apple. Las fuerzas son pesos simbólicos, así que el orden es aritmética y no
+una jerarquía que el solver ramifique: una restricción obligatoria nunca se
+viola, y las blandas se incumplen en proporción a cuánto tiran.
+
+```js
+import { createSolver, variable, constrain, exprSum as sum, exprTimes as times, Strength } from 'ansimax';
+
+const total = variable('total');
+const sidebar = variable('sidebar');
+const body = variable('body');
+
+const solver = createSolver();
+solver.addAll([
+  constrain(sum(sidebar, body), '==', total),                     // llenan el ancho
+  constrain(sidebar, '>=', 12),                                   // nunca colapsa
+  constrain(body, '>=', 20),
+  constrain(sidebar, '==', times(total, 0.25), Strength.Medium),  // un cuarto, idealmente
+]);
+
+solver.edit(total);            // se marca editable una vez...
+solver.suggest(total, 80);     // ...y después un resize es una sugerencia
+solver.update();
+
+sidebar.value;   // 20
+body.value;      // 60
+```
+
+```text
+ 80 → sidebar 20  body 60     un cuarto exacto
+ 40 → sidebar 12  body 28     el cuarto daría 10, así que gana el mínimo
+ 28 → sidebar 12  body 20     los mínimos lo llenan justo
+```
+
+`edit` y `suggest` son por lo que esto sirve a la velocidad a la que alguien
+arrastra una ventana: una sugerencia cambia la constante de una fila y vuelve
+a correr el simplex dual, en lugar de reconstruir el sistema. Un resize de
+terminal es una sugerencia por dimensión.
+
+Para el caso común — una tira de paneles con mínimos, máximos y preferencias —
+`solveSizes` lo dice en una llamada y devuelve columnas enteras que siguen
+sumando el total:
+
+```js
+import { solveSizes } from 'ansimax';
+
+const { sizes, slack } = solveSizes({
+  total: 80,
+  gap: 1,
+  items: [
+    { id: 'nav', min: 10, prefer: 18, weight: 0 },
+    { id: 'main', min: 15, weight: 2 },
+    { id: 'aside', min: 8, weight: 1 },
+  ],
+});
+// nav 18 · main 52 · aside 8 · slack 0
+// con total 50: nav 18 · main 22 · aside 8 — el sobrante se parte 2:1
+```
+
+Todo lo que `solveSizes` no tiene campo para expresar son tres líneas de
+`constrain`: dos paneles que deben quedar iguales como sea que se mueva la
+ventana, uno fijado a un tercio del ancho pero nunca más de 30 columnas, un
+canal que es lo que sobre. Es el atajo, no el techo.
+
+---

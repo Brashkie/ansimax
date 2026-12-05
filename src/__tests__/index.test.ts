@@ -1851,3 +1851,57 @@ describe('barrel coverage — v1.10.2 re-exports (Phase 9, the TUI framework)', 
     expect(torn).toEqual([0, 1]);
   });
 });
+
+describe('barrel coverage — v1.10.3 re-exports', () => {
+  it('exports the windowing helpers by name and on the tui namespace', async () => {
+    const main = await import('../index.js');
+    expect(typeof main.viewport).toBe('function');
+    expect(typeof main.scrollbar).toBe('function');
+
+    const window = main.viewport({ total: 100, height: 10, cursor: 50 });
+    expect(window).toMatchObject({ start: 41, end: 51, size: 10, total: 100 });
+    expect(main.scrollbar(window, 10)).toEqual({ start: 4, size: 1 });
+
+    const ns = (main.default as { tui: Record<string, unknown> }).tui;
+    expect(ns.viewport).toBe(main.viewport);
+    expect(ns.scrollbar).toBe(main.scrollbar);
+  });
+
+  it('exposes the Fase 13 plugin surface on the plugins namespace', async () => {
+    const main = await import('../index.js');
+    const ns = (main.default as { plugins: Record<string, unknown> }).plugins;
+    expect(Object.keys(ns).sort()).toEqual(
+      ['animations', 'apply', 'fonts', 'registry', 'themes'],
+    );
+    expect(ns.apply).toBe(main.applyPlugin);
+    expect(ns.registry).toBe(main.createRegistry);
+    expect(ns.fonts).toBe(main.fonts);
+    expect(ns.animations).toBe(main.animations);
+    expect(ns.themes).toBe(main.pluginThemes);
+  });
+});
+
+describe('barrel coverage — v1.10.3 Phase 14', () => {
+  it('exports the solver surface, including the relation names', async () => {
+    const main = await import('../index.js');
+    expect(main.Relation).toEqual({ Eq: '==', Le: '<=', Ge: '>=' });
+    expect(main.Strength.Required).toBeGreaterThan(main.Strength.Strong);
+    expect(main.Strength.Strong).toBeGreaterThan(main.Strength.Medium);
+    expect(main.Strength.Medium).toBeGreaterThan(main.Strength.Weak);
+
+    const width = main.variable('width');
+    const solver = main.createSolver();
+    solver.add(main.constrain(width, main.Relation.Ge, 20));
+    solver.add(main.constrain(width, main.Relation.Eq, 5, main.strength(0, 0, 1)));
+    solver.update();
+    expect(width.value).toBe(20);
+
+    const ns = (main.default as { solver: Record<string, unknown> }).solver;
+    expect(Object.keys(ns).sort()).toEqual(
+      ['constrain', 'create', 'minus', 'sizes', 'strength', 'sum', 'times', 'variable'],
+    );
+    expect(ns.create).toBe(main.createSolver);
+    expect(ns.sizes).toBe(main.solveSizes);
+    expect(ns.sum).toBe(main.exprSum);
+  });
+});

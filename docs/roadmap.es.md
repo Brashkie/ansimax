@@ -66,6 +66,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Syntax highlighting** — gramáticas integradas para JS/TS/JSON/Bash con aliases (v1.4.5)
 - [x] **Layouts** — CSS Grid (`grid`/`gridAreas`) + flow estilo flexbox (`flex` con justify + grow, v1.4.7)
 - [x] **Integración de logging** — createLogger con niveles, campos, child loggers, transports + shims console/pino/winston (v1.4.12)
+- [x] **Layout por restricciones** — `createSolver`: el simplex incremental de Cassowary, con fuerzas required / strong / medium / weak como pesos simbólicos. Declarás relaciones (`a == b`, `sidebar >= 20`, `left == total × 0.3`) y el solver encuentra la asignación que cumple todas las obligatorias y se aparta lo menos posible de las blandas; `edit` + `suggest` hacen de un resize unos pocos pivots en lugar de resolver de nuevo. `solveSizes` es el atajo para una tira de paneles. Validado contra optimización lineal por fuerza bruta en 120 sistemas aleatorios (v1.10.3)
 
 ### ✅ Fase 5 — Control de cursor y pantalla
 - [x] Visibilidad de cursor, save/restore, posicionamiento, navegación por líneas
@@ -181,14 +182,14 @@ automáticamente el mejor método portable.
 - [x] **Encoders iTerm2 / Kitty** — `encodeKittyImage` (RGB/RGBA crudo o PNG, troceado base64 de 4096 bytes) y `encodeITerm2Image` (OSC 1337, passthrough de tmux opcional), sobre un `base64Encode` propio. **Siguen siendo opt-in: `renderImageAuto` nunca emite un protocolo propietario** (v1.10.0)
 
 ### 🟡 Fase 13 — Sistema de plugins
-- [x] **Ordenamiento del pipeline** — `topoSort` / `tryTopoSort` (algoritmo de Kahn): orden de etapas determinista + error de ciclo accionable que nombra el bucle (v1.7.6)
-- [x] **Pipeline de plugins** — `createPipeline`: registra etapas con nombre y deps `after`, las ejecuta en orden de dependencias pasando el valor (sync o async) (v1.8.0)
-- [ ] API de plugins para componentes personalizados
-- [ ] Marketplace de temas
-- [ ] Registro de fuentes personalizadas vía paquetes npm
-- [ ] Registro de animaciones de la comunidad
-- [ ] Interfaz de proveedor de capabilities (plug-in para detectores propios)
-- [ ] Plugins de renderer (cambiar stdout por cualquier writable stream)
+- [x] **Orden del pipeline** — `topoSort` / `tryTopoSort` (algoritmo de Kahn): orden de etapas determinista + error de ciclo accionable que nombra el bucle (v1.7.6)
+- [x] **Pipeline de plugins** — `createPipeline`: registrar etapas con nombre y dependencias `after`, correrlas en orden de dependencias hilando el valor (sync o async) (v1.8.0)
+- [x] **Registros de aportes** — `createRegistry`: un único almacén validado y con namespaces, usado para los `themes`, `fonts` y `animations` que aporta un plugin. Un aporte vive en `scope/nombre`, así que dos paquetes que traen un tema `dracula` son `acme/dracula` y `other/dracula` y ninguno puede quedarse con el lugar del otro; un nombre repetido dentro de un scope es un error, no un reemplazo silencioso (v1.10.3)
+- [x] **Registro de fuentes desde paquetes npm** — `applyPlugin` lee un objeto plano que exporta un paquete, valida sus fuentes y las registra bajo el scope del propio paquete; `installed.remove()` las vuelve a sacar (v1.10.3)
+- [x] **Registro de animaciones de la comunidad** — lo mismo, para secuencias de frames, con los frames y el intervalo validados antes de guardar nada (v1.10.3)
+- [x] **Interfaz de proveedores de capacidades** — `registerCapabilityProvider` enchufa un detector delante de `detectCapabilities`; los proveedores corren en orden refinando cada uno al anterior, uno que lanza se saltea, y `withCapabilities` fuerza un perfil para un test y lo restaura al salir (v1.10.3)
+- [x] **Plugins de renderer** — `streamRenderer` escribe un frame a cualquier destino con `write`, con la opción de juntar los muchos runs chicos de un frame en una sola llamada; `stringRenderer` convierte un renderizado en un valor para verificar, snapshotear o enviar (v1.10.3)
+- [ ] Marketplace de temas — la mitad que es *librería* está hecha (el contrato de aportes de arriba, más la carga desde un paquete). Falta el descubrimiento: un lugar donde buscar, y una razón para confiar en lo que se encuentra. Eso es trabajo de npm más que de una librería, así que este ítem quizá convenga cerrarlo antes que construirlo
 
 ### 🟡 Fase 14 — Capa de reactividad (framework TUI)
 

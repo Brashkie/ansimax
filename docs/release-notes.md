@@ -8,6 +8,66 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.10.3 — Phase 9 sharpened, Phase 13 nearly closed
+
+- ⚡ **A long list now costs its window, not its length** — `viewport` decides
+  which slice is on screen in constant time, so a view slices its data and
+  draws only that. A 10,000-row list over 200 frames went from **26,016 ms to
+  70 ms (371x)**, and the windowed figure barely moves with the list's length,
+  which is the point. It holds no state: the window is *derived* from the
+  cursor, so the two cannot drift apart — the bug every stored scroll offset
+  eventually has. 149,432 cases check that the cursor is always inside the
+  window, that one step scrolls at most one row, and that the margin gives way
+  at the ends rather than leaving a gap
+- ⚡ **Every frame emits fewer bytes** — `diffRow` priced a cursor move at a
+  flat seven bytes; the real cost depends on the jump, and after writing a run
+  the cursor is already on that row, so the next one is reached with a relative
+  `CUF` for three or four. A 24×8 table where every cell shifted: **1,362 → 1,042
+  bytes (23% less)**; a dashboard where three numbers tick: **24% less**. It is
+  **0%** where only one run changed, because the first move of a row has to be
+  absolute whatever the model — worth saying plainly. Verified by replaying the
+  escapes through a VT and comparing 19,224 rows cell by cell
+- 🖥️ **The app follows the terminal** — `createApp` took its size once and kept
+  it, so a resize left a frame that no longer fitted. It now listens on the
+  *output stream* rather than `process.stdout`, which is what lets a test drive
+  one, and repaints whole rather than diffing against a frame the reflow
+  invalidated. A pinned dimension stays pinned: that was a decision
+- ⚡ **Myers across two registers: `fuzzyDistance` up to 8.37x** — a 33-character
+  pattern used to fall off a cliff into the O(m·n) table. The recurrence is
+  bitwise but for one addition, and the carry is the only thing the low word
+  has to say to the high one. 33 chars **16 → 3.6 µs**, 64 chars **36 → 4.4 µs**,
+  and the cost stops tracking the pattern's length. **`fuzzySearch` is
+  unchanged (0.99x)** — its cost is the prefilter, not the comparison, and that
+  belongs in the open rather than buried. 7,589 comparisons against a plain DP
+  agree exactly
+- 🧩 **Phase 13: four of its five open items** — a plugin is a plain object a
+  package exports, so contributing two themes needs no dependency on ansimax.
+  `createRegistry` gives themes, fonts and animations one namespaced, validated
+  store instead of three near-copies, with contributions at `scope/name` so two
+  packages shipping a `dracula` theme cannot take each other's slot;
+  `applyPlugin` validates everything before registering anything and hands back
+  a `remove()` that takes back exactly what it added;
+  `registerCapabilityProvider` plugs a detector in front of
+  `detectCapabilities`, with `withCapabilities` forcing a profile for a test;
+  `streamRenderer` and `stringRenderer` give output-as-a-parameter a name, the
+  second turning a rendering into a value to assert on or snapshot
+- 🐛 **Fixed: Phase 14 was described as a Cassowary constraint solver** in three
+  changelog entries and in the source. That word is nowhere in the roadmap —
+  Phase 14 is the reactivity layer, which v1.10.2 shipped, and four of its eight
+  items were complete while recorded as zero. Corrected and ticked
+- 🐛 **Fixed: a zero-height window claimed to be at the bottom** of a list with
+  rows in it. Caught by the invariant sweep, not by reading the code
+- 🧹 **Removed** — `_distanceWith` in `fuzzy`, left with nothing to do once the
+  matcher was hoisted out of the search loop, and an unreachable `gap === 0`
+  case in `diffRowCost`
+- 📄 **The README is 31 KB instead of 153 KB** — GitHub defers a README that
+  large to a client-side fetch, so an AI or any reader without JavaScript got a
+  `Loading` placeholder, and npm truncated it at 64 KB mid-sentence. The
+  showcase, roadmap and per-release notes moved to `docs/`, bilingual, with
+  nothing dropped
+- 🧪 **4,293 tests** across 49 suites, 100% of statements, functions and lines,
+  `biome ci` at zero warnings
+
 ### v1.10.2 — Phase 9 closed: the reactive TUI framework
 
 - 🧬 **Phase 9 complete — `createApp`** — a reactive component tree built on

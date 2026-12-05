@@ -198,13 +198,42 @@ export type {
 export {
   signal, computed, effect, onCleanup, untrack, batch, flushEffects,
   layoutTree, nodeAt, walkSpecs, createApp,
+  // v1.10.3 — windowing, so a long list costs its window and not its length
+  viewport, scrollbar,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
   NodeSpec, LaidOutNode, LayoutResult, Rect, ViewContext,
   NodeMouseEvent, EventResult, Layout,
   App, AppOptions, AppInput, AppOutput,
+  Viewport, ViewportRequest, ScrollbarThumb,
 } from './tui/index.js';
+// v1.10.3 — Phase 14: constraint-based layout
+export {
+  variable, constrain, Relation, Strength, strength,
+  createSolver, UnsatisfiableError, SolverError, solveSizes,
+  // `sum` is already taken by the math toolkit, which adds numbers; these add
+  // linear expressions, which is a different thing wearing the same word.
+  sum as exprSum, times as exprTimes, minus as exprMinus,
+} from './solver/index.js';
+export type {
+  Variable, Expression, Term, Constraint, Solver,
+  SizeItem, SizeRequest, SizeResult,
+} from './solver/index.js';
+// v1.10.3 — Phase 13: what a package may contribute
+export {
+  createRegistry, LOCAL_SCOPE, applyPlugin,
+  fonts, animations, themes as pluginThemes,
+  registerCapabilityProvider, capabilityProviders, clearCapabilityProviders,
+  resolveCapabilities, withCapabilities,
+  streamRenderer, stringRenderer,
+} from './plugins/index.js';
+export type {
+  Registry, RegistryEntry, RegistryOptions, RegisterOptions,
+  Plugin, InstalledPlugin, FontContribution, AnimationContribution,
+  CapabilityProvider, Renderer, WritableLike,
+  StreamRendererOptions, StringRenderer, StringRendererOptions,
+} from './plugins/index.js';
 // v1.10.0 — Phase 12: baseline JPEG decoding
 export { decodeJPEG } from './images/jpeg.js';
 export type { JPEGImage, DecodeJPEGOptions } from './images/jpeg.js';
@@ -478,7 +507,11 @@ const promptsNs = _promptsNs;
 
 // v1.10.2 — Phase 9 TUI namespace
 import { tui as _tuiNs } from './tui/index.js';
+import { plugins as _pluginsNs } from './plugins/index.js';
+import { solver as _solverNs } from './solver/index.js';
 const tuiNs = _tuiNs;
+const pluginsNs = _pluginsNs;
+const solverNs = _solverNs;
 
 // v1.10.0 — Phase 12 JPEG namespace
 import { jpeg as _jpegNs } from './images/jpeg.js';
@@ -579,6 +612,9 @@ const ansimax = {
   input: inputNs,
   // v1.10.2
   tui: tuiNs,
+  // v1.10.3
+  plugins: pluginsNs,
+  solver: solverNs,
 };
 export default ansimax;
 

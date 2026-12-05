@@ -55,6 +55,9 @@ export type {
 export { createApp } from './app.js';
 export type { App, AppOptions, AppInput, AppOutput } from './app.js';
 
+export { viewport, scrollbar } from './viewport.js';
+export type { Viewport, ViewportRequest, ScrollbarThumb } from './viewport.js';
+
 import {
   signal as _signal, computed as _computed, effect as _effect,
   onCleanup as _onCleanup, untrack as _untrack, batch as _batch,
@@ -62,6 +65,7 @@ import {
 } from './signal.js';
 import { layoutTree as _layoutTree, nodeAt as _nodeAt, walkSpecs as _walkSpecs } from './component.js';
 import { createApp as _createApp } from './app.js';
+import { viewport as _viewport, scrollbar as _scrollbar } from './viewport.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
@@ -76,4 +80,6 @@ export const tui = {
   layout: _layoutTree,
   nodeAt: _nodeAt,
   walk: _walkSpecs,
+  viewport: _viewport,
+  scrollbar: _scrollbar,
 };

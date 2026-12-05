@@ -12,7 +12,7 @@ _Colors • Gradients • Animations • ASCII Art • Pixel Art • Trees • C
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
 [![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4175%20passing-brightgreen.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/tests-4365%20passing-brightgreen.svg?style=flat-square)](#testing)
 [![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
 [![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
 [![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
@@ -117,7 +117,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,175 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,365 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -194,6 +194,8 @@ console.log(themes.primary('cyberpunk primary'));
 - 🎨 **Themes** — 8 built-ins (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset). Per-instance isolation, `onChange` listeners, `bg*` helpers
 - ⚙️ **Configure** — Centralized config with subscribers, batched updates, `withConfig()` temporary overrides, strict mode
 - 🧾 **Prompts** — Text (fuzzy autocomplete + history), password (strength meter), number, confirm, calendar, file picker, multi-field forms and wizards with back/forward. I/O injected, Ctrl+C never exits the process
+- 📐 **Constraint layout** — `createSolver`: Cassowary's incremental simplex with required / strong / medium / weak strengths. Declare relations between sizes and the solver finds the assignment; `edit` + `suggest` make a resize a few pivots. `solveSizes` is the one-call shortcut for a strip of panels
+- 🧩 **Plugins** — `createRegistry` for namespaced, validated contributions (themes, fonts, animations); `applyPlugin` to load a plain object a package exports and `remove()` to take it back out; `registerCapabilityProvider` to plug a detector in front of terminal detection; `streamRenderer` / `stringRenderer` so output is a parameter
 - 🧬 **TUI framework** — `createApp`: a reactive component tree. `signal` / `computed` / `effect` discover dependencies by watching reads, so a write redraws exactly what it should; a tree of nodes with a rectangle each gives Tab focus order and mouse hit-testing. I/O injected, never calls `process.exit`
 - 🛠️ **Utils** — ANSI primitives, cursor control, terminal hyperlinks (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
 
@@ -406,7 +408,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **1** | Core foundation | 7/7 |
 | ✅ | **2** | Gradient engine | 15/15 |
 | ✅ | **3** | ASCII engine | 15/15 |
-| ✅ | **4** | Terminal UI primitives | 17/17 |
+| ✅ | **4** | Terminal UI primitives | 18/18 |
 | ✅ | **5** | Cursor & screen control | 8/8 |
 | ✅ | **6** | Animation engine | 11/11 |
 | ✅ | **7** | Progress ecosystem | 10/10 |
@@ -415,7 +417,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **10** | Terminal charts | 10/10 |
 | ✅ | **11** | Forms & Input | 9/9 |
 | ✅ | **12** | Image & media | 11/11 |
-| 🟡 | **13** | Plugin system | 2/7 |
+| 🟡 | **13** | Plugin system | 7/8 |
 | 🟡 | **14** | Reactivity layer (TUI framework) | 4/8 |
 | 🔵 | **15** | AXSS / AXB styling pipeline (ecosystem) | 0/8 |
 
@@ -425,12 +427,12 @@ Each item, with what it covers and the version it shipped in, is in
 ## 🧪 Testing
 
 ```bash
-npm test              # Run all 4,175 tests
+npm test              # Run all 4,365 tests
 npm run test:watch    # Watch mode
 npm run test:coverage # Coverage report
 ```
 
-Coverage (as of v1.10.2):
+Coverage (as of v1.10.3):
 
 | Metric | Score |
 |---|:-:|
@@ -438,8 +440,8 @@ Coverage (as of v1.10.2):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Total tests** | **4,175** |
-| **Test suites** | 47 |
+| **Total tests** | **4,365** |
+| **Test suites** | 50 |
 | **CI matrix** | Node 18, 20, 22 |
 | **Platforms tested** | Linux, macOS, Windows |
 
@@ -550,9 +552,11 @@ ansimax/
 │   ├── markdown/       Terminal markdown + syntax highlighting
 │   ├── panels/         Split layouts
 │   ├── pipeline/       Plugin stages run in dependency order
+│   ├── plugins/        Contribution registries + capability providers + renderers
 │   ├── prompts/        Text, password, number, confirm, date, file, forms
 │   ├── qr/             QR encoder (all 40 versions, 4 ECC levels, 8 masks)
 │   ├── screen/         Cursor and screen control
+│   ├── solver/         Cassowary constraint solver + panel sizing
 │   ├── sixel/          Sixel encoder (the open DEC inline-image format)
 │   ├── themes/         Theme system + 8 built-ins
 │   ├── trees/          Tree builder + algorithms
@@ -562,7 +566,7 @@ ansimax/
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Zero-dependency benchmark harness + baseline
 ├── examples/           24 examples (TS) + 2 (JS — ESM & CJS)
-└── src/__tests__/      47 test suites, 4,175 tests
+└── src/__tests__/      50 test suites, 4,365 tests
 ```
 
 ---
@@ -573,65 +577,89 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.10.2 — Phase 9 closed: the reactive TUI framework
+### v1.10.3 — Phase 9 sharpened, Phase 13 nearly closed
 
-- 🧬 **Phase 9 complete — `createApp`** — a reactive component tree built on
-  the pieces the earlier phases left here, not on new ones. `signal` /
-  `computed` / `effect` track dependencies by watching reads, so a body that
-  reads `b` only when `a` is true stops depending on `b` the moment `a` turns
-  false; a derivation whose inputs moved but whose result did not stops the
-  propagation. `layoutTree` arranges nodes in rows or columns and records a
-  rectangle per node — the part a layout function cannot give you, and what
-  makes focus order and hit-testing possible at all. The loop is one `effect`
-  around the layout pass, so a write schedules exactly one redraw and each
-  redraw goes through `renderFrame`. Keys route app-first, then the focused
-  node and its ancestors, bubbling. 116 tests, no terminal anywhere
-- 🐛 **Fixed: a node that drew nothing moved every node after it** —
-  `panels.hsplit` renders an empty block as one blank row while `vsplit` gives
-  it no columns, so in a `rows` layout a child whose `view` returned `''`
-  pushed every later sibling one row below the rectangle it reported, and a
-  click on one of them hit nothing. A node that draws nothing now occupies
-  nothing, in either axis, gap included
-- ⚡ **`deflate` up to 1.88x** — and the profile said the opposite of what a
-  plan would have guessed: LZ77 match-finding, the obvious suspect, was 4.5%
-  of the time and the **block planner was 42%**. A block's bit cost is now
-  priced from its frequency tables (`Σ freq × (len + extra)`) instead of a
-  second walk over the tokens, merge candidates sum their two halves'
-  frequencies instead of rescanning, and length/distance symbols come from
-  flat tables instead of a backwards scan over the RFC bases. All three are
-  exact, so the output is byte-identical across 55 corpus cases and 16,000
-  conformance checks against `node:zlib`, both directions
-- ⚡ **`scatterPlot` up to 2.79x, `heatmap` 1.91x, `areaChart` 1.71x,
-  `barChart` up to 1.40x** — the charts stopped copying their input and
-  re-deriving what they already had. `scatterPlot` reads the caller's points
-  where they are instead of copying them into `{x, y}` objects and then into
-  two more arrays to find the extent; `areaChart` settles each column's height
-  once instead of `height` times; `heatmap` measures its grid in place;
-  `barChart` no longer deep-copies every series on entry. Output identical
-  across 556 option combinations, stateful `colorFn`s included
-- ⚡ **`passwordStrength` 1.46x, typing 1.26x** — the strength estimate took
-  two spreads into arrays, a `Set` of one-character strings and four regex
-  scans of the whole string where one pass answers all four questions.
-  `withCaret`, which runs on every keystroke, stopped building an array of
-  characters to find three substrings — checked at every caret position of 14
-  strings, emoji ZWJ sequences and combining marks included
-- 🧹 **Removed** — `lengthCode` / `distanceCode` (the flat tables replaced
-  them), the four `CLASSES` regexes, and a placeholder resolver the `Promise`
-  executor could never leave callable. `extent` in `charts` was split so the
-  rule for a pinned or constant range lives in one place
-- ↩️ **The `barChart` regression from v1.10.1 is paid back** — that release
-  listed a row going the wrong way (27 → 38 µs, the price of measuring labels
-  by visible width rather than UTF-16 length) instead of burying it. The
-  correctness fix stays and the cost is gone: `barChart/3x24-stacked` now
-  benches at **20 µs**, below where it was before the fix, because the copies
-  it was making of its input were worth more than the measurement ever cost
-- 🔬 **Measured and rejected, recorded in the source** — zlib's DO16
-  unrolling for `adler32` is **0.83x**, i.e. slower, because V8 optimizes the
-  tight loop better than the hand-unrolled form; routing the palette mapper
-  through `rgbToOklabInto` measured between 0.91x and 1.24x across runs, which
-  is to say it measured nothing
-- 🧪 **4,175 tests** across 47 suites, 100% of statements, functions and
-  lines, `biome ci` at zero warnings
+- 📐 **Phase 14: a constraint solver** — `createSolver` is Cassowary, the
+  incremental simplex Apple's Auto Layout uses, and the hardest item in this
+  project's algorithm catalogue. Declare relations between sizes (`a == b`,
+  `sidebar >= 20`, `left == total × 0.3`) with required / strong / medium /
+  weak strengths, and the solver finds the assignment that holds every required
+  one and misses the soft ones in proportion to how hard they pull. `edit` +
+  `suggest` make a resize a few pivots rather than a re-solve, and `solveSizes`
+  is the one-call shortcut for a strip of panels. **Validated against a
+  brute-force search over the same linear program** — 120 random systems, the
+  true optimum on every one — plus the canonical midpoint case, the strength
+  boundary pinned on both sides, order independence from four insertion orders,
+  and 300 random systems checking that no required constraint is ever violated
+- 🐛 **Fixed: `renderFrame` placed every run after a wide glyph in the wrong
+  column** — present since v1.8.0, not new here. An edit's column is an index
+  into the row's characters, and a terminal advances by how wide a glyph
+  *draws*, so a CJK ideograph or an emoji put everything after it a column out.
+  Worse, a run that *changes* a glyph's width moves every cell after it, which
+  the diff calls unchanged because their characters are. Found by replaying
+  frames through a VT that advances by display width: of 17,558 rows of mixed
+  CJK, emoji and ASCII the old renderer got **5,113 wrong and the new one gets
+  none**
+- ⚡ **A long list now costs its window, not its length** — `viewport` decides
+  which slice is on screen in constant time, so a view slices its data and
+  draws only that. A 10,000-row list over 200 frames went from **26,016 ms to
+  70 ms (371x)**, and the windowed figure barely moves with the list's length,
+  which is the point. It holds no state: the window is *derived* from the
+  cursor, so the two cannot drift apart — the bug every stored scroll offset
+  eventually has. 149,432 cases check that the cursor is always inside the
+  window, that one step scrolls at most one row, and that the margin gives way
+  at the ends rather than leaving a gap
+- ⚡ **Every frame can emit fewer bytes, if you ask** — `diffRow` priced a cursor move at a
+  flat seven bytes; the real cost depends on the jump, and after writing a run
+  the cursor is already on that row, so the next one is reached with a relative
+  `CUF` for three or four. Behind `relativeMoves: true`, because an absolute
+  move re-states the coordinate and so corrects any disagreement about where
+  the cursor is, while a relative one carries it forward — and the **default is
+  byte-identical to v1.10.2**. Turned on: a 24×8 table where every cell shifted
+  emits **1,362 → 1,042 bytes (23% less)**, a dashboard **24% less**, and a
+  list whose cursor moves one line **0%**, because a row's first move is
+  absolute either way. Verified by replaying the escapes through a VT and
+  comparing 19,224 rows cell by cell in both modes
+- 🖥️ **The app follows the terminal** — `createApp` took its size once and kept
+  it, so a resize left a frame that no longer fitted. It now listens on the
+  *output stream* rather than `process.stdout`, which is what lets a test drive
+  one, and repaints whole rather than diffing against a frame the reflow
+  invalidated. A pinned dimension stays pinned: that was a decision
+- ⚡ **Myers across two registers: `fuzzyDistance` up to 8.37x** — a 33-character
+  pattern used to fall off a cliff into the O(m·n) table. The recurrence is
+  bitwise but for one addition, and the carry is the only thing the low word
+  has to say to the high one. 33 chars **16 → 3.6 µs**, 64 chars **36 → 4.4 µs**,
+  and the cost stops tracking the pattern's length. **`fuzzySearch` is
+  unchanged (0.99x)** — its cost is the prefilter, not the comparison, and that
+  belongs in the open rather than buried. 7,589 comparisons against a plain DP
+  agree exactly
+- 🧩 **Phase 13: four of its five open items** — a plugin is a plain object a
+  package exports, so contributing two themes needs no dependency on ansimax.
+  `createRegistry` gives themes, fonts and animations one namespaced, validated
+  store instead of three near-copies, with contributions at `scope/name` so two
+  packages shipping a `dracula` theme cannot take each other's slot;
+  `applyPlugin` validates everything before registering anything and hands back
+  a `remove()` that takes back exactly what it added;
+  `registerCapabilityProvider` plugs a detector in front of
+  `detectCapabilities`, with `withCapabilities` forcing a profile for a test;
+  `streamRenderer` and `stringRenderer` give output-as-a-parameter a name, the
+  second turning a rendering into a value to assert on or snapshot
+- 🐛 **Fixed: Phase 14 was described as a Cassowary constraint solver** in three
+  changelog entries and in the source. That word is nowhere in the roadmap —
+  Phase 14 is the reactivity layer, which v1.10.2 shipped, and four of its eight
+  items were complete while recorded as zero. Corrected and ticked
+- 🐛 **Fixed: a zero-height window claimed to be at the bottom** of a list with
+  rows in it. Caught by the invariant sweep, not by reading the code
+- 🧹 **Removed** — `_distanceWith` in `fuzzy`, left with nothing to do once the
+  matcher was hoisted out of the search loop, and an unreachable `gap === 0`
+  case in `diffRowCost`
+- 📄 **The README is 31 KB instead of 153 KB** — GitHub defers a README that
+  large to a client-side fetch, so an AI or any reader without JavaScript got a
+  `Loading` placeholder, and npm truncated it at 64 KB mid-sentence. The
+  showcase, roadmap and per-release notes moved to `docs/`, bilingual, with
+  nothing dropped
+- 🧪 **4,293 tests** across 49 suites, 100% of statements, functions and lines,
+  `biome ci` at zero warnings
 
 ## 🤝 Contributing
 

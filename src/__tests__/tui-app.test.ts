@@ -1,4 +1,4 @@
-import { createApp, signal, computed } from '../tui/index.js';
+import { createApp, signal, computed, viewport } from '../tui/index.js';
 import { stripAnsi } from '../utils/helpers.js';
 import type { AppInput, AppOutput, NodeSpec } from '../tui/index.js';
 
@@ -1149,6 +1149,204 @@ describe('createApp — edges (v1.10.2)', () => {
     expect(clicks).toEqual([]);
     h.type('\x1b[<0;1;1M');
     expect(clicks).toEqual(['click']);
+    app.stop();
+  });
+});
+
+// ─────────────────────────────────────────────
+//  Following the terminal (v1.10.3)
+//
+//  The listener goes on the output stream rather than on `process.stdout`,
+//  which is the only reason these can drive a resize at all.
+// ─────────────────────────────────────────────
+
+interface SizedOutput extends AppOutput {
+  emit(event: string): void;
+  listenerCount(event: string): number;
+}
+
+const resizable = (columns: number, rows: number): {
+  output: SizedOutput; written: () => string; clear: () => void;
+  resizeTo: (c: number, r: number) => void;
+} => {
+  const emitter = new EventEmitter();
+  let buffer = '';
+  const output = emitter as unknown as SizedOutput;
+  output.write = (chunk: string): void => { buffer += chunk; };
+  output.columns = columns;
+  output.rows = rows;
+  return {
+    output,
+    written: () => buffer,
+    clear: () => { buffer = ''; },
+    resizeTo: (c: number, r: number): void => {
+      output.columns = c;
+      output.rows = r;
+      emitter.emit('resize');
+    },
+  };
+};
+
+describe('createApp — following the terminal (v1.10.3)', () => {
+  it('lays the views out at the new size after a resize', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const seen: string[] = [];
+    const app = createApp({
+      input: h.input, output: out.output,
+      root: { view: (ctx) => { seen.push(`${ctx.width}x${ctx.height}`); return 'x'; } },
+    });
+    expect(app.size()).toEqual({ width: 40, height: 10 });
+    out.resizeTo(100, 30);
+    expect(app.size()).toEqual({ width: 100, height: 30 });
+    expect(seen).toEqual(['40x10', '100x30']);
+    app.stop();
+  });
+
+  it('repaints whole rather than diffing against a frame that has reflowed', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const app = createApp({
+      input: h.input, output: out.output,
+      root: { layout: 'rows', children: [{ view: () => 'one' }, { view: () => 'two' }] },
+    });
+    out.clear();
+    out.resizeTo(60, 20);
+    // the screen is erased first: the previous frame no longer describes it
+    expect(out.written()).toContain('\x1b[2J');
+    expect(stripAnsi(out.written())).toContain('one');
+    expect(stripAnsi(out.written())).toContain('two');
+    app.stop();
+  });
+
+  it('ignores a resize that did not change the size', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    let draws = 0;
+    const app = createApp({
+      input: h.input, output: out.output,
+      root: { view: () => { draws++; return 'x'; } },
+    });
+    expect(draws).toBe(1);
+    out.resizeTo(40, 10);
+    expect(draws).toBe(1);
+    app.stop();
+  });
+
+  it('leaves a pinned dimension alone and follows the other', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const app = createApp({
+      input: h.input, output: out.output, width: 25,
+      root: { view: () => 'x' },
+    });
+    expect(app.size()).toEqual({ width: 25, height: 10 });
+    out.resizeTo(100, 30);
+    // the width was a decision, the height was not
+    expect(app.size()).toEqual({ width: 25, height: 30 });
+    app.stop();
+  });
+
+  it('does not listen at all when both dimensions are pinned', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const app = createApp({
+      input: h.input, output: out.output, width: 25, height: 8,
+      root: { view: () => 'x' },
+    });
+    expect(out.output.listenerCount('resize')).toBe(0);
+    out.resizeTo(100, 30);
+    expect(app.size()).toEqual({ width: 25, height: 8 });
+    app.stop();
+  });
+
+  it('does not listen when resize is turned off', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const app = createApp({
+      input: h.input, output: out.output, resize: false, root: { view: () => 'x' },
+    });
+    expect(out.output.listenerCount('resize')).toBe(0);
+    out.resizeTo(100, 30);
+    expect(app.size()).toEqual({ width: 40, height: 10 });
+    app.stop();
+  });
+
+  it('stops listening when the app stops', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const app = createApp({
+      input: h.input, output: out.output, root: { view: () => 'x' },
+    });
+    expect(out.output.listenerCount('resize')).toBe(1);
+    app.stop();
+    expect(out.output.listenerCount('resize')).toBe(0);
+    // and a resize that arrives afterwards changes nothing
+    out.clear();
+    out.resizeTo(100, 30);
+    expect(out.written()).toBe('');
+  });
+
+  it('ignores a resize that arrives after settling but before teardown ran', () => {
+    const h = harness();
+    const out = resizable(40, 10);
+    const app = createApp({
+      input: h.input, output: out.output, root: { view: () => 'x' },
+    });
+    const listener = (out.output as unknown as {
+      listeners: (e: string) => (() => void)[];
+    }).listeners('resize')[0] as () => void;
+    app.stop();
+    out.output.columns = 100;
+    out.clear();
+    expect(() => listener()).not.toThrow();
+    expect(out.written()).toBe('');
+  });
+
+  it('does not follow resizes in snapshot mode', () => {
+    const emitter = new EventEmitter();
+    const input = emitter as unknown as AppInput;
+    (input as { isTTY: boolean }).isTTY = false;
+    const out = resizable(40, 10);
+    const app = createApp({ input, output: out.output, root: { view: () => 'x' } });
+    expect(out.output.listenerCount('resize')).toBe(0);
+    return app.done;
+  });
+
+  it('survives an output stream that refuses listeners', () => {
+    const h = harness();
+    let buffer = '';
+    const output = {
+      write: (chunk: string): void => { buffer += chunk; },
+      columns: 40,
+      rows: 10,
+      on: (): void => { throw new Error('no listeners here'); },
+    } as unknown as AppOutput;
+    const app = createApp({ input: h.input, output, root: { view: () => 'alive' } });
+    expect(app.frame()).toEqual(['alive']);
+    expect(stripAnsi(buffer)).toContain('alive');
+    expect(() => app.stop()).not.toThrow();
+  });
+
+  it('redraws a windowed list at the new height', () => {
+    const h = harness();
+    const out = resizable(40, 6);
+    const rows = Array.from({ length: 100 }, (_, i) => `row ${i}`);
+    const cursor = signal(0);
+    const app = createApp({
+      input: h.input, output: out.output,
+      root: {
+        id: 'list', focusable: true,
+        view: ({ height }) => {
+          const win = viewport({ total: rows.length, height, cursor: cursor.get() });
+          return rows.slice(win.start, win.end);
+        },
+      },
+    });
+    expect(app.frame()).toHaveLength(6);
+    out.resizeTo(40, 15);
+    expect(app.frame()).toHaveLength(15);
+    expect(app.frame()[14]).toBe('row 14');
     app.stop();
   });
 });

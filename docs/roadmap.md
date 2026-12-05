@@ -70,6 +70,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 - [x] **Markdown rendering** — headings (ATX + setext), lists (nested + task lists), code blocks, tables, blockquotes, inline styles, CommonMark escapes, autolinks, reference links, footnotes, HTML blocks (v1.4.0–v1.4.11)
 - [x] **Markdown theme registry** — custom palettes via `registerMarkdownTheme` (v1.4.11)
 - [x] **Syntax highlighting** — built-in grammars for JS/TS/JSON/Bash with aliases (v1.4.5)
+- [x] **Constraint-based layout** — `createSolver`: Cassowary's incremental simplex, with required / strong / medium / weak strengths as symbolic weights. Declare relations (`a == b`, `sidebar >= 20`, `left == total × 0.3`) and the solver finds the assignment that holds every required one and misses the soft ones by as little as it can; `edit` + `suggest` make a resize a few pivots rather than a re-solve. `solveSizes` is the shortcut for a strip of panels. Validated against brute-force linear optimization on 120 random systems (v1.10.3)
 - [x] **Layouts** — CSS Grid (`grid`/`gridAreas`) + flexbox-style flow (`flex` with justify + grow, v1.4.7)
 - [x] **Logging integration** — createLogger with levels, fields, child loggers, transports + console/pino/winston shims (v1.4.12)
 
@@ -189,11 +190,12 @@ best portable method automatically.
 ### 🟡 Phase 13 — Plugin system
 - [x] **Pipeline ordering** — `topoSort` / `tryTopoSort` (Kahn's algorithm): deterministic stage order + actionable cycle error naming the loop (v1.7.6)
 - [x] **Plugin pipeline** — `createPipeline`: register named stages with `after` deps, run them in dependency order threading the value (sync or async) (v1.8.0)
-- [ ] Theme marketplace
-- [ ] Custom font registration via npm packages
-- [ ] Community animations registry
-- [ ] Capability provider interface (plug in custom detectors)
-- [ ] Renderer plugins (swap stdout for any writable stream)
+- [x] **Contribution registries** — `createRegistry`: one namespaced, validated store, used for the `themes`, `fonts` and `animations` a plugin contributes. A contribution lives at `scope/name`, so two packages shipping a `dracula` theme are `acme/dracula` and `other/dracula` and neither can take the other's slot; a name taken twice in one scope is an error rather than a silent overwrite (v1.10.3)
+- [x] **Custom font registration via npm packages** — `applyPlugin` reads a plain object a package exports, validates its fonts and registers them under the package's own scope; `installed.remove()` takes them back out (v1.10.3)
+- [x] **Community animations registry** — the same, for frame sequences, with the frames and interval validated before anything is stored (v1.10.3)
+- [x] **Capability provider interface** — `registerCapabilityProvider` plugs a detector in front of `detectCapabilities`; providers run in order, each refining the last, a provider that throws is skipped, and `withCapabilities` forces a profile for a test and restores it afterwards (v1.10.3)
+- [x] **Renderer plugins** — `streamRenderer` writes a frame to any writable-like target, optionally buffering a frame's many small runs into one call; `stringRenderer` makes a rendering into a value to assert on, snapshot or send (v1.10.3)
+- [ ] Theme marketplace — the *library* half is done (the contribution contract above, plus loading from a package). What is missing is discovery: a place to look, and a reason to trust what is found. That is npm's job rather than a library's, so this item may be better closed than built
 
 ### 🟡 Phase 14 — Reactivity layer (TUI framework)
 

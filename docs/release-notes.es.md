@@ -8,6 +8,68 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.10.3 — Fase 9 afilada, Fase 13 casi cerrada
+
+- ⚡ **Una lista larga ahora cuesta su ventana, no su largo** — `viewport`
+  decide qué porción está en pantalla en tiempo constante, así que una vista
+  rebana sus datos y dibuja solo eso. Una lista de 10.000 filas en 200 frames
+  pasó de **26.016 ms a 70 ms (371x)**, y el número con ventana casi no se
+  mueve con el largo de la lista, que es justamente el punto. No guarda estado:
+  la ventana se *deriva* del cursor, así que no pueden desincronizarse — el bug
+  que termina teniendo todo offset de scroll guardado. 149.432 casos verifican
+  que el cursor siempre está dentro de la ventana, que un paso scrollea como
+  máximo una fila, y que el margen cede en los extremos en lugar de dejar un
+  hueco
+- ⚡ **Cada frame emite menos bytes** — `diffRow` cobraba siete bytes planos por
+  mover el cursor; el costo real depende del salto, y después de escribir un run
+  el cursor ya está en esa fila, así que al siguiente se llega con un `CUF`
+  relativo de tres o cuatro. Una tabla de 24×8 con todas las celdas desplazadas:
+  **1.362 → 1.042 bytes (23% menos)**; un dashboard donde cambian tres números:
+  **24% menos**. Es **0%** cuando cambió un solo run, porque el primer salto de
+  una fila tiene que ser absoluto con cualquier modelo — y eso conviene decirlo
+  sin vueltas. Verificado replayando los escapes en un VT y comparando 19.224
+  filas celda por celda
+- 🖥️ **La app sigue a la terminal** — `createApp` tomaba su tamaño una vez y lo
+  conservaba, así que un resize dejaba un frame que ya no entraba. Ahora escucha
+  en el *stream de salida* y no en `process.stdout`, que es lo que permite que un
+  test lo maneje, y repinta completo en lugar de diffear contra un frame que el
+  reflow invalidó. Una dimensión fijada queda fijada: eso fue una decisión
+- ⚡ **Myers sobre dos registros: `fuzzyDistance` hasta 8,37x** — un patrón de 33
+  caracteres se caía por un acantilado a la tabla O(m·n). La recurrencia es
+  bitwise salvo una suma, y el acarreo es lo único que la palabra baja tiene que
+  decirle a la alta. 33 caracteres **16 → 3,6 µs**, 64 caracteres **36 → 4,4 µs**,
+  y el costo deja de seguir al largo del patrón. **`fuzzySearch` no cambia
+  (0,99x)** — su costo es el prefiltro, no la comparación, y eso va a la vista en
+  lugar de escondido. 7.589 comparaciones contra un DP plano coinciden exactamente
+- 🧩 **Fase 13: cuatro de sus cinco ítems abiertos** — un plugin es un objeto
+  plano que exporta un paquete, así que aportar dos temas no requiere depender de
+  ansimax. `createRegistry` le da a temas, fuentes y animaciones un único almacén
+  validado y con namespaces en vez de tres casi-copias, con los aportes en
+  `scope/nombre` para que dos paquetes que traen un tema `dracula` no puedan
+  quedarse con el lugar del otro; `applyPlugin` valida todo antes de registrar
+  nada y devuelve un `remove()` que saca exactamente lo que puso;
+  `registerCapabilityProvider` enchufa un detector delante de
+  `detectCapabilities`, con `withCapabilities` forzando un perfil para un test;
+  `streamRenderer` y `stringRenderer` le dan nombre a la salida como parámetro, y
+  el segundo convierte un renderizado en un valor para verificar o snapshotear
+- 🐛 **Corregido: la Fase 14 estaba descrita como un solver Cassowary** en tres
+  entradas del changelog y en el código. Esa palabra no aparece en ningún lugar
+  del roadmap — la Fase 14 es la capa de reactividad, que salió en v1.10.2, y
+  cuatro de sus ocho ítems estaban completos pero anotados como cero. Corregido y
+  marcado
+- 🐛 **Corregido: una ventana de altura cero decía estar al fondo** de una lista
+  con filas. Lo encontró el barrido de invariantes, no la lectura del código
+- 🧹 **Eliminado** — `_distanceWith` en `fuzzy`, que quedó sin nada que hacer al
+  sacar la elección del algoritmo del bucle de búsqueda, y un caso `gap === 0`
+  inalcanzable en `diffRowCost`
+- 📄 **El README mide 31 KB en lugar de 153 KB** — GitHub difiere a un fetch del
+  cliente un README de ese tamaño, así que una IA o cualquier lector sin
+  JavaScript recibía un placeholder `Loading`, y npm lo truncaba a 64 KB a mitad
+  de una frase. El showcase, el roadmap y las notas por release se mudaron a
+  `docs/`, bilingües, sin perder nada
+- 🧪 **4.293 tests** en 49 suites, 100% de statements, functions y lines, `biome
+  ci` sin warnings
+
 ### v1.10.2 — Fase 9 cerrada: el framework TUI reactivo
 
 - 🧬 **Fase 9 completa — `createApp`** — un árbol de componentes reactivo

@@ -1079,3 +1079,182 @@ back the last frame as lines — for a test, or a screenshot.
 | `nodeAt(nodes, x, y)` | the deepest node under a point |
 
 ---
+
+## Windowing a long list (v1.10.3)
+
+`viewport` decides which slice of a list is on screen in constant time, so a
+view slices its data and draws only that — a 10,000-row list costs the window,
+not the length. It holds no state: the window is derived from the cursor, so
+the two cannot drift apart.
+
+```js
+import { createApp, signal, viewport, scrollbar } from 'ansimax';
+
+const rows = Array.from({ length: 10_000 }, (_, i) => `row ${String(i).padStart(5)}`);
+const cursor = signal(0);
+
+const app = createApp({
+  width: 24,
+  height: 8,
+  root: {
+    id: 'list',
+    focusable: true,
+    view: ({ height }) => {
+      const win = viewport({ total: rows.length, height, cursor: cursor.get(), margin: 2 });
+      const bar = scrollbar(win, win.size);
+      return rows.slice(win.start, win.end).map((row, i) => {
+        const here = win.start + i === cursor.get();
+        const thumb = bar && i >= bar.start && i < bar.start + bar.size ? '█' : '│';
+        return `${here ? '▸' : ' '} ${row} ${thumb}`;
+      });
+    },
+    keys: {
+      down: () => { cursor.update((n) => Math.min(rows.length - 1, n + 1)); return true; },
+      up: () => { cursor.update((n) => Math.max(0, n - 1)); return true; },
+    },
+  },
+});
+
+await app.done;
+```
+
+```text
+▸ row     0 █            after 40 presses of ↓:
+  row     1 │              row    35 │
+  row     2 │              row    36 █
+  row     3 │              row    37 │
+  row     4 │              row    38 │
+  row     5 │              row    39 │
+  row     6 │            ▸ row    40 │
+  row     7 │              row    41 │
+                           row    42 │
+```
+
+`margin: 2` is why the cursor stops two rows clear of the bottom edge. The
+thumb sits a row down rather than at the very top because the window *has*
+scrolled — on an eight-row track over ten thousand rows the proportion rounds
+to the top, and a scrollbar that says "at the top" when it is not is worse
+than one that is a row out.
+
+---
+
+## Plugins (v1.10.3 — Phase 13)
+
+A plugin is a plain object a package exports. No class to extend, no lifecycle
+to implement — which means a package contributing two themes does not have to
+depend on ansimax to do it.
+
+```js
+import {
+  applyPlugin, fonts, stringRenderer, withCapabilities, resolveCapabilities, createApp,
+} from 'ansimax';
+
+const installed = applyPlugin({
+  name: 'acme',
+  fonts: { slab: { height: 3, glyphs: { A: ['###', '# #', '###'] } } },
+  animations: { pulse: { frames: ['·', 'o', 'O', 'o'], interval: 90 } },
+  capabilities: (caps) => (caps.isCI ? { colorDepth: 'none' } : undefined),
+});
+
+console.log(installed.keys);                      // ['acme/slab', 'acme/pulse']
+console.log(fonts.get('acme/slab').glyphs.A.join('\n'));
+
+// Output as a value: assert on it, snapshot it, send it.
+const screen = stringRenderer({ columns: 20, rows: 3 });
+const app = createApp({
+  input: { isTTY: false, on: () => {}, removeListener: () => {} },
+  output: screen,
+  root: { view: () => 'rendered to a string' },
+});
+await app.done;
+console.log(screen.lines());                      // ['rendered to a string', '']
+
+// Force a profile for a test, and get the real one back afterwards.
+console.log(withCapabilities({ colorDepth: 'none', isCI: true },
+  () => resolveCapabilities().colorDepth));       // 'none'
+
+installed.remove();
+console.log(fonts.has('acme/slab'));              // false
+```
+
+Contributions live at `scope/name`, so two packages that both ship a `dracula`
+theme are `acme/dracula` and `other/dracula` and neither can take the other's
+slot. A name taken twice *within* one scope throws rather than overwriting,
+because quietly replacing another package's work is what a registry exists to
+prevent. Everything is validated before anything is registered, so a plugin
+with one malformed font does not half-install.
+
+---
+
+## Constraint-based layout (v1.10.3)
+
+`panels` splits a block in two. This answers a different question: given a
+set of *relations* between sizes, what assignment satisfies them? Three panels
+that each want 40 columns in a terminal 80 wide cannot all have what they
+want, and the interesting part is which gives and by how much.
+
+`createSolver` is Cassowary — the incremental simplex Apple's Auto Layout
+uses. Strengths are symbolic weights, so the ordering is arithmetic rather
+than a tier the solver branches on: a required constraint is never violated,
+and the soft ones are missed in proportion to how hard they pull.
+
+```js
+import { createSolver, variable, constrain, exprSum as sum, exprTimes as times, Strength } from 'ansimax';
+
+const total = variable('total');
+const sidebar = variable('sidebar');
+const body = variable('body');
+
+const solver = createSolver();
+solver.addAll([
+  constrain(sum(sidebar, body), '==', total),                     // fill the width
+  constrain(sidebar, '>=', 12),                                   // never collapse
+  constrain(body, '>=', 20),
+  constrain(sidebar, '==', times(total, 0.25), Strength.Medium),  // a quarter, ideally
+]);
+
+solver.edit(total);            // mark it editable once...
+solver.suggest(total, 80);     // ...then a resize is a suggestion
+solver.update();
+
+sidebar.value;   // 20
+body.value;      // 60
+```
+
+```text
+ 80 → sidebar 20  body 60     a clean quarter
+ 40 → sidebar 12  body 28     the quarter would be 10, so the minimum wins
+ 28 → sidebar 12  body 20     the minimums exactly fill it
+```
+
+`edit` and `suggest` are why this is usable at the speed a window gets
+dragged: a suggestion changes one row's constant and re-runs the dual simplex,
+rather than rebuilding the system. A terminal resize is one suggestion per
+dimension.
+
+For the common case — a strip of panels with minimums, maximums and
+preferences — `solveSizes` says it in one call and hands back whole columns
+that still add up to the total:
+
+```js
+import { solveSizes } from 'ansimax';
+
+const { sizes, slack } = solveSizes({
+  total: 80,
+  gap: 1,
+  items: [
+    { id: 'nav', min: 10, prefer: 18, weight: 0 },
+    { id: 'main', min: 15, weight: 2 },
+    { id: 'aside', min: 8, weight: 1 },
+  ],
+});
+// nav 18 · main 52 · aside 8 · slack 0
+// at total 50: nav 18 · main 22 · aside 8 — the spare room splits 2:1
+```
+
+Anything `solveSizes` has no field for is three lines of `constrain`: two
+panels that must stay equal however the window moves, one pinned to a third of
+the width but never past 30 columns, a gutter that is whatever is left over.
+It is the shortcut, not the ceiling.
+
+---

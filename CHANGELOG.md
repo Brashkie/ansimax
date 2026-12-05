@@ -3,6 +3,274 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.10.3] — Phase 9 sharpened, Phase 13 nearly closed
+
+Four pieces of work, each measured against v1.10.2 in one process with the
+two builds interleaved — not across separate `npm run bench` runs, which on
+this machine swing far enough to invent regressions in code that was never
+touched.
+
+4,293 tests green across 49 suites, 100% of statements, functions and lines,
+`biome ci` at zero warnings.
+
+### Phase 14 — a constraint solver
+
+`panels` splits a block in two. This answers a different question: given a set
+of *relations* between sizes, what assignment satisfies them? Three panels that
+each want 40 columns in a terminal 80 wide cannot all have what they want, and
+the interesting part is which gives and by how much.
+
+`createSolver` is Cassowary — the incremental simplex Apple's Auto Layout
+uses, and the hardest item in the algorithm catalogue this project keeps.
+Constraints are linear relations over named variables; strengths are symbolic
+weights, so the ordering is arithmetic rather than a tier the solver branches
+on. A required constraint gets no error variable at all and therefore cannot
+be traded against anything; a soft one is missed in proportion to how hard it
+pulls.
+
+- **`add` / `remove`** are incremental. Adding a constraint substitutes the
+  existing rows into the new one, picks a subject and pivots; removing one
+  pivots its marker out and re-optimizes. Neither re-solves.
+- **`edit` / `suggest`** are why this is usable at the speed a window gets
+  dragged. An edit installs an equality whose constant can move; suggesting a
+  value changes that constant and re-runs only the dual simplex. A terminal
+  resize is one suggestion per dimension.
+- **`solveSizes`** is the shortcut for a strip of panels with minimums,
+  maximums and preferences, handing back whole columns that still add to the
+  total — the rounding distributes the remainder largest-fraction-first rather
+  than rounding each size alone and losing a column.
+
+**How it was verified, since a solver cannot be checked by reading it.** The
+canonical midpoint system from Badros & Borning. The strength ordering, pinned
+on both sides of its boundary: Cassowary's weights are symbolic but finite, so
+the margin is exactly a thousandfold — 999 weak constraints lose to one
+medium, 1,001 win, and 1,000 is a dead heat. Order independence, from four
+different insertion orders. 300 random systems, checking that no required
+constraint is ever violated. And 120 more against a **brute-force grid search
+over the same linear program**, which shares no code with the solver: it
+reaches the true optimum on every one.
+
+**The bug that found.** `remove` subtracted a constraint's weight from the
+objective for *any* marker symbol, but a required inequality's marker is a
+slack and slacks are never weighted in the objective — only error variables
+are. Subtracting a weight for one left a coefficient so negative that the
+simplex drove that slack up without limit and reported the system unbounded.
+Which kind a symbol is turns out to be the whole answer; three tests were
+failing on it and all three were the same cause.
+
+Three guards in the artificial-variable path are marked unreachable rather
+than tested, and the comments say which kind of unreachable each is: the
+unbounded throw is *provably* dead, because the objective is a sum of
+non-negative error variables with positive weights and so is bounded below by
+zero; the other two are the published algorithm's own belt-and-braces, which
+no system reachable through this API has exercised. They are kept rather than
+deleted, because removing a guard on the strength of not having reached it is
+how a solver acquires a silent wrong answer.
+
+Not in any roadmap phase — the solver lives in the algorithm catalogue, and
+the word "Cassowary" appears nowhere in the roadmap. It is recorded as an
+improvement to Phase 4, which is where the layout work lives, and moving it is
+a one-line edit if that is the wrong home.
+
+### Phase 9 — the cursor costs what it costs
+
+`diffRow` priced every cursor move at a flat seven bytes. The real cost
+depends on the jump: `ESC [ 1 ; 1 H` is six bytes and `ESC [ 24 ; 120 H` is
+ten — and after writing a run the cursor is *already on that row*, so the
+next run is reached with a relative `CUF` for three or four. Priced properly,
+the point at which overwriting an unchanged gap stops being worth it arrives
+at four columns rather than seven, and the moves themselves are shorter.
+
+**It is opt-in, and the default is byte-identical to v1.10.2.** An absolute
+move re-states the coordinate, so any disagreement between what the renderer
+believes about the cursor and where the terminal actually put it is corrected
+at the next run instead of carried forward — and the saving is nothing at all
+on a frame where one run changed, since a row's first move is absolute either
+way. That trade is worth taking knowingly, not by default, so it lives behind
+`relativeMoves: true`.
+
+| frame | default | `relativeMoves` | |
+| --- | --: | --: | --: |
+| a 24×8 table where every cell shifted | 1,362 B | **1,042 B** | 23% less |
+| a dashboard where three numbers tick | 25 B | **19 B** | 24% less |
+| 3,000 random frames | 492,623 B | **427,785 B** | 13% less |
+| a list whose cursor moves one line | 14 B | 14 B | — |
+
+The merge threshold follows the move that will actually be emitted, which is
+the part that keeps the default identical: an absolute `CUP` runs six to ten
+bytes, so a gap of up to about seven columns is cheaper to overwrite — exactly
+the flat `7` this module has used since v1.7.7 — while a relative `CUF` is
+three or four and the same trade tips at four.
+
+Verified by replaying the escapes through a small VT and comparing the result
+to the target frame cell by cell: 19,224 rows over 3,000 random frames, in
+both modes, all identical.
+
+### Phase 9 — a long list costs its window, not its length
+
+`viewport` decides which slice of a list is on screen, in constant time, so a
+view can slice its data and draw only that.
+
+| list | full redraw | windowed | |
+| --- | --: | --: | --: |
+| 100 rows, 200 frames | 145 ms | **33 ms** | 4x |
+| 1,000 rows, 200 frames | 2,766 ms | **107 ms** | 26x |
+| 10,000 rows, 200 frames | 26,016 ms | **70 ms** | **371x** |
+
+The windowed column barely moves with the list's length, which is the point:
+the frame costs the window.
+
+It holds no state. The window is *derived* from where the cursor is, which is
+what makes it impossible for the two to drift apart — the bug every stored
+scroll offset eventually has. The window scrolls by the least that keeps the
+cursor inside it, so walking through the middle of one scrolls nothing, and
+`margin` keeps context ahead of the cursor, giving way at the ends rather
+than leaving a gap. `scrollbar` turns a window into a thumb position, and
+answers `null` when the list fits rather than drawing a full-height thumb
+that says nothing.
+
+149,432 cases check the invariants that matter: the cursor is always inside
+the window, one step of the cursor scrolls at most one row and never
+backwards, the margin holds wherever the list has room for it, and the thumb
+stays in its track and touches an end only when the window does.
+
+### Phase 9 — the app follows the terminal
+
+`createApp` took a size once and kept it, so a resized terminal left a frame
+that no longer fitted. It now follows `resize` on the output stream — not on
+`process.stdout`, which is what lets a test drive one — and repaints whole
+rather than diffing, because a resize reflows and scrolls what is on screen
+and the previous frame stops describing it. A dimension given explicitly
+stays put: that was a decision. `app.size()` reports what the views are being
+laid out at.
+
+### Myers across two registers
+
+A pattern of 33 characters used to fall off a cliff: past one 32-bit register
+it dropped to the O(m·n) table, and the cost then tracked the pattern's
+length. The recurrence is bitwise except for one addition, and an addition is
+the only place the low word has anything to say to the high one — which
+JavaScript makes easy to get right, since the sum of two 32-bit values is
+exact as a double and testing it against `0xFFFFFFFF` reads the carry out
+directly. Not `BigInt`: that allocates per operation, millions of times per
+search.
+
+| `fuzzyDistance` | v1.10.2 | v1.10.3 | |
+| --- | --: | --: | --: |
+| 33-character pattern | 16 µs | **3.6 µs** | 4.55x |
+| 40-character pattern | 17 µs | **3.2 µs** | 5.35x |
+| 48-character pattern | 21 µs | **3.3 µs** | 6.29x |
+| 64-character pattern | 36 µs | **4.4 µs** | 8.37x |
+
+**`fuzzySearch` is unchanged (0.99x)**, and that is worth stating rather than
+burying: its cost is the prefilter and the loop, not the comparison, so a
+faster comparison buys it nothing. The gain is for code that calls
+`fuzzyDistance` or `fuzzyMatch` on a long pattern directly.
+
+7,589 comparisons against a plain DP agree exactly, concentrated on both word
+boundaries, on the first and last pattern positions, and on the `Map` path
+that non-ASCII takes in both words.
+
+Two costs found and paid while doing it, both measured rather than reasoned
+about. Folding the short-pattern and long-pattern table builds into one loop
+put a branch in a loop that runs once per pattern character per candidate:
+**7% off a 20,000-candidate search**, so the two are separate loops again.
+And choosing the implementation per candidate cost another call frame per
+candidate; the choice depends only on the pattern, so `fuzzySearch` now makes
+it once and calls directly.
+
+### Phase 13 — what a package may contribute
+
+Five items were open. Four are done, and the fifth is honestly not a
+library's job.
+
+A plugin is a plain object a package exports — not a class to extend, not a
+lifecycle to implement. That shape is deliberate: a package contributing two
+themes should not have to depend on ansimax to do it.
+
+- **`createRegistry`** — one namespaced, validated store, used for themes,
+  fonts and animations rather than written three times. A contribution lives
+  at `scope/name`, so two packages shipping a `dracula` theme are
+  `acme/dracula` and `other/dracula` and neither can take the other's slot. A
+  name taken twice *within* a scope is an error, not a silent overwrite,
+  because quietly replacing another package's work is the thing a registry
+  exists to prevent.
+- **`applyPlugin`** — validates everything before registering anything, so a
+  plugin with one malformed font does not half-install and leave a host with
+  contributions it can neither name nor remove. Hands back a `remove()` that
+  takes back exactly what it added.
+- **`registerCapabilityProvider`** — a detector in front of
+  `detectCapabilities`. Providers run in order, each refining the last; one
+  that throws is skipped, because a detector is a guess and one bad guess
+  should not take down the program. `withCapabilities` forces a profile for a
+  test and restores it after, including when the body is async.
+- **`streamRenderer` / `stringRenderer`** — output as a parameter, given a
+  name. The stream renderer can buffer a frame's many small runs into one
+  write, which is the difference between one packet and twenty over a socket.
+  The string renderer makes a rendering into a *value*: assert on it,
+  snapshot it, diff two. Reading the target's size on every access rather
+  than capturing it is what lets a renderer over `process.stdout` follow a
+  resize instead of reporting the size it had once.
+
+Not done: a theme **marketplace**. The library half is here — the
+contribution contract and loading from a package. What is missing is
+discovery and trust, and npm already does both. The item is left open rather
+than ticked, and may be better closed than built.
+
+### Fixed
+
+**`renderFrame` placed every run after a wide glyph in the wrong column.**
+The worst of the three, and present since v1.8.0 rather than new here. An
+edit's `col` is an index into the row's characters, and the module treated it
+as a terminal column — but a terminal advances by how wide a glyph *draws*, so
+a CJK ideograph or an emoji puts everything after it two columns along instead
+of one. Converting an index into a column is a measurement, not a cast, and it
+is one now.
+
+Worse, a run that *changes* a glyph's width moves every cell after it on that
+row: the diff calls them unchanged because their characters are, but they are
+no longer in the columns they were. So a row whose edit changes the display
+width is now rewritten from that edit to its end.
+
+Found by building a VT that advances the cursor by display width rather than by
+code points and replaying frames through it. On 17,558 rows of mixed CJK, emoji
+and ASCII the old renderer got 5,113 wrong and the new one gets none. It also
+settles a question worth recording: with wide characters, the absolute `CUP`
+was broken in exactly the same way and by exactly the same amount as a relative
+`CUF` would have been — the error was in the column model, not in the choice of
+escape.
+
+**Phase 14 was described as a Cassowary constraint solver in three changelog
+entries and in `src/tui/component.ts`.** That word appears nowhere in the
+roadmap; Phase 14 is the reactivity layer, which is what v1.10.2 shipped.
+Four of its eight items were already complete and recorded as zero. The
+claim is corrected and the four are ticked: component lifecycle, reactive
+state, line-level diffing and the application loop.
+
+**A zero-height window reported `atBottom: true` over a list with rows in
+it.** Caught by the invariant sweep, not by inspection: `atBottom` means the
+window reaches the end of the list, and an empty window over five rows
+plainly does not.
+
+**`a entry` in registry errors.** The article is picked from the kind's first
+letter now, so an error about an `entry` or an `animation` reads like English.
+
+### Removed
+
+- `_distanceWith` in `fuzzy` — its two guards moved into the search loop when
+  the matcher was hoisted, leaving the function with nothing to do.
+- The `gap === 0` case in `diffRowCost` — runs that survive the merge are at
+  least one column apart, so it could never happen.
+
+### Changed
+
+The README was 153 KB, which GitHub defers to a client-side fetch — an AI or
+any reader without JavaScript got a `Loading` placeholder instead of the
+content — and which npm truncated at 64 KB, mid-sentence. The showcase, the
+roadmap and the per-release notes now live in `docs/`, bilingual, and the
+README keeps a phase status table and the latest release: **31 KB, nothing
+dropped**.
+
 ## [1.10.2] — Phase 9 closed: the reactive TUI framework
 
 The last item on Phase 9 is done, which closes the phase. Everything else in

@@ -93,3 +93,89 @@ describe('diffRowCost (v1.7.7)', () => {
     expect(diffRowCost('aXbbY', 'a_bb_', { moveCost: 0 })).toBe(2);
   });
 });
+
+// ─────────────────────────────────────────────
+//  v1.10.3 — the exact cost model.
+//
+//  Omitting `moveCost` prices each gap by what crossing it would really take,
+//  which is knowable because the gap is known. Passing a number keeps the
+//  flat model, so a caller who tuned one is not moved underneath.
+// ─────────────────────────────────────────────
+
+describe('diffRow — the exact cost model (v1.10.3)', () => {
+  it('merges a gap no dearer to overwrite than to cross', () => {
+    expect(diffRow('aXb', '_X_')).toEqual([{ col: 0, text: '_X_' }]);
+    expect(diffRow('aXXXXb', '_XXXX_')).toEqual([{ col: 0, text: '_XXXX_' }]);
+  });
+
+  it('keeps runs apart once the move is cheaper than the overwrite', () => {
+    // Absolutely, a move runs six to ten bytes, so the trade tips at about
+    // seven columns; relatively it is three or four, so it tips at four.
+    expect(diffRow('aXXXXXb', '_XXXXX_')).toEqual([{ col: 0, text: '_XXXXX_' }]);
+    expect(diffRow('aXXXXXb', '_XXXXX_', { relativeMoves: true })).toEqual([
+      { col: 0, text: '_' }, { col: 6, text: '_' },
+    ]);
+    // Eight columns is past even the absolute threshold.
+    expect(diffRow(`a${'X'.repeat(8)}b`, `_${'X'.repeat(8)}_`)).toEqual([
+      { col: 0, text: '_' }, { col: 9, text: '_' },
+    ]);
+  });
+
+  it('still honours a flat moveCost when one is given', () => {
+    // The default up to v1.10.2 merged anything under seven columns.
+    expect(diffRow('aXXXXXb', '_XXXXX_', { moveCost: 7 }))
+      .toEqual([{ col: 0, text: '_XXXXX_' }]);
+    expect(diffRow('aXb', '_X_', { moveCost: 0 }))
+      .toEqual([{ col: 0, text: '_' }, { col: 2, text: '_' }]);
+  });
+
+  it('prices the first run absolutely and the rest by the chosen move', () => {
+    // One run: six bytes for `ESC [ 1 ; 1 H` plus the cell.
+    expect(diffRowCost('a', '_')).toBe('\x1b[1;1H'.length + 1);
+    const prev = `a${'.'.repeat(10)}b`;
+    const next = `_${'.'.repeat(10)}_`;
+    expect(diffRow(prev, next)).toHaveLength(2);
+    // Relatively, the second run is reached with `ESC [ 1 0 C` — five bytes.
+    expect(diffRowCost(prev, next, { relativeMoves: true }))
+      .toBe('\x1b[1;1H'.length + 1 + '\x1b[10C'.length + 1);
+    // Absolutely it costs more, which is why the threshold differs.
+    expect(diffRowCost(prev, next))
+      .toBeGreaterThan(diffRowCost(prev, next, { relativeMoves: true }));
+  });
+
+  it('prices a one-column gap at the parameterless move', () => {
+    // `ESC [ C` is three bytes, so a gap of one is cheaper to overwrite — and
+    // it is, which is why this needs moveCost 0 to be observable at all.
+    const cost = diffRowCost('aXb', '_X_', { moveCost: 0 });
+    expect(cost).toBe(0 + 1 + 0 + 1);     // the flat model charges 0 per move
+    const edits = diffRow('aXb', '_X_', { moveCost: 0 });
+    expect(edits).toEqual([{ col: 0, text: '_' }, { col: 2, text: '_' }]);
+  });
+
+  it('charges nothing for a row that did not change', () => {
+    expect(diffRowCost('same', 'same')).toBe(0);
+    expect(diffRowCost('', '')).toBe(0);
+  });
+
+  it('counts a wide character as one cell, as the rest of the module does', () => {
+    expect(diffRowCost('日', '本')).toBe('\x1b[1;1H'.length + 1);
+  });
+
+  it('leaves the default behaviour exactly where v1.10.2 had it', () => {
+    // The flat 7 was tuned for absolute moves, so pricing those exactly lands
+    // on the same decisions — which is the point: turning the sharper model
+    // on is a choice, not something that happens to a caller.
+    for (let gap = 0; gap <= 20; gap++) {
+      const prev = `a${'.'.repeat(gap)}b`;
+      const next = `_${'.'.repeat(gap)}_`;
+      expect(diffRow(prev, next)).toEqual(diffRow(prev, next, { moveCost: 7 }));
+    }
+    // And the relative model cuts earlier, from five columns on.
+    for (const gap of [5, 6]) {
+      const prev = `a${'.'.repeat(gap)}b`;
+      const next = `_${'.'.repeat(gap)}_`;
+      expect(diffRow(prev, next, { relativeMoves: true })).toHaveLength(2);
+      expect(diffRow(prev, next)).toHaveLength(1);
+    }
+  });
+});

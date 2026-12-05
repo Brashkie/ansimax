@@ -12,7 +12,7 @@ _Colores • Gradientes • Animaciones • ASCII Art • Pixel Art • Árboles
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
 [![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4175%20passing-brightgreen.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/tests-4365%20passing-brightgreen.svg?style=flat-square)](#testing)
 [![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
 [![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
 [![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
@@ -117,7 +117,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.175 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.365 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -194,6 +194,8 @@ console.log(themes.primary('primary de cyberpunk'));
 - 🎨 **Temas** — 8 built-in (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset). Aislamiento por instancia, listeners `onChange`, helpers `bg*`
 - ⚙️ **Configure** — Config centralizada con subscribers, updates batched, overrides temporales con `withConfig()`, modo strict
 - 🧾 **Prompts** — Texto (autocomplete fuzzy + historial), password (medidor de fortaleza), número, confirm, calendario, picker de archivos, formularios multi-campo y wizards con back/forward. La I/O se inyecta y Ctrl+C nunca mata el proceso
+- 📐 **Layout por restricciones** — `createSolver`: el simplex incremental de Cassowary con fuerzas required / strong / medium / weak. Declarás relaciones entre tamaños y el solver encuentra la asignación; `edit` + `suggest` hacen de un resize unos pocos pivots. `solveSizes` es el atajo de una llamada para una tira de paneles
+- 🧩 **Plugins** — `createRegistry` para aportes validados y con namespaces (temas, fuentes, animaciones); `applyPlugin` para cargar un objeto plano que exporta un paquete y `remove()` para sacarlo; `registerCapabilityProvider` para enchufar un detector delante de la detección de terminal; `streamRenderer` / `stringRenderer` para que la salida sea un parámetro
 - 🧬 **Framework TUI** — `createApp`: un árbol de componentes reactivo. `signal` / `computed` / `effect` descubren sus dependencias observando las lecturas, así que una escritura redibuja exactamente lo que debe; un árbol de nodos con un rectángulo cada uno da el orden de foco con Tab y el hit-testing del mouse. La I/O se inyecta y nunca llama `process.exit`
 - 🛠️ **Utils** — Primitivas ANSI, control del cursor, hyperlinks de terminal (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
 
@@ -407,7 +409,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | ✅ | **1** | Fundamento core | 7/7 |
 | ✅ | **2** | Motor de gradientes | 10/10 |
 | ✅ | **3** | Motor ASCII | 14/14 |
-| ✅ | **4** | Primitivas TUI | 17/17 |
+| ✅ | **4** | Primitivas TUI | 18/18 |
 | ✅ | **5** | Control de cursor y pantalla | 8/8 |
 | ✅ | **6** | Motor de animaciones | 11/11 |
 | ✅ | **7** | Ecosistema de progreso | 10/10 |
@@ -416,7 +418,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | ✅ | **10** | Charts de terminal | 10/10 |
 | ✅ | **11** | Formularios e input | 9/9 |
 | ✅ | **12** | Imagen y media | 11/11 |
-| 🟡 | **13** | Sistema de plugins | 2/8 |
+| 🟡 | **13** | Sistema de plugins | 7/8 |
 | 🟡 | **14** | Capa de reactividad (framework TUI) | 4/8 |
 | 🔵 | **15** | Pipeline de estilos AXSS / AXB (ecosistema) | 0/8 |
 
@@ -426,12 +428,12 @@ Cada ítem, con lo que abarca y la versión en que salió, está en
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 4.175 tests
+npm test              # Correr los 4.365 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.10.2):
+Cobertura (a v1.10.3):
 
 | Métrica | Score |
 |---|:-:|
@@ -439,8 +441,8 @@ Cobertura (a v1.10.2):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Tests totales** | **4.175** |
-| **Test suites** | 47 |
+| **Tests totales** | **4.365** |
+| **Test suites** | 50 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
 
@@ -551,9 +553,11 @@ ansimax/
 │   ├── markdown/       Terminal markdown + syntax highlighting
 │   ├── panels/         Split layouts
 │   ├── pipeline/       Plugin stages run in dependency order
+│   ├── plugins/        Registros de aportes + proveedores de capacidades + renderers
 │   ├── prompts/        Text, password, number, confirm, date, file, forms
 │   ├── qr/             QR encoder (all 40 versions, 4 ECC levels, 8 masks)
 │   ├── screen/         Cursor and screen control
+│   ├── solver/         Solver de restricciones Cassowary + dimensionado de paneles
 │   ├── sixel/          Sixel encoder (the open DEC inline-image format)
 │   ├── themes/         Theme system + 8 built-ins
 │   ├── trees/          Tree builder + algorithms
@@ -563,7 +567,7 @@ ansimax/
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Harness de benchmark sin dependencias + baseline
 ├── examples/           24 ejemplos (TS) + 2 (JS — ESM y CJS)
-└── src/__tests__/      47 suites de test, 4.175 tests
+└── src/__tests__/      50 suites de test, 4.365 tests
 ```
 
 ---
@@ -574,72 +578,91 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.10.2 — Fase 9 cerrada: el framework TUI reactivo
+### v1.10.3 — Fase 9 afilada, Fase 13 casi cerrada
 
-- 🧬 **Fase 9 completa — `createApp`** — un árbol de componentes reactivo
-  construido sobre las piezas que dejaron las fases anteriores, no sobre
-  piezas nuevas. `signal` / `computed` / `effect` rastrean dependencias
-  observando las lecturas, así que un cuerpo que lee `b` solo cuando `a` es
-  verdadero deja de depender de `b` en el momento en que `a` se vuelve falso;
-  una derivación cuyas entradas se movieron pero cuyo resultado no, detiene la
-  propagación. `layoutTree` acomoda nodos en filas o columnas y registra un
-  rectángulo por nodo — la parte que una función de layout no puede darte, y
-  lo que hace posible el orden de foco y el hit-testing. El loop es un único
-  `effect` alrededor del layout, así que una escritura programa exactamente un
-  redibujado y cada redibujado pasa por `renderFrame`. Las teclas se enrutan
-  primero a la app, después al nodo con foco y sus ancestros, burbujeando.
-  116 tests, sin ninguna terminal de por medio
-- 🐛 **Corregido: un nodo que no dibujaba nada movía todos los de después** —
-  `panels.hsplit` renderiza un bloque vacío como una fila en blanco mientras
-  `vsplit` no le da columnas, así que en un layout `rows` un hijo cuyo `view`
-  devolvía `''` empujaba a todos los hermanos siguientes una fila debajo del
-  rectángulo que ellos mismos reportaban, y un clic sobre uno de ellos no
-  acertaba nada. Un nodo que no dibuja nada ahora no ocupa nada, en ninguno de
-  los dos ejes, gap incluido
-- ⚡ **`deflate` hasta 1.88x** — y el perfil dijo lo contrario de lo que
-  habría adivinado un plan: el matching LZ77, el sospechoso obvio, era el 4.5%
-  del tiempo y el **planificador de bloques el 42%**. El costo en bits de un
-  bloque ahora se calcula desde sus tablas de frecuencias (`Σ freq × (len +
-  extra)`) en lugar de una segunda pasada por los tokens, los candidatos a
-  fusión suman las frecuencias de sus dos mitades en vez de re-escanear, y los
-  símbolos de longitud y distancia salen de tablas planas en lugar de un
-  escaneo hacia atrás sobre las bases del RFC. Los tres son exactos, así que
-  la salida es byte-idéntica en 55 casos de corpus y 16.000 verificaciones de
-  conformidad contra `node:zlib`, en las dos direcciones
-- ⚡ **`scatterPlot` hasta 2.79x, `heatmap` 1.91x, `areaChart` 1.71x,
-  `barChart` hasta 1.40x** — los charts dejaron de copiar su entrada y de
-  re-derivar lo que ya tenían. `scatterPlot` lee los puntos del llamador donde
-  están en vez de copiarlos a objetos `{x, y}` y después a dos arrays más para
-  encontrar el extent; `areaChart` resuelve la altura de cada columna una vez
-  en lugar de `height` veces; `heatmap` mide su grid en el lugar; `barChart` ya
-  no copia en profundidad cada serie al entrar. Salida idéntica en 556
-  combinaciones de opciones, `colorFn` con estado incluidas
-- ⚡ **`passwordStrength` 1.46x, tipear 1.26x** — la estimación de fortaleza
-  hacía dos spreads a arrays, un `Set` de strings de un carácter y cuatro
-  escaneos regex de todo el string donde una sola pasada responde las cuatro
-  preguntas. `withCaret`, que corre en cada pulsación, dejó de construir un
-  array de caracteres para obtener tres substrings — verificado en todas las
-  posiciones del caret de 14 strings, con secuencias emoji ZWJ y marcas
-  combinantes incluidas
-- 🧹 **Eliminado** — `lengthCode` / `distanceCode` (las tablas planas los
-  reemplazaron), los cuatro regex de `CLASSES`, y un resolver placeholder que
-  el ejecutor de la `Promise` nunca podía dejar invocable. `extent` en
-  `charts` se partió para que la regla de un rango fijado o constante viva en
-  un solo lugar
-- ↩️ **La regresión de `barChart` de v1.10.1 quedó pagada** — esa release
-  listó una fila que iba para el lado equivocado (27 → 38 µs, el precio de
-  medir las etiquetas por ancho visible en lugar de longitud UTF-16) en vez
-  de esconderla. La corrección se queda y el costo se fue:
-  `barChart/3x24-stacked` ahora mide **20 µs**, por debajo de donde estaba
-  antes de la corrección, porque las copias que hacía de su entrada valían
-  más de lo que la medición costó nunca
-- 🔬 **Medido y descartado, anotado en el código** — el unrolling DO16 de
-  zlib para `adler32` da **0.83x**, o sea más lento, porque V8 optimiza mejor
-  el bucle tenso que la forma desenrollada a mano; pasar el mapeador de paleta
-  por `rgbToOklabInto` midió entre 0.91x y 1.24x entre corridas, que es decir
-  que no midió nada
-- 🧪 **4.175 tests** en 47 suites, 100% de statements, functions y lines,
-  `biome ci` sin warnings
+- 📐 **Fase 14: un solver de restricciones** — `createSolver` es Cassowary, el
+  simplex incremental que usa Auto Layout de Apple, y el ítem más difícil del
+  catálogo de algoritmos de este proyecto. Declarás relaciones entre tamaños
+  (`a == b`, `sidebar >= 20`, `left == total × 0.3`) con fuerzas required /
+  strong / medium / weak, y el solver encuentra la asignación que cumple todas
+  las obligatorias y se aparta de las blandas en proporción a cuánto tiran.
+  `edit` + `suggest` hacen de un resize unos pocos pivots en lugar de resolver
+  de nuevo, y `solveSizes` es el atajo de una llamada para una tira de paneles.
+  **Validado contra una búsqueda por fuerza bruta sobre el mismo programa
+  lineal** — 120 sistemas aleatorios, el óptimo real en todos — más el caso
+  canónico del punto medio, el límite de fuerzas fijado en sus dos lados,
+  independencia del orden desde cuatro órdenes de inserción, y 300 sistemas
+  aleatorios verificando que ninguna restricción obligatoria se viole nunca
+- 🐛 **Corregido: `renderFrame` ubicaba en la columna equivocada todo run
+  después de un glifo ancho** — presente desde v1.8.0, no nuevo de acá. La
+  columna de un edit es un índice sobre los caracteres de la fila, y una
+  terminal avanza por lo *ancho que dibuja* un glifo, así que un ideograma CJK
+  o un emoji corría todo lo siguiente una columna. Peor: un run que *cambia* el
+  ancho de un glifo mueve todas las celdas que siguen, que el diff llama
+  iguales porque sus caracteres lo son. Encontrado replayando frames en un VT
+  que avanza por ancho de display: de 17.558 filas con CJK, emoji y ASCII
+  mezclados el renderer viejo erraba **5.113 y el nuevo ninguna**
+- ⚡ **Una lista larga ahora cuesta su ventana, no su largo** — `viewport`
+  decide qué porción está en pantalla en tiempo constante, así que una vista
+  rebana sus datos y dibuja solo eso. Una lista de 10.000 filas en 200 frames
+  pasó de **26.016 ms a 70 ms (371x)**, y el número con ventana casi no se
+  mueve con el largo de la lista, que es justamente el punto. No guarda estado:
+  la ventana se *deriva* del cursor, así que no pueden desincronizarse — el bug
+  que termina teniendo todo offset de scroll guardado. 149.432 casos verifican
+  que el cursor siempre está dentro de la ventana, que un paso scrollea como
+  máximo una fila, y que el margen cede en los extremos en lugar de dejar un
+  hueco
+- ⚡ **Cada frame puede emitir menos bytes, si lo pedís** — `diffRow` cobraba siete bytes planos por
+  mover el cursor; el costo real depende del salto, y después de escribir un run
+  el cursor ya está en esa fila, así que al siguiente se llega con un `CUF`
+  relativo de tres o cuatro. Detrás de `relativeMoves: true`, porque un salto absoluto
+  reafirma la coordenada y corrige cualquier desacuerdo sobre dónde está el
+  cursor, mientras el relativo lo arrastra — y el **default es byte-idéntico a
+  v1.10.2**. Activado: una tabla de 24×8 con todas las celdas desplazadas emite
+  **1.362 → 1.042 bytes (23% menos)**, un dashboard **24% menos**, y una lista
+  cuyo cursor baja una fila **0%**, porque el primer salto de una fila es
+  absoluto igual. Verificado replayando los escapes en un VT y comparando
+  19.224 filas celda por celda en los dos modos
+- 🖥️ **La app sigue a la terminal** — `createApp` tomaba su tamaño una vez y lo
+  conservaba, así que un resize dejaba un frame que ya no entraba. Ahora escucha
+  en el *stream de salida* y no en `process.stdout`, que es lo que permite que un
+  test lo maneje, y repinta completo en lugar de diffear contra un frame que el
+  reflow invalidó. Una dimensión fijada queda fijada: eso fue una decisión
+- ⚡ **Myers sobre dos registros: `fuzzyDistance` hasta 8,37x** — un patrón de 33
+  caracteres se caía por un acantilado a la tabla O(m·n). La recurrencia es
+  bitwise salvo una suma, y el acarreo es lo único que la palabra baja tiene que
+  decirle a la alta. 33 caracteres **16 → 3,6 µs**, 64 caracteres **36 → 4,4 µs**,
+  y el costo deja de seguir al largo del patrón. **`fuzzySearch` no cambia
+  (0,99x)** — su costo es el prefiltro, no la comparación, y eso va a la vista en
+  lugar de escondido. 7.589 comparaciones contra un DP plano coinciden exactamente
+- 🧩 **Fase 13: cuatro de sus cinco ítems abiertos** — un plugin es un objeto
+  plano que exporta un paquete, así que aportar dos temas no requiere depender de
+  ansimax. `createRegistry` le da a temas, fuentes y animaciones un único almacén
+  validado y con namespaces en vez de tres casi-copias, con los aportes en
+  `scope/nombre` para que dos paquetes que traen un tema `dracula` no puedan
+  quedarse con el lugar del otro; `applyPlugin` valida todo antes de registrar
+  nada y devuelve un `remove()` que saca exactamente lo que puso;
+  `registerCapabilityProvider` enchufa un detector delante de
+  `detectCapabilities`, con `withCapabilities` forzando un perfil para un test;
+  `streamRenderer` y `stringRenderer` le dan nombre a la salida como parámetro, y
+  el segundo convierte un renderizado en un valor para verificar o snapshotear
+- 🐛 **Corregido: la Fase 14 estaba descrita como un solver Cassowary** en tres
+  entradas del changelog y en el código. Esa palabra no aparece en ningún lugar
+  del roadmap — la Fase 14 es la capa de reactividad, que salió en v1.10.2, y
+  cuatro de sus ocho ítems estaban completos pero anotados como cero. Corregido y
+  marcado
+- 🐛 **Corregido: una ventana de altura cero decía estar al fondo** de una lista
+  con filas. Lo encontró el barrido de invariantes, no la lectura del código
+- 🧹 **Eliminado** — `_distanceWith` en `fuzzy`, que quedó sin nada que hacer al
+  sacar la elección del algoritmo del bucle de búsqueda, y un caso `gap === 0`
+  inalcanzable en `diffRowCost`
+- 📄 **El README mide 31 KB en lugar de 153 KB** — GitHub difiere a un fetch del
+  cliente un README de ese tamaño, así que una IA o cualquier lector sin
+  JavaScript recibía un placeholder `Loading`, y npm lo truncaba a 64 KB a mitad
+  de una frase. El showcase, el roadmap y las notas por release se mudaron a
+  `docs/`, bilingües, sin perder nada
+- 🧪 **4.293 tests** en 49 suites, 100% de statements, functions y lines, `biome
+  ci` sin warnings
 
 ## 🤝 Contribuir
 

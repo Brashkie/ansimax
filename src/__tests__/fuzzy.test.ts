@@ -306,3 +306,127 @@ describe('fuzzySearch character prefilter (v1.10.0)', () => {
     expect(fuzzySearch('REACT', diverse, { caseSensitive: true, maxErrors: 0 })).toEqual([]);
   });
 });
+
+// ─────────────────────────────────────────────
+//  v1.10.3 — two registers, 33 to 64 characters.
+//
+//  The three implementations are the same recurrence, so what matters is that
+//  they agree. These check the answer against a plain DP written out here,
+//  and concentrate on the two word boundaries and on the first and last
+//  pattern positions, where the carry and the high-bit test live.
+// ─────────────────────────────────────────────
+
+describe('fuzzyDistance — the 64-bit register (v1.10.3)', () => {
+  /** End-free edit distance by plain DP. No bit tricks, so nothing shared. */
+  const reference = (pattern: string, text: string): number => {
+    const m = pattern.length;
+    const n = text.length;
+    if (m === 0) return 0;
+    if (n === 0) return m;
+    let prev = Array.from({ length: m + 1 }, (_, i) => i);
+    let best = m;
+    for (let j = 1; j <= n; j++) {
+      const curr = new Array<number>(m + 1);
+      curr[0] = 0;
+      for (let i = 1; i <= m; i++) {
+        const cost = pattern[i - 1] === text[j - 1] ? 0 : 1;
+        curr[i] = Math.min(
+          (prev[i] as number) + 1,
+          (curr[i - 1] as number) + 1,
+          (prev[i - 1] as number) + cost,
+        );
+      }
+      if ((curr[m] as number) < best) best = curr[m] as number;
+      prev = curr;
+    }
+    return best;
+  };
+
+  const base = 'abcdefghij'.repeat(8);
+
+  it('finds a pattern longer than one register exactly', () => {
+    for (const m of [33, 40, 48, 63, 64]) {
+      const pattern = base.slice(0, m);
+      expect(fuzzyDistance(pattern, `xxx${pattern}yyy`)).toBe(0);
+      expect(fuzzyDistance(pattern, pattern)).toBe(0);
+    }
+  });
+
+  it('counts one error at the first pattern position', () => {
+    // Bit 0 of the low word: the far end from the high-bit test.
+    for (const m of [33, 48, 64]) {
+      const pattern = `Z${base.slice(1, m)}`;
+      expect(fuzzyDistance(pattern, base.slice(0, m))).toBe(1);
+    }
+  });
+
+  it('counts one error at the last pattern position', () => {
+    // The high bit, which is what drives the running score.
+    for (const m of [33, 48, 64]) {
+      const pattern = `${base.slice(0, m - 1)}Z`;
+      expect(fuzzyDistance(pattern, base.slice(0, m))).toBe(1);
+    }
+  });
+
+  it('carries across the word boundary', () => {
+    // A pattern whose 32nd and 33rd characters straddle the boundary, with
+    // the error placed on each side of it in turn.
+    const pattern = base.slice(0, 40);
+    for (const at of [30, 31, 32, 33, 34]) {
+      const text = `${pattern.slice(0, at)}Z${pattern.slice(at + 1)}`;
+      expect(fuzzyDistance(pattern, text)).toBe(reference(pattern, text));
+    }
+  });
+
+  it('agrees with a plain DP on every length across both boundaries', () => {
+    let seed = 777;
+    const rnd = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    const alphabet = 'abcde';
+    const pick = (len: number): string => Array.from(
+      { length: len }, () => alphabet[rnd(alphabet.length)] as string,
+    ).join('');
+
+    let checked = 0;
+    for (let m = 28; m <= 68; m++) {
+      for (let trial = 0; trial < 6; trial++) {
+        const pattern = pick(m);
+        const text = pick(1 + rnd(70));
+        expect(fuzzyDistance(pattern, text)).toBe(reference(pattern, text));
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(200);
+  });
+
+  it('handles a long pattern outside the BMP range of the table', () => {
+    // Codes from 128 up take the Map path, which now has two of them.
+    const pattern = '日本語テキストあいうえおかきくけこさしすせそたちつてとなにぬねのはひ'.slice(0, 34);
+    expect(pattern.length).toBe(34);
+    expect(fuzzyDistance(pattern, pattern)).toBe(0);
+    expect(fuzzyDistance(pattern, `ab${pattern}cd`)).toBe(0);
+    const changed = `${pattern.slice(0, -1)}猫`;
+    expect(fuzzyDistance(pattern, changed)).toBe(1);
+    expect(fuzzyDistance(pattern, 'q'.repeat(50))).toBe(34);
+  });
+
+  it('still falls back to the table past 64 characters', () => {
+    const pattern = base.slice(0, 70);
+    expect(fuzzyDistance(pattern, pattern)).toBe(0);
+    expect(fuzzyDistance(pattern, base.slice(0, 69))).toBe(1);
+    expect(fuzzyDistance(pattern, '')).toBe(70);
+  });
+
+  it('matches through the batch path too, where the table is hoisted', () => {
+    // fuzzySearch builds the bitmask once and reuses it; a 40-character
+    // pattern must take the same route there as it does on its own.
+    const pattern = base.slice(0, 40);
+    const pool = [pattern, `xx${pattern}`, `${pattern.slice(0, 39)}Z`, 'nothing alike'];
+    const hits = fuzzySearch(pattern, pool, { maxErrors: 1 });
+    expect(hits.map((h) => h.value)).toEqual([pattern, `xx${pattern}`, `${pattern.slice(0, 39)}Z`]);
+    expect(hits[0]?.distance).toBe(0);
+    expect(hits[2]?.distance).toBe(1);
+  });
+});

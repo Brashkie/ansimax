@@ -86,6 +86,19 @@ export interface AppOptions {
   /** Leave the last frame on screen instead of erasing it. Default `false`. */
   keep?: boolean;
   /**
+   * Follow the terminal when it is resized. Default `true`.
+   *
+   * Only has an effect on the dimensions the caller did *not* pin: a `width`
+   * given explicitly stays that width, because the caller said so. When the
+   * size does change, the frame is repainted whole rather than diffed — a
+   * resize reflows and scrolls what is already on screen, so the previous
+   * frame stops being a description of it and makes a useless baseline.
+   *
+   * The listener goes on the output stream, not on `process.stdout`, so an
+   * injected stream can drive it and a test can emit `'resize'` by hand.
+   */
+  resize?: boolean;
+  /**
    * With no TTY, draw one frame and resolve {@link App.done} rather than wait.
    * Default `true`.
    *
@@ -119,6 +132,13 @@ export interface App<T = void> {
   focusPrevious(): void;
   /** The last frame, as lines. For tests, and for a screenshot. */
   frame(): string[];
+  /**
+   * The size the views are currently being laid out at.
+   *
+   * Follows the terminal unless the caller pinned a dimension or turned
+   * {@link AppOptions.resize} off.
+   */
+  size(): { width: number; height: number };
 }
 
 const DEFAULT_WIDTH = 80;
@@ -172,8 +192,8 @@ const dimension = (
 export const createApp = <T = void>(opts: AppOptions): App<T> => {
   const input = (opts.input ?? (process.stdin as unknown as AppInput));
   const output = (opts.output ?? (process.stdout as unknown as AppOutput));
-  const width = dimension(opts.width, output.columns, DEFAULT_WIDTH);
-  const height = dimension(opts.height, output.rows, DEFAULT_HEIGHT);
+  let width = dimension(opts.width, output.columns, DEFAULT_WIDTH);
+  let height = dimension(opts.height, output.rows, DEFAULT_HEIGHT);
   const tabFocus = opts.tabFocus !== false;
   const exitOnCtrlC = opts.exitOnCtrlC !== false;
   const wantsMouse = opts.mouse === true;
@@ -190,6 +210,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   let settled = false;
   let stopRender: Dispose | null = null;
   let listener: ((...args: unknown[]) => void) | null = null;
+  let resizeListener: (() => void) | null = null;
   const mountTeardowns: Dispose[] = [];
   // Assigned by the executor below, which `new Promise` runs synchronously —
   // so this is assigned before anything can reach it, and a placeholder
@@ -248,6 +269,17 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (listener) {
       input.removeListener('data', listener);
       listener = null;
+    }
+    if (resizeListener) {
+      const stream = output as unknown as {
+        removeListener?: (event: string, fn: () => void) => void;
+      };
+      try {
+        stream.removeListener?.('resize', resizeListener);
+      } catch {
+        /* a stream that will not give the listener back is not worth failing over */
+      }
+      resizeListener = null;
     }
     for (const fn of mountTeardowns.splice(0)) {
       try {
@@ -415,6 +447,40 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   // write to something nothing draws schedules none.
   stopRender = effect(draw);
 
+  // Follow the terminal's size. Only the dimensions the caller left to the
+  // stream are allowed to move; one given explicitly was a decision.
+  const followsWidth = !(Number.isFinite(opts.width) && (opts.width as number) > 0);
+  const followsHeight = !(Number.isFinite(opts.height) && (opts.height as number) > 0);
+  if (opts.resize !== false && !snapshot && (followsWidth || followsHeight)) {
+    const stream = output as unknown as {
+      on?: (event: string, fn: () => void) => void;
+    };
+    if (typeof stream.on === 'function') {
+      resizeListener = (): void => {
+        if (settled) return;
+        const nextWidth = followsWidth
+          ? dimension(undefined, output.columns, DEFAULT_WIDTH) : width;
+        const nextHeight = followsHeight
+          ? dimension(undefined, output.rows, DEFAULT_HEIGHT) : height;
+        if (nextWidth === width && nextHeight === height) return;
+        width = nextWidth;
+        height = nextHeight;
+        // The screen has reflowed, so the previous frame no longer describes
+        // it: erase and repaint whole rather than diff against a lie. A shrunk
+        // terminal would otherwise keep whatever rows fell off the bottom.
+        emit('\x1b[2J');
+        previous = [];
+        draw();
+      };
+      try {
+        stream.on('resize', resizeListener);
+      } catch {
+        /* a stream that refuses listeners simply does not follow resizes */
+        resizeListener = null;
+      }
+    }
+  }
+
   if (input.isTTY === true) {
     try {
       input.setRawMode?.(true);
@@ -457,6 +523,9 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     focusPrevious,
     frame(): string[] {
       return [...previous];
+    },
+    size(): { width: number; height: number } {
+      return { width, height };
     },
   };
 };

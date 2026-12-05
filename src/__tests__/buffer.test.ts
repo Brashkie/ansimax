@@ -98,11 +98,80 @@ describe('renderFrame (v1.8.0)', () => {
   });
 
   it('respects moveCost when merging runs on a row', () => {
-    // Two 1-char changes 3 apart: merged at the default moveCost (7).
+    // Two 1-char changes 3 apart: merged, because crossing three unchanged
+    // cells with an absolute move costs more than overwriting them.
     expect(renderFrame(['aXbcdY'], ['a_bcd_'])).toBe('\x1b[1;2H_bcd_');
-    // At moveCost 0 they stay separate (two cursor moves).
+    // At moveCost 0 they stay separate — two runs, two moves.
     const sep = renderFrame(['aXbcdY'], ['a_bcd_'], { moveCost: 0 });
     expect(sep).toBe('\x1b[1;2H_\x1b[1;6H_');
+  });
+
+  it('positions every run absolutely by default', () => {
+    // The default restates the coordinate for each run. It costs a few bytes
+    // more than a relative move and is self-correcting, which is the trade
+    // this makes unless told otherwise.
+    expect(renderFrame(['aXb'], ['_X_'], { moveCost: 0 }))
+      .toBe('\x1b[1;1H_\x1b[1;3H_');
+  });
+
+  it('crosses a gap with a relative move when asked to', () => {
+    const relative = renderFrame(
+      [`a${'.'.repeat(40)}b`], [`_${'.'.repeat(40)}_`],
+      { moveCost: 0, relativeMoves: true },
+    );
+    expect(relative).toBe('\x1b[1;1H_\x1b[40C_');
+    expect(relative.length).toBeLessThan(
+      renderFrame([`a${'.'.repeat(40)}b`], [`_${'.'.repeat(40)}_`], { moveCost: 0 }).length,
+    );
+  });
+
+  it('uses the parameterless CUF for a gap of exactly one column', () => {
+    // `ESC [ C` means one column and saves the byte `ESC [ 1 C` would spend.
+    expect(renderFrame(['aXb'], ['_X_'], { moveCost: 0, relativeMoves: true }))
+      .toBe('\x1b[1;1H_\x1b[C_');
+  });
+
+  it('falls back to an absolute move when the gap runs backwards', () => {
+    // Rows are diffed left to right so this cannot arise from `diffRow`, but
+    // the guard is what keeps the relative move honest.
+    expect(renderFrame(['ab'], ['cd'], { moveCost: 0, relativeMoves: true }))
+      .toBe('\x1b[1;1Hcd');
+  });
+
+  it('merges by the cost of the move it is going to emit', () => {
+    // Absolute: a five-column gap is cheaper to overwrite than to jump.
+    expect(renderFrame(['aXXXXXb'], ['_XXXXX_'])).toBe('\x1b[1;1H_XXXXX_');
+    // Relative: the same gap is now worth jumping, and the runs stay apart.
+    expect(renderFrame(['aXXXXXb'], ['_XXXXX_'], { relativeMoves: true }))
+      .toBe('\x1b[1;1H_\x1b[5C_');
+    // A four-column gap is a tie even relatively, and a tie goes to
+    // overwriting — the same bytes, one escape sequence fewer.
+    expect(renderFrame(['aXXXXb'], ['_XXXX_'], { relativeMoves: true }))
+      .toBe('\x1b[1;1H_XXXX_');
+  });
+
+  it('places a run by display width, not by character index', () => {
+    // A wide glyph occupies two columns, so the run after it is two columns
+    // further along than its index says. Getting this wrong put every run
+    // after a CJK character or an emoji in the wrong place (v1.10.3).
+    expect(renderFrame([`A日${'.'.repeat(8)}B`], [`_日${'.'.repeat(8)}_`]))
+      .toBe('\x1b[1;1H_\x1b[1;12H_');
+    expect(renderFrame([`A🎉${'.'.repeat(8)}B`], [`_🎉${'.'.repeat(8)}_`]))
+      .toBe('\x1b[1;1H_\x1b[1;12H_');
+  });
+
+  it('rewrites the rest of a row when a glyph changes width', () => {
+    // 'b' is one column and '本' is two, so everything after it has moved —
+    // the diff calls those cells unchanged because their characters are, but
+    // they are no longer in the columns they were.
+    expect(renderFrame(['ab.cd'], ['a本.cd'])).toBe('\x1b[1;2H本.cd');
+    // and the other way round
+    expect(renderFrame(['a本.cd'], ['ab.cd'])).toBe('\x1b[1;2Hb.cd');
+  });
+
+  it('leaves a row alone when the widths line up', () => {
+    // Two wide glyphs swapped: same columns, so only the one cell is written.
+    expect(renderFrame(['a本.cd'], ['a語.cd'])).toBe('\x1b[1;2H語');
   });
 });
 

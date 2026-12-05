@@ -17,9 +17,35 @@
 
 import { diffRow } from '../diff/index.js';
 import type { DiffRowOptions } from '../diff/index.js';
+import { charWidth } from '../utils/helpers.js';
 
 /** Move the cursor to 1-based (row, col). Rows/cols are 0-based in the API. */
 const cursorTo = (row: number, col: number): string => `\x1b[${row + 1};${col + 1}H`;
+
+/**
+ * Move the cursor `gap` columns right, in as few bytes as that takes.
+ *
+ * `CUF` with no parameter means one column, which saves a byte on the most
+ * common gap of all.
+ */
+const cursorRight = (gap: number): string => (gap === 1 ? '\x1b[C' : `\x1b[${gap}C`);
+
+/**
+ * Display width of a string, in terminal columns.
+ *
+ * The difference between this and its length is the whole reason a cursor
+ * lands where it should. `diffRow` works in code points — one array slot per
+ * character, which is the right model for *comparing* two rows — but a
+ * terminal advances by how wide a glyph draws: a CJK ideograph or an emoji
+ * takes two columns, a combining mark takes none. Converting an index into a
+ * column is therefore a measurement, not a cast, and treating it as a cast
+ * put every run after a wide glyph in the wrong place (fixed in v1.10.3).
+ */
+const displayWidth = (text: string): number => {
+  let width = 0;
+  for (const ch of text) width += charWidth(ch);
+  return width;
+};
 
 /**
  * Upper bound on the cells one {@link createScreenBuffer} may allocate.
@@ -38,6 +64,26 @@ export interface RenderFrameOptions extends DiffRowOptions {
   originRow?: number;
   /** 0-based screen column of each row's first cell. Default `0`. */
   originCol?: number;
+  /**
+   * Reach a later run on the same row with a relative move (`CUF`) when that
+   * is shorter than restating the position. Default `false`.
+   *
+   * Worth it for a dense frame over a slow link — a 24×8 table where every
+   * cell shifted emits 23% fewer bytes — and worth nothing on a frame where
+   * one run changed, since a row's first move is absolute either way.
+   *
+   * Off by default because an absolute move re-states the coordinate: if what
+   * this believes about the cursor ever disagrees with where the terminal put
+   * it, a `CUP` corrects at the next run while a `CUF` carries the error
+   * forward. The column arithmetic accounts for glyph width, so the two agree
+   * on every row ansimax composes — but a row the caller assembled by hand,
+   * holding an escape sequence this does not model or a character whose width
+   * the terminal judges differently, is exactly the case where being
+   * self-correcting is worth four bytes a run.
+   *
+   * @since 1.10.3
+   */
+  relativeMoves?: boolean;
 }
 
 /**
@@ -68,15 +114,71 @@ export const renderFrame = (
 ): string => {
   const originRow = Number.isFinite(opts.originRow) ? (opts.originRow as number) : 0;
   const originCol = Number.isFinite(opts.originCol) ? (opts.originCol as number) : 0;
-  const diffOpts: DiffRowOptions = { moveCost: opts.moveCost };
+  const relativeMoves = opts.relativeMoves === true;
+  // The merge threshold has to agree with the move that will be emitted, or
+  // the runs are cut for a cost nobody is going to pay.
+  const diffOpts: DiffRowOptions = { moveCost: opts.moveCost, relativeMoves };
 
   let out = '';
   for (let r = 0; r < next.length; r++) {
     const before = prev[r] ?? '';
     const after = next[r] as string;
     if (before === after) continue;
+
+    const cells = [...after];
+    // An edit's `col` is an index into the row's characters; the terminal
+    // column it corresponds to is the display width of everything before it.
+    // The two are the same number only while every glyph is one column wide,
+    // and walking the row once in edit order turns the conversion into a
+    // running sum rather than a measurement per edit.
+    let scanned = 0;      // characters measured so far
+    let column = 0;       // their display width
+    // Where the cursor sits within this row, or -1 before the first run of it
+    // (it is wherever the previous row left it, which is not worth tracking
+    // across rows: a row change needs an absolute move anyway).
+    let at = -1;
+
+    const was = [...before];
     for (const edit of diffRow(before, after, diffOpts)) {
-      out += cursorTo(originRow + r, originCol + edit.col) + edit.text;
+      while (scanned < edit.col) {
+        column += charWidth(cells[scanned] as string);
+        scanned++;
+      }
+      const col = originCol + column;
+
+      // If this run's glyphs are not as wide as the ones they replace, every
+      // cell after it on this row has moved — the diff called them unchanged
+      // because their characters are, but they are no longer in the columns
+      // they were. So the row is rewritten from here to its end, once, and
+      // the remaining edits are already covered by it.
+      const length = [...edit.text].length;
+      let before_w = 0;
+      for (let i = edit.col; i < edit.col + length; i++) {
+        before_w += charWidth(was[i] ?? '');
+      }
+      if (before_w !== displayWidth(edit.text)) {
+        out += cursorTo(originRow + r, col) + cells.slice(edit.col).join('');
+        at = -1;
+        break;
+      }
+      const absolute = cursorTo(originRow + r, col);
+      if (relativeMoves && at >= 0 && col >= at) {
+        // Opt-in, and deliberately not the default. A relative move is
+        // cheaper — four bytes for a two-digit gap against up to ten for the
+        // CUP — but an absolute one re-states the coordinate, so any
+        // disagreement between what this believes about the cursor and where
+        // the terminal actually put it is corrected at the next run instead
+        // of carried forward. That trade is only worth taking knowingly: on a
+        // frame where one run changed it saves nothing at all, because the
+        // first move of a row has to be absolute either way.
+        const gap = col - at;
+        const relative = gap === 0 ? '' : cursorRight(gap);
+        out += relative.length <= absolute.length ? relative : absolute;
+      } else {
+        out += absolute;
+      }
+      out += edit.text;
+      at = col + displayWidth(edit.text);
     }
   }
   return out;
