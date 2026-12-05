@@ -661,3 +661,131 @@ describe('composePlots — grids that wrap', () => {
       .toBe('a  b');  // the default gap is 2
   });
 });
+
+// ─────────────────────────────────────────────
+//  v1.10.2 — measuring in place.
+//
+//  Four charts used to flatten, filter or copy their input into fresh arrays
+//  before finding its range. They now scan it where it is, which means the
+//  skip rules for a hole or a malformed point are written out in each loop
+//  rather than handed to `filter`. These cases drive those skips.
+// ─────────────────────────────────────────────
+
+describe('charts — holes and malformed input while measuring (v1.10.2)', () => {
+  it('leaves a non-finite value out of a grouped bar chart’s range', () => {
+    // The 100 must not take part in the scale, so the finite bars keep the
+    // proportions they would have had on their own.
+    const withHole = barChart([{ values: [2, Number.NaN, 4] }], { height: 4 });
+    const without = barChart([{ values: [2, 4] }], { height: 4 });
+    expect(withHole.split('\n')).toHaveLength(4);
+    // the tallest finite bar reaches the top row in both
+    expect(stripAnsi(withHole.split('\n')[0] as string)).toContain('█');
+    expect(stripAnsi(without.split('\n')[0] as string)).toContain('█');
+    // the hole keeps its slot — the bars either side of it stay where the
+    // data puts them — and draws nothing in it
+    expect(stripAnsi(withHole.split('\n')[3] as string)).toBe('█   █');
+  });
+
+  it('ignores Infinity in a grouped series', () => {
+    const chart = barChart(
+      [{ values: [1, Number.POSITIVE_INFINITY, 3, Number.NEGATIVE_INFINITY] }],
+      { height: 3 },
+    );
+    expect(chart.split('\n')).toHaveLength(3);
+    expect(stripAnsi(chart.split('\n')[0] as string)).toMatch(/█/);
+  });
+
+  it('scales a bar chart whose every value is a hole', () => {
+    const chart = barChart([{ values: [Number.NaN, Number.NaN] }], { height: 3 });
+    expect(chart.split('\n')).toHaveLength(3);
+    expect(stripAnsi(chart).trim()).toBe('');
+  });
+
+  it('leaves a hole out of a heatmap’s range and draws it blank', () => {
+    const chart = heatmap([[0, Number.NaN, 10]], { cellWidth: 1 });
+    const [line] = chart.split('\n');
+    expect(line).toHaveLength(3);
+    expect((line as string)[1]).toBe(' ');
+    // the two finite cells still span the whole ramp
+    expect((line as string)[0]).not.toBe((line as string)[2]);
+  });
+
+  it('renders a heatmap of nothing but holes', () => {
+    const chart = heatmap([[Number.NaN, Number.NaN], [Number.NaN, Number.NaN]], { cellWidth: 2 });
+    expect(chart.split('\n')).toEqual(['    ', '    ']);
+  });
+
+  it('honours pinned bounds on an all-holes heatmap', () => {
+    const chart = heatmap([[Number.NaN]], { cellWidth: 1, min: 0, max: 10 });
+    expect(chart).toBe(' ');
+  });
+
+  it('skips a row that is not an array', () => {
+    const chart = heatmap(
+      [[1, 2], 'nope' as unknown as number[], [3, 4]], { cellWidth: 1 },
+    );
+    // 1,2,3,4 over the four-step ramp; the skipped row is blank and takes
+    // no part in the range
+    expect(chart.split('\n')).toEqual(['░▒', '  ', '▓█']);
+  });
+
+  it('drops a malformed point from a braille scatter plot', () => {
+    const points = [
+      { x: 0, y: 0 },
+      { x: Number.NaN, y: 5 },
+      { x: 5, y: Number.NaN },
+      null as unknown as { x: number; y: number },
+      42 as unknown as { x: number; y: number },
+      { x: 10, y: 10 },
+    ];
+    const chart = scatterPlot(points, { width: 6, height: 3 });
+    const clean = scatterPlot([{ x: 0, y: 0 }, { x: 10, y: 10 }], { width: 6, height: 3 });
+    expect(chart).toBe(clean);
+  });
+
+  it('drops a malformed point from a marker scatter plot', () => {
+    const points = [
+      [0, 0],
+      [Number.NaN, 1],
+      [1, Number.POSITIVE_INFINITY],
+      [10, 10],
+    ] as unknown as readonly (readonly [number, number])[];
+    const chart = scatterPlot(points, { width: 6, height: 3, marker: '*' });
+    expect(chart.split('\n')).toHaveLength(3);
+    expect((chart.match(/\*/g) ?? []).length).toBe(2);
+  });
+
+  it('renders an empty plot when every point is malformed', () => {
+    const chart = scatterPlot(
+      [{ x: Number.NaN, y: 1 }, null as unknown as { x: number; y: number }],
+      { width: 4, height: 2 },
+    );
+    expect(chart).toBe('    \n    ');
+  });
+});
+
+describe('charts — the caller’s data is not touched (v1.10.2)', () => {
+  it('never writes to the array or the series it was handed', () => {
+    // These used to be deep-copied on entry. Reading them in place is only
+    // safe if nothing downstream writes, so this pins that.
+    const values = [3, 1, 2];
+    const frozen = Object.freeze([4, 5, 6]) as readonly number[];
+    const series = [{ name: 's', values: [7, 8, 9] }];
+
+    expect(() => barChart(values, { mode: 'stacked', height: 4 })).not.toThrow();
+    expect(() => barChart(frozen as number[], { height: 4 })).not.toThrow();
+    expect(() => barChart(series, { height: 4, labels: ['a', 'b', 'c'] })).not.toThrow();
+    expect(() => areaChart(frozen as number[], { width: 5, height: 3 })).not.toThrow();
+
+    expect(values).toEqual([3, 1, 2]);
+    expect(series).toEqual([{ name: 's', values: [7, 8, 9] }]);
+  });
+
+  it('accepts a series with no values array at all', () => {
+    const chart = barChart(
+      [{ name: 'empty' } as unknown as { values: number[] }, { name: 'real', values: [1, 2] }],
+      { height: 3 },
+    );
+    expect(chart.split('\n').length).toBeGreaterThanOrEqual(3);
+  });
+});

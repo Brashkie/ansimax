@@ -12,7 +12,7 @@ _Colores • Gradientes • Animaciones • ASCII Art • Pixel Art • Árboles
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
 [![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4023%20passing-brightgreen.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/tests-4175%20passing-brightgreen.svg?style=flat-square)](#testing)
 [![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
 [![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
 [![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
@@ -117,7 +117,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.023 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.175 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -194,6 +194,7 @@ console.log(themes.primary('primary de cyberpunk'));
 - 🎨 **Temas** — 8 built-in (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset). Aislamiento por instancia, listeners `onChange`, helpers `bg*`
 - ⚙️ **Configure** — Config centralizada con subscribers, updates batched, overrides temporales con `withConfig()`, modo strict
 - 🧾 **Prompts** — Texto (autocomplete fuzzy + historial), password (medidor de fortaleza), número, confirm, calendario, picker de archivos, formularios multi-campo y wizards con back/forward. La I/O se inyecta y Ctrl+C nunca mata el proceso
+- 🧬 **Framework TUI** — `createApp`: un árbol de componentes reactivo. `signal` / `computed` / `effect` descubren sus dependencias observando las lecturas, así que una escritura redibuja exactamente lo que debe; un árbol de nodos con un rectángulo cada uno da el orden de foco con Tab y el hit-testing del mouse. La I/O se inyecta y nunca llama `process.exit`
 - 🛠️ **Utils** — Primitivas ANSI, control del cursor, hyperlinks de terminal (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
 
 ---
@@ -985,6 +986,94 @@ const answers = await wizardPrompt([
 
 ---
 
+### Framework TUI (v1.10.2 — Fase 9 completa)
+
+Un árbol de componentes reactivo sobre todo lo anterior. El estado son
+`signal` / `computed` / `effect`, que descubren de qué dependen observando las
+lecturas — así que las dependencias del frame son lo que leen las vistas, una
+escritura programa exactamente un redibujado, y una escritura a algo que nadie
+dibuja no programa ninguno. Cada redibujado pasa por `renderFrame`, así que un
+frame que cambió una fila emite una fila.
+
+Las mismas dos reglas que los prompts: **la librería nunca llama
+`process.exit()`** — Ctrl+C resuelve `app.done` — y **la I/O se inyecta**, que
+es por lo que una app se puede manejar con un stdin falso y verificar como
+string.
+
+```js
+import { createApp, signal, computed } from 'ansimax';
+
+const steps = ['build', 'test', 'publish'];
+const picked = signal(0);
+const log = signal([]);
+const status = computed(() => `${log.get().length}/${steps.length} done`);
+
+const app = createApp({
+  width: 34,
+  height: 9,
+  root: {
+    layout: 'rows',
+    gap: 1,
+    children: [
+      { view: () => `ansimax  ${status.get()}` },
+      {
+        id: 'steps',
+        focusable: true,
+        view: ({ focused }) => steps.map((step, i) => {
+          const cursor = i === picked.get() ? (focused ? '▸' : '·') : ' ';
+          const done = log.get().includes(step) ? '✓' : ' ';
+          return `${cursor} ${done} ${step}`;
+        }),
+        keys: {
+          up: () => { picked.update((n) => Math.max(0, n - 1)); return true; },
+          down: () => { picked.update((n) => Math.min(steps.length - 1, n + 1)); return true; },
+          enter: () => { log.update((l) => [...l, steps[picked.peek()]]); return true; },
+        },
+        // El árbol registra un rectángulo por nodo, que es lo que hace esto
+        // posible: la fila es la de este nodo, no la de la pantalla.
+        onMouse: (ev) => { if (ev.action === 'down') { picked.set(ev.localY); return true; } },
+      },
+      { view: () => 'enter runs · q quits' },
+    ],
+  },
+  keys: { q: () => app.stop(log.peek()) },
+  mouse: true,
+});
+
+console.log(await app.done);
+```
+
+```text
+ansimax  0/3 done                 después de ↓ y dos Enter:
+                                  ansimax  2/3 done
+▸   build                 →
+    test                            ✓ build
+    publish                       ▸ ✓ test
+                                      publish
+enter runs · q quits
+                                  enter runs · q quits
+```
+
+El foco se mueve con Tab y Shift+Tab, con wrap; una tecla que el nodo con foco
+no maneja sube a sus ancestros, así que un contenedor puede quedarse con las
+flechas mientras sus hijos se quedan con Enter sin que ninguno sepa del otro.
+`app.frame()` devuelve el último frame como líneas — para un test, o una
+captura.
+
+| | |
+|---|---|
+| `signal(v, { equals })` | estado escribible; `get` suscribe, `peek` no |
+| `computed(fn, { equals })` | derivación cacheada, sin glitches, perezosa |
+| `effect(fn)` | corre ahora y en cada cambio; devuelve su disposer |
+| `onCleanup(fn)` | teardown para la corrida actual del effect |
+| `batch(fn)` / `flushEffects()` | aplicar escrituras como una / vaciar la cola ya |
+| `untrack(fn)` | leer sin suscribirse |
+| `createApp(opts)` | montar un árbol: `done`, `stop`, `redraw`, `focus`, `frame` |
+| `layoutTree(root, size, id)` | las líneas más un rectángulo por nodo |
+| `nodeAt(nodes, x, y)` | el nodo más profundo bajo un punto |
+
+---
+
 ## 📖 Documentación
 
 La carpeta [`docs/`](./docs) contiene ejemplos completos para cada módulo:
@@ -1282,7 +1371,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Detección de hyperlinks** — `supportsHyperlinks()` reporta soporte de enlaces clicables OSC 8 (iTerm2, WezTerm, VS Code, kitty, VTE ≥ 0.50, Windows Terminal); solo env (v1.9.1)
 - [x] **Detección de métricas de fuente** — relación de aspecto de celda (`cellAspectRatio`, `aspectScale`) para layouts sub-celda pixel-accurate; sobreescribible, por defecto el casi-universal 0.5 (v1.7.1)
 
-### 🟡 Fase 9 — Renderizado avanzado
+### ✅ Fase 9 — Renderizado avanzado
 - [x] Canvas dirty-rectangle (solo redibujar píxeles cambiados)
 - [x] Cachés LRU acotadas (escape sequences, render cache, ANSI cache)
 - [x] Timing con corrección de drift (animaciones permanecen pegadas al reloj)
@@ -1293,7 +1382,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Abstracción de eventos de teclado** — `parseKey` normaliza flechas, modificadores (Ctrl/Alt/Shift), teclas de función/navegación y códigos Ctrl-letra en `{ name, ctrl, meta, shift }` (v1.9.0); **`matchKey`** compara un evento contra un atajo tipo `'ctrl+c'` / `'shift+tab'` (v1.9.1)
 - [x] **Decodificación de chunks multi-secuencia** — `splitSequences` tokeniza un chunk crudo de stdin sin pérdida (los reportes de mouse y los code points astrales quedan enteros); `parseKeys` decodifica todas las teclas que contiene (v1.9.3)
 - [x] **Dispatcher de atajos** — `createKeymap()` asocia atajos a handlers, con dedup canónico y match exacto de modificadores; `handle` devuelve `false` para que las teclas no mapeadas pasen como texto (v1.9.3)
-- [ ] **Framework TUI completo** (componentes reactivos — equivalente a Textual para Node)
+- [x] **Framework TUI completo** — `createApp`: un árbol de componentes reactivo sobre las piezas de arriba. `signal` / `computed` / `effect` rastrean dependencias observando las lecturas, así que las dependencias del frame son lo que leen las vistas y una escritura programa exactamente un redibujado — una derivación cuyo resultado no cambió detiene la propagación. `layoutTree` acomoda los nodos en filas o columnas y registra un rectángulo por nodo, que es lo que hace posible el orden de foco con Tab y el hit-testing del mouse; cada redibujado pasa por `renderFrame`, así que un frame que cambió una fila emite una fila. El I/O se inyecta y la librería nunca llama `process.exit` (v1.10.2)
 
 ### ✅ Fase 10 — Charts de terminal
 - [x] Barras (horizontal + vertical, agrupadas, apiladas) — **`barChart`**: vertical/horizontal × agrupadas/apiladas, precisión sub-celda con octavos de bloque, etiquetas centradas y leyenda; las series apiladas se sombrean `█▓▒░` para leerse sin color (v1.10.0)
@@ -1397,21 +1486,21 @@ hay motor que consuma AXB, así que deliberadamente no se apresura).
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 4.023 tests
+npm test              # Correr los 4.175 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.10.0):
+Cobertura (a v1.10.2):
 
 | Métrica | Score |
 |---|:-:|
-| **Statements** | ~98% |
-| **Branches** | ~95% |
-| **Functions** | ~99% |
-| **Lines** | ~99% |
-| **Tests totales** | **4.023** |
-| **Test suites** | 44 |
+| **Statements** | 100% |
+| **Branches** | ~97% |
+| **Functions** | 100% |
+| **Lines** | 100% |
+| **Tests totales** | **4.175** |
+| **Test suites** | 47 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
 
@@ -1528,17 +1617,85 @@ ansimax/
 │   ├── sixel/          Sixel encoder (the open DEC inline-image format)
 │   ├── themes/         Theme system + 8 built-ins
 │   ├── trees/          Tree builder + algorithms
+│   ├── tui/            Signals reactivas + árbol de componentes + loop de app
 │   ├── tween/          Easings, springs, timelines
 │   ├── utils/          ANSI primitives, width machinery, math toolkit
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Harness de benchmark sin dependencias + baseline
 ├── examples/           24 ejemplos (TS) + 2 (JS — ESM y CJS)
-└── src/__tests__/      44 suites de test, 4.023 tests
+└── src/__tests__/      47 suites de test, 4.175 tests
 ```
 
 ---
 
 ## 📝 Changelog
+
+### v1.10.2 — Fase 9 cerrada: el framework TUI reactivo
+
+- 🧬 **Fase 9 completa — `createApp`** — un árbol de componentes reactivo
+  construido sobre las piezas que dejaron las fases anteriores, no sobre
+  piezas nuevas. `signal` / `computed` / `effect` rastrean dependencias
+  observando las lecturas, así que un cuerpo que lee `b` solo cuando `a` es
+  verdadero deja de depender de `b` en el momento en que `a` se vuelve falso;
+  una derivación cuyas entradas se movieron pero cuyo resultado no, detiene la
+  propagación. `layoutTree` acomoda nodos en filas o columnas y registra un
+  rectángulo por nodo — la parte que una función de layout no puede darte, y
+  lo que hace posible el orden de foco y el hit-testing. El loop es un único
+  `effect` alrededor del layout, así que una escritura programa exactamente un
+  redibujado y cada redibujado pasa por `renderFrame`. Las teclas se enrutan
+  primero a la app, después al nodo con foco y sus ancestros, burbujeando.
+  116 tests, sin ninguna terminal de por medio
+- 🐛 **Corregido: un nodo que no dibujaba nada movía todos los de después** —
+  `panels.hsplit` renderiza un bloque vacío como una fila en blanco mientras
+  `vsplit` no le da columnas, así que en un layout `rows` un hijo cuyo `view`
+  devolvía `''` empujaba a todos los hermanos siguientes una fila debajo del
+  rectángulo que ellos mismos reportaban, y un clic sobre uno de ellos no
+  acertaba nada. Un nodo que no dibuja nada ahora no ocupa nada, en ninguno de
+  los dos ejes, gap incluido
+- ⚡ **`deflate` hasta 1.88x** — y el perfil dijo lo contrario de lo que
+  habría adivinado un plan: el matching LZ77, el sospechoso obvio, era el 4.5%
+  del tiempo y el **planificador de bloques el 42%**. El costo en bits de un
+  bloque ahora se calcula desde sus tablas de frecuencias (`Σ freq × (len +
+  extra)`) en lugar de una segunda pasada por los tokens, los candidatos a
+  fusión suman las frecuencias de sus dos mitades en vez de re-escanear, y los
+  símbolos de longitud y distancia salen de tablas planas en lugar de un
+  escaneo hacia atrás sobre las bases del RFC. Los tres son exactos, así que
+  la salida es byte-idéntica en 55 casos de corpus y 16.000 verificaciones de
+  conformidad contra `node:zlib`, en las dos direcciones
+- ⚡ **`scatterPlot` hasta 2.79x, `heatmap` 1.91x, `areaChart` 1.71x,
+  `barChart` hasta 1.40x** — los charts dejaron de copiar su entrada y de
+  re-derivar lo que ya tenían. `scatterPlot` lee los puntos del llamador donde
+  están en vez de copiarlos a objetos `{x, y}` y después a dos arrays más para
+  encontrar el extent; `areaChart` resuelve la altura de cada columna una vez
+  en lugar de `height` veces; `heatmap` mide su grid en el lugar; `barChart` ya
+  no copia en profundidad cada serie al entrar. Salida idéntica en 556
+  combinaciones de opciones, `colorFn` con estado incluidas
+- ⚡ **`passwordStrength` 1.46x, tipear 1.26x** — la estimación de fortaleza
+  hacía dos spreads a arrays, un `Set` de strings de un carácter y cuatro
+  escaneos regex de todo el string donde una sola pasada responde las cuatro
+  preguntas. `withCaret`, que corre en cada pulsación, dejó de construir un
+  array de caracteres para obtener tres substrings — verificado en todas las
+  posiciones del caret de 14 strings, con secuencias emoji ZWJ y marcas
+  combinantes incluidas
+- 🧹 **Eliminado** — `lengthCode` / `distanceCode` (las tablas planas los
+  reemplazaron), los cuatro regex de `CLASSES`, y un resolver placeholder que
+  el ejecutor de la `Promise` nunca podía dejar invocable. `extent` en
+  `charts` se partió para que la regla de un rango fijado o constante viva en
+  un solo lugar
+- ↩️ **La regresión de `barChart` de v1.10.1 quedó pagada** — esa release
+  listó una fila que iba para el lado equivocado (27 → 38 µs, el precio de
+  medir las etiquetas por ancho visible en lugar de longitud UTF-16) en vez
+  de esconderla. La corrección se queda y el costo se fue:
+  `barChart/3x24-stacked` ahora mide **20 µs**, por debajo de donde estaba
+  antes de la corrección, porque las copias que hacía de su entrada valían
+  más de lo que la medición costó nunca
+- 🔬 **Medido y descartado, anotado en el código** — el unrolling DO16 de
+  zlib para `adler32` da **0.83x**, o sea más lento, porque V8 optimiza mejor
+  el bucle tenso que la forma desenrollada a mano; pasar el mapeador de paleta
+  por `rgbToOklabInto` midió entre 0.91x y 1.24x entre corridas, que es decir
+  que no midió nada
+- 🧪 **4.175 tests** en 47 suites, 100% de statements, functions y lines,
+  `biome ci` sin warnings
 
 ### v1.10.1 — Fases 11 y 12 más rápidas, cinco clamps en uno
 

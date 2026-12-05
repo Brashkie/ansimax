@@ -860,6 +860,11 @@ export const createPaletteMapper = (
     let t1: number;
     let t2: number;
     if (perceptual) {
+      // Tried and reverted in v1.10.2: routing this through `rgbToOklabInto`
+      // with a scratch buffer, to drop the object for the argument and the
+      // one for the result, measured between 0.91x and 1.24x across runs —
+      // which is to say it measured nothing. V8 already escape-analyzes both
+      // objects away here, so the scratch buffer bought only more code.
       const o = rgbToOklab({ r, g, b });
       t0 = o.L; t1 = o.a; t2 = o.b;
     } else {

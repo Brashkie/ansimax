@@ -12,7 +12,7 @@ _Colors • Gradients • Animations • ASCII Art • Pixel Art • Trees • C
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
 [![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4023%20passing-brightgreen.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/tests-4175%20passing-brightgreen.svg?style=flat-square)](#testing)
 [![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
 [![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
 [![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
@@ -117,7 +117,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,023 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,175 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -194,6 +194,7 @@ console.log(themes.primary('cyberpunk primary'));
 - 🎨 **Themes** — 8 built-ins (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset). Per-instance isolation, `onChange` listeners, `bg*` helpers
 - ⚙️ **Configure** — Centralized config with subscribers, batched updates, `withConfig()` temporary overrides, strict mode
 - 🧾 **Prompts** — Text (fuzzy autocomplete + history), password (strength meter), number, confirm, calendar, file picker, multi-field forms and wizards with back/forward. I/O injected, Ctrl+C never exits the process
+- 🧬 **TUI framework** — `createApp`: a reactive component tree. `signal` / `computed` / `effect` discover dependencies by watching reads, so a write redraws exactly what it should; a tree of nodes with a rectangle each gives Tab focus order and mouse hit-testing. I/O injected, never calls `process.exit`
 - 🛠️ **Utils** — ANSI primitives, cursor control, terminal hyperlinks (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
 
 ---
@@ -1187,6 +1188,92 @@ const answers = await wizardPrompt([
 
 ---
 
+### TUI Framework (v1.10.2 — Phase 9 complete)
+
+A reactive component tree on top of everything above. State is `signal` /
+`computed` / `effect`, which discover what they depend on by watching reads —
+so the frame's dependencies are whatever the views read, a write schedules
+exactly one redraw, and a write to something nothing draws schedules none.
+Each redraw goes through `renderFrame`, so a frame that changed one row emits
+one row.
+
+Same two rules as the prompts: **the library never calls `process.exit()`** —
+Ctrl+C resolves `app.done` — and **I/O is injected**, which is why an app can
+be driven by a fake stdin and asserted on as a string.
+
+```js
+import { createApp, signal, computed } from 'ansimax';
+
+const steps = ['build', 'test', 'publish'];
+const picked = signal(0);
+const log = signal([]);
+const status = computed(() => `${log.get().length}/${steps.length} done`);
+
+const app = createApp({
+  width: 34,
+  height: 9,
+  root: {
+    layout: 'rows',
+    gap: 1,
+    children: [
+      { view: () => `ansimax  ${status.get()}` },
+      {
+        id: 'steps',
+        focusable: true,
+        view: ({ focused }) => steps.map((step, i) => {
+          const cursor = i === picked.get() ? (focused ? '▸' : '·') : ' ';
+          const done = log.get().includes(step) ? '✓' : ' ';
+          return `${cursor} ${done} ${step}`;
+        }),
+        keys: {
+          up: () => { picked.update((n) => Math.max(0, n - 1)); return true; },
+          down: () => { picked.update((n) => Math.min(steps.length - 1, n + 1)); return true; },
+          enter: () => { log.update((l) => [...l, steps[picked.peek()]]); return true; },
+        },
+        // The tree records a rectangle per node, which is what makes this
+        // possible: the row is this node's own, not the screen's.
+        onMouse: (ev) => { if (ev.action === 'down') { picked.set(ev.localY); return true; } },
+      },
+      { view: () => 'enter runs · q quits' },
+    ],
+  },
+  keys: { q: () => app.stop(log.peek()) },
+  mouse: true,
+});
+
+console.log(await app.done);
+```
+
+```text
+ansimax  0/3 done                 after ↓ and two Enters:
+                                  ansimax  2/3 done
+▸   build                 →
+    test                            ✓ build
+    publish                       ▸ ✓ test
+                                      publish
+enter runs · q quits
+                                  enter runs · q quits
+```
+
+Focus moves with Tab and Shift+Tab, wrapping; a key the focused node does not
+handle bubbles to its ancestors, so a container can own the arrows while its
+children own Enter without either knowing about the other. `app.frame()` hands
+back the last frame as lines — for a test, or a screenshot.
+
+| | |
+|---|---|
+| `signal(v, { equals })` | writable state; `get` subscribes, `peek` does not |
+| `computed(fn, { equals })` | cached derivation, glitch-free, lazy |
+| `effect(fn)` | runs now and on change; returns its disposer |
+| `onCleanup(fn)` | teardown for the current effect run |
+| `batch(fn)` / `flushEffects()` | apply writes as one / drain the queue now |
+| `untrack(fn)` | read without subscribing |
+| `createApp(opts)` | mount a tree: `done`, `stop`, `redraw`, `focus`, `frame` |
+| `layoutTree(root, size, id)` | lines plus a rectangle per node |
+| `nodeAt(nodes, x, y)` | the deepest node under a point |
+
+---
+
 ## 📖 Documentation
 
 The [`docs/`](./docs) folder contains comprehensive examples for every module:
@@ -1490,7 +1577,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 - [x] **Hyperlink detection** — `supportsHyperlinks()` reports OSC 8 clickable-link support (iTerm2, WezTerm, VS Code, kitty, VTE ≥ 0.50, Windows Terminal); env-only (v1.9.1)
 - [x] **Font metrics detection** — cell aspect ratio (`cellAspectRatio`, `aspectScale`) for pixel-accurate sub-cell layouts; overridable, defaults to the near-universal 0.5 (v1.7.1)
 
-### 🟡 Phase 9 — Advanced rendering
+### ✅ Phase 9 — Advanced rendering
 - [x] Dirty-rectangle canvas (only redraw changed pixels)
 - [x] Bounded LRU caches (escape sequences, render cache, ANSI cache)
 - [x] Drift-corrected timing (animations stay locked to wall-clock)
@@ -1501,7 +1588,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 - [x] **Keyboard event abstraction** — `parseKey` normalizes arrows, modifiers (Ctrl/Alt/Shift), function/navigation keys, and Ctrl-letter codes into `{ name, ctrl, meta, shift }` (v1.9.0); **`matchKey`** tests an event against a keybinding string like `'ctrl+c'` / `'shift+tab'` (v1.9.1)
 - [x] **Multi-sequence chunk decoding** — `splitSequences` tokenizes one raw stdin chunk losslessly (mouse reports and astral-plane code points stay whole); `parseKeys` decodes every key in it (v1.9.3)
 - [x] **Keymap dispatcher** — `createKeymap()` binds shortcuts to handlers with canonical dedup and exact modifier matching; `handle` returns `false` so unmatched keys fall through as text (v1.9.3)
-- [ ] **Full TUI framework** (reactive components — Textual-equivalent for Node)
+- [x] **Full TUI framework** — `createApp`: a reactive component tree on top of the pieces above. `signal` / `computed` / `effect` track dependencies by watching reads, so the frame's dependencies are whatever the views read and a write schedules exactly one redraw — a derivation whose result did not change stops the propagation. `layoutTree` arranges nodes in rows or columns and records a rectangle per node, which is what makes Tab focus order and mouse hit-testing possible; each redraw goes through `renderFrame`, so a frame that changed one row emits one row. I/O is injected and the library never calls `process.exit` (v1.10.2)
 
 ### ✅ Phase 10 — Terminal charts
 - [x] Bar charts (horizontal + vertical, grouped, stacked) — horizontal bar + histogram (v1.6.6); **`barChart`** adds vertical/horizontal × grouped/stacked, eighth-block sub-cell precision, centred labels and a legend; stacked series are shaded `█▓▒░` so they read without color (v1.10.0)
@@ -1603,21 +1690,21 @@ yet, so this is deliberately not rushed).
 ## 🧪 Testing
 
 ```bash
-npm test              # Run all 4,023 tests
+npm test              # Run all 4,175 tests
 npm run test:watch    # Watch mode
 npm run test:coverage # Coverage report
 ```
 
-Coverage (as of v1.10.0):
+Coverage (as of v1.10.2):
 
 | Metric | Score |
 |---|:-:|
-| **Statements** | ~98% |
-| **Branches** | ~95% |
-| **Functions** | ~99% |
-| **Lines** | ~99% |
-| **Total tests** | **4,023** |
-| **Test suites** | 44 |
+| **Statements** | 100% |
+| **Branches** | ~97% |
+| **Functions** | 100% |
+| **Lines** | 100% |
+| **Total tests** | **4,175** |
+| **Test suites** | 47 |
 | **CI matrix** | Node 18, 20, 22 |
 | **Platforms tested** | Linux, macOS, Windows |
 
@@ -1734,17 +1821,78 @@ ansimax/
 │   ├── sixel/          Sixel encoder (the open DEC inline-image format)
 │   ├── themes/         Theme system + 8 built-ins
 │   ├── trees/          Tree builder + algorithms
+│   ├── tui/            Reactive signals + component tree + app loop
 │   ├── tween/          Easings, springs, timelines
 │   ├── utils/          ANSI primitives, width machinery, math toolkit
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Zero-dependency benchmark harness + baseline
 ├── examples/           24 examples (TS) + 2 (JS — ESM & CJS)
-└── src/__tests__/      44 test suites, 4,023 tests
+└── src/__tests__/      47 test suites, 4,175 tests
 ```
 
 ---
 
 ## 📝 Changelog
+
+### v1.10.2 — Phase 9 closed: the reactive TUI framework
+
+- 🧬 **Phase 9 complete — `createApp`** — a reactive component tree built on
+  the pieces the earlier phases left here, not on new ones. `signal` /
+  `computed` / `effect` track dependencies by watching reads, so a body that
+  reads `b` only when `a` is true stops depending on `b` the moment `a` turns
+  false; a derivation whose inputs moved but whose result did not stops the
+  propagation. `layoutTree` arranges nodes in rows or columns and records a
+  rectangle per node — the part a layout function cannot give you, and what
+  makes focus order and hit-testing possible at all. The loop is one `effect`
+  around the layout pass, so a write schedules exactly one redraw and each
+  redraw goes through `renderFrame`. Keys route app-first, then the focused
+  node and its ancestors, bubbling. 116 tests, no terminal anywhere
+- 🐛 **Fixed: a node that drew nothing moved every node after it** —
+  `panels.hsplit` renders an empty block as one blank row while `vsplit` gives
+  it no columns, so in a `rows` layout a child whose `view` returned `''`
+  pushed every later sibling one row below the rectangle it reported, and a
+  click on one of them hit nothing. A node that draws nothing now occupies
+  nothing, in either axis, gap included
+- ⚡ **`deflate` up to 1.88x** — and the profile said the opposite of what a
+  plan would have guessed: LZ77 match-finding, the obvious suspect, was 4.5%
+  of the time and the **block planner was 42%**. A block's bit cost is now
+  priced from its frequency tables (`Σ freq × (len + extra)`) instead of a
+  second walk over the tokens, merge candidates sum their two halves'
+  frequencies instead of rescanning, and length/distance symbols come from
+  flat tables instead of a backwards scan over the RFC bases. All three are
+  exact, so the output is byte-identical across 55 corpus cases and 16,000
+  conformance checks against `node:zlib`, both directions
+- ⚡ **`scatterPlot` up to 2.79x, `heatmap` 1.91x, `areaChart` 1.71x,
+  `barChart` up to 1.40x** — the charts stopped copying their input and
+  re-deriving what they already had. `scatterPlot` reads the caller's points
+  where they are instead of copying them into `{x, y}` objects and then into
+  two more arrays to find the extent; `areaChart` settles each column's height
+  once instead of `height` times; `heatmap` measures its grid in place;
+  `barChart` no longer deep-copies every series on entry. Output identical
+  across 556 option combinations, stateful `colorFn`s included
+- ⚡ **`passwordStrength` 1.46x, typing 1.26x** — the strength estimate took
+  two spreads into arrays, a `Set` of one-character strings and four regex
+  scans of the whole string where one pass answers all four questions.
+  `withCaret`, which runs on every keystroke, stopped building an array of
+  characters to find three substrings — checked at every caret position of 14
+  strings, emoji ZWJ sequences and combining marks included
+- 🧹 **Removed** — `lengthCode` / `distanceCode` (the flat tables replaced
+  them), the four `CLASSES` regexes, and a placeholder resolver the `Promise`
+  executor could never leave callable. `extent` in `charts` was split so the
+  rule for a pinned or constant range lives in one place
+- ↩️ **The `barChart` regression from v1.10.1 is paid back** — that release
+  listed a row going the wrong way (27 → 38 µs, the price of measuring labels
+  by visible width rather than UTF-16 length) instead of burying it. The
+  correctness fix stays and the cost is gone: `barChart/3x24-stacked` now
+  benches at **20 µs**, below where it was before the fix, because the copies
+  it was making of its input were worth more than the measurement ever cost
+- 🔬 **Measured and rejected, recorded in the source** — zlib's DO16
+  unrolling for `adler32` is **0.83x**, i.e. slower, because V8 optimizes the
+  tight loop better than the hand-unrolled form; routing the palette mapper
+  through `rgbToOklabInto` measured between 0.91x and 1.24x across runs, which
+  is to say it measured nothing
+- 🧪 **4,175 tests** across 47 suites, 100% of statements, functions and
+  lines, `biome ci` at zero warnings
 
 ### v1.10.1 — Phases 11 and 12 faster, five clamps become one
 

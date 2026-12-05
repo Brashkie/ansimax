@@ -86,6 +86,10 @@ export const adler32 = (data: Uint8Array): number => {
   let b = 0;
   // 5552 is the most bytes that can be summed before `b` could overflow a
   // 32-bit signed int, so the modulo only runs once per block.
+  //
+  // Measured, not assumed: zlib's DO16 — sixteen sums per loop test — is
+  // 0.83x here, i.e. slower. V8 optimizes this tight, obviously-bounded loop
+  // better than the hand-unrolled form, so the unrolling only gets in its way.
   for (let i = 0; i < data.length;) {
     const end = Math.min(i + 5552, data.length);
     for (; i < end; i++) {
@@ -122,6 +126,56 @@ const DIST_EXTRA = [
 const CLEN_ORDER = [
   16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ] as const;
+
+/**
+ * The same tables again, flattened for direct indexing.
+ *
+ * Classifying a length or a distance is the innermost operation of the whole
+ * encoder — every token is classified while the frequencies are gathered and
+ * again while the block is written. Searching `LENGTH_BASE` backwards costs a
+ * loop whose length depends on the value, and worse for distances, where the
+ * *common* small ones sit at the far end of the scan. These tables answer in
+ * one load:
+ *
+ * - `LEN_SYM[length]` / `LEN_XBITS[length]` / `LEN_XVAL[length]` for a length
+ *   of 3..258, indexed by the length itself.
+ * - `DIST_SYM_LOW[d]` for a distance of 1..256, and
+ *   `DIST_SYM_HIGH[d >> 7]` for 257..32768 — zlib's two-table split, which
+ *   covers the whole range in 512 entries instead of 32,769.
+ *
+ * Extra bits come from `DIST_EXTRA[sym]` and the value from
+ * `d - DIST_BASE[sym]`, so only the symbol needs a table.
+ */
+const LEN_SYM = new Uint16Array(259);
+const LEN_XBITS = new Uint8Array(259);
+const LEN_XVAL = new Uint8Array(259);
+const DIST_SYM_LOW = new Uint8Array(257);
+const DIST_SYM_HIGH = new Uint8Array(257);
+const buildCodeTables = (): void => {
+  for (let i = 0; i < LENGTH_BASE.length; i++) {
+    const base = LENGTH_BASE[i] as number;
+    const span = i + 1 < LENGTH_BASE.length ? (LENGTH_BASE[i + 1] as number) - base : 1;
+    for (let len = base; len < base + span && len <= 258; len++) {
+      LEN_SYM[len] = 257 + i;
+      LEN_XBITS[len] = LENGTH_EXTRA[i] as number;
+      LEN_XVAL[len] = len - base;
+    }
+  }
+  for (let i = 0; i < DIST_BASE.length; i++) {
+    const base = DIST_BASE[i] as number;
+    const span = i + 1 < DIST_BASE.length ? (DIST_BASE[i + 1] as number) - base : 32769 - base;
+    for (let d = base; d < base + span; d++) {
+      if (d <= 256) DIST_SYM_LOW[d] = i;
+      else DIST_SYM_HIGH[(d - 1) >> 7] = i;
+    }
+  }
+};
+buildCodeTables();
+
+/** The distance symbol for 1..32768, in one load. */
+const distSym = (distance: number): number => (distance <= 256
+  ? (DIST_SYM_LOW[distance] as number)
+  : (DIST_SYM_HIGH[(distance - 1) >> 7] as number));
 
 /** Errors this module throws, all with an `ANSIMAX_DEFLATE_*` token. */
 const fail = (token: string, detail: string): never => {
@@ -586,30 +640,6 @@ class BitWriter {
   }
 }
 
-/** The length symbol and extra bits for a match length of 3..258. */
-const lengthCode = (length: number): [number, number, number] => {
-  for (let i = LENGTH_BASE.length - 1; i >= 0; i--) {
-    if (length >= (LENGTH_BASE[i] as number)) {
-      return [257 + i, length - (LENGTH_BASE[i] as number), LENGTH_EXTRA[i] as number];
-    }
-  }
-  /* istanbul ignore next — unreachable: the matcher never emits a match
-     shorter than LENGTH_BASE[0], which is 3. */
-  return [257, 0, 0];
-};
-
-/** The distance symbol and extra bits for a distance of 1..32768. */
-const distanceCode = (distance: number): [number, number, number] => {
-  for (let i = DIST_BASE.length - 1; i >= 0; i--) {
-    if (distance >= (DIST_BASE[i] as number)) {
-      return [i, distance - (DIST_BASE[i] as number), DIST_EXTRA[i] as number];
-    }
-  }
-  /* istanbul ignore next — unreachable: a match distance is at least 1,
-     which is DIST_BASE[0]. */
-  return [0, 0, 0];
-};
-
 /** Options for {@link deflateRaw} and {@link deflate}. */
 export interface DeflateOptions {
   /**
@@ -640,70 +670,123 @@ const CHAIN_BY_LEVEL = [0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096] as const;
  * ceil(log2 n), which for 288 symbols is 9. So it always terminates, and the
  * cost is a slightly suboptimal code in the rare cases it triggers at all.
  */
+/**
+ * Scratch for {@link codeLengths}, reused across calls.
+ *
+ * The planner calls it three times per candidate block and tries every merge
+ * of every sweep, so a call that allocated nine structures — a copy of the
+ * frequencies, two symbol lists, three node arrays, two depth arrays and a
+ * stack of pairs — was handing the collector most of this encoder's garbage.
+ * Nothing here is reentrant: a call finishes before the next begins, and the
+ * only thing that outlives it is the `Uint8Array` of lengths it returns.
+ *
+ * 288 is the largest table DEFLATE has (the literal/length alphabet); the
+ * distance and code-length alphabets are 30 and 19 and fit the same buffers.
+ */
+const CL_WORK = new Int32Array(288);
+const CL_LEAVES: number[] = [];
+const CL_NODE_FREQ = new Int32Array(288);
+const CL_NODE_LEFT = new Int32Array(288);
+const CL_NODE_RIGHT = new Int32Array(288);
+const CL_NODE_DEPTH = new Int32Array(288);
+const CL_DEPTH = new Int32Array(288);
+
 const codeLengths = (freqs: Int32Array, maxBits: number): Uint8Array => {
   const n = freqs.length;
   const lengths = new Uint8Array(n);
-  const work = Int32Array.from(freqs);
+  const work = CL_WORK;
+  for (let i = 0; i < n; i++) work[i] = freqs[i] as number;
 
   for (;;) {
-    const used: number[] = [];
-    for (let i = 0; i < n; i++) if ((work[i] as number) > 0) used.push(i);
+    const leaves = CL_LEAVES;
+    leaves.length = 0;
+    for (let i = 0; i < n; i++) if ((work[i] as number) > 0) leaves.push(i);
 
-    if (used.length === 0) return lengths;
-    if (used.length === 1) {
+    if (leaves.length === 0) return lengths;
+    if (leaves.length === 1) {
       // A single symbol still needs a code to be written at all, and a
       // one-code tree is incomplete; callers pad to two symbols.
-      lengths[used[0] as number] = 1;
+      lengths[leaves[0] as number] = 1;
       return lengths;
     }
 
     // Huffman by repeated merging. Two queues — leaves sorted by frequency
     // and the internal nodes produced so far, which come out in sorted order
     // — give the standard O(n log n) with one sort and no heap.
-    const leaves = used.slice().sort((a, b) => (work[a] as number) - (work[b] as number));
-    const nodeFreq: number[] = [];
-    const nodeLeft: number[] = [];
-    const nodeRight: number[] = [];
+    //
+    // The leaves stay a plain array rather than a typed one so the sort keeps
+    // exactly the semantics it had: ties decide which symbols end up one bit
+    // longer, and a different tie order is a different output stream.
+    leaves.sort((a, b) => (work[a] as number) - (work[b] as number));
+    const nodeFreq = CL_NODE_FREQ;
+    const nodeLeft = CL_NODE_LEFT;
+    const nodeRight = CL_NODE_RIGHT;
+    let nodeCount = 0;
     let li = 0;
     let ni = 0;
-
-    // -1 marks "take from the node queue", otherwise the leaf's symbol.
-    const takeLowest = (): { freq: number; node: number; sym: number } => {
-      const leafFreq = li < leaves.length ? (work[leaves[li] as number] as number) : Infinity;
-      const nodeF = ni < nodeFreq.length ? (nodeFreq[ni] as number) : Infinity;
-      if (leafFreq <= nodeF) {
-        const sym = leaves[li++] as number;
-        return { freq: leafFreq, node: -1, sym };
-      }
-      const node = ni++;
-      return { freq: nodeF, node, sym: -1 };
-    };
 
     // Merge until one node is left: that node is the root. Both queues feed
     // the same merge, and the node queue is produced in non-decreasing order,
     // so taking the smaller head of the two is a correct priority queue.
-    while ((leaves.length - li) + (nodeFreq.length - ni) >= 2) {
-      const a = takeLowest();
-      const b = takeLowest();
-      nodeFreq.push(a.freq + b.freq);
-      nodeLeft.push(a.node === -1 ? ~(a.sym) : a.node);
-      nodeRight.push(b.node === -1 ? ~(b.sym) : b.node);
+    // Each take is inlined twice rather than returning a record, because a
+    // record per merge is 287 objects per call and this is the hot loop.
+    while ((leaves.length - li) + (nodeCount - ni) >= 2) {
+      let aFreq: number;
+      let aChild: number;
+      {
+        const leafFreq = li < leaves.length ? (work[leaves[li] as number] as number) : Infinity;
+        const nodeF = ni < nodeCount ? (nodeFreq[ni] as number) : Infinity;
+        if (leafFreq <= nodeF) {
+          aFreq = leafFreq;
+          aChild = ~(leaves[li++] as number);   // negative marks a leaf
+        } else {
+          aFreq = nodeF;
+          aChild = ni++;
+        }
+      }
+      let bFreq: number;
+      let bChild: number;
+      {
+        const leafFreq = li < leaves.length ? (work[leaves[li] as number] as number) : Infinity;
+        const nodeF = ni < nodeCount ? (nodeFreq[ni] as number) : Infinity;
+        if (leafFreq <= nodeF) {
+          bFreq = leafFreq;
+          bChild = ~(leaves[li++] as number);
+        } else {
+          bFreq = nodeF;
+          bChild = ni++;
+        }
+      }
+      nodeFreq[nodeCount] = aFreq + bFreq;
+      nodeLeft[nodeCount] = aChild;
+      nodeRight[nodeCount] = bChild;
+      nodeCount++;
     }
 
-    // Depth of every leaf, walking down from the last node built (the root).
-    const depth = new Int32Array(n);
+    // Depth of every leaf. Nodes were built in increasing order, so a node's
+    // children are always earlier than it: walking backwards from the root
+    // reaches every node after its own depth is known, which replaces the
+    // explicit stack with one pass.
+    const depth = CL_DEPTH;
+    const nodeDepth = CL_NODE_DEPTH;
+    for (let i = 0; i < n; i++) depth[i] = 0;
+    nodeDepth[nodeCount - 1] = 0;
     let deepest = 0;
-    const stack: Array<[number, number]> = [[nodeFreq.length - 1, 0]];
-    while (stack.length > 0) {
-      const [node, d] = stack.pop() as [number, number];
-      for (const child of [nodeLeft[node] as number, nodeRight[node] as number]) {
-        if (child < 0) {
-          const sym = ~child;
-          depth[sym] = d + 1;
-          if (d + 1 > deepest) deepest = d + 1;
-        } else {
-          stack.push([child, d + 1]);
-        }
+    for (let i = nodeCount - 1; i >= 0; i--) {
+      const d = (nodeDepth[i] as number) + 1;
+      const left = nodeLeft[i] as number;
+      const right = nodeRight[i] as number;
+      if (left < 0) {
+        depth[~left] = d;
+        if (d > deepest) deepest = d;
+      } else {
+        nodeDepth[left] = d;
+      }
+      if (right < 0) {
+        depth[~right] = d;
+        if (d > deepest) deepest = d;
+      } else {
+        nodeDepth[right] = d;
       }
     }
 
@@ -907,46 +990,69 @@ const initialCuts = (t: Tokens): number[] => {
 const rangeFreqs = (t: Tokens, from: number, to: number): [Int32Array, Int32Array] => {
   const litFreq = new Int32Array(288);
   const distFreq = new Int32Array(30);
-  for (let i = from; i < to; i++) {
-    const dist = t.dists[i] as number;
-    if (dist === 0) {
-      const byte = t.vals[i] as number;
-      litFreq[byte] = (litFreq[byte] as number) + 1;
-    } else {
-      const ls = lengthCode(t.vals[i] as number)[0];
-      const ds = distanceCode(dist)[0];
-      litFreq[ls] = (litFreq[ls] as number) + 1;
-      distFreq[ds] = (distFreq[ds] as number) + 1;
-    }
-  }
+  addRangeFreqs(t, from, to, litFreq, distFreq);
   litFreq[256] = 1; // end-of-block, exactly once per block
   return [litFreq, distFreq];
 };
 
-/** Bit cost of the token stream under a given pair of code-length tables. */
-const tokenCost = (
-  t: Tokens, from: number, to: number, litLen: Uint8Array, distLen: Uint8Array,
-): number => {
-  let bits = litLen[256] as number;
+/** Add one token range into existing frequency tables. */
+const addRangeFreqs = (
+  t: Tokens, from: number, to: number, litFreq: Int32Array, distFreq: Int32Array,
+): void => {
+  const vals = t.vals;
+  const dists = t.dists;
   for (let i = from; i < to; i++) {
-    const dist = t.dists[i] as number;
+    const dist = dists[i] as number;
     if (dist === 0) {
-      const len = litLen[t.vals[i] as number] as number;
-      /* istanbul ignore next — unreachable from either call site: both pass
-         tables that cover [from, to), so every symbol used has a length. The
-         guard stands so a future caller gets Infinity instead of a stream it
-         cannot write. */
-      if (len === 0) return Infinity;
-      bits += len;
+      const byte = vals[i] as number;
+      litFreq[byte] = (litFreq[byte] as number) + 1;
     } else {
-      const [lsym, , lbits] = lengthCode(t.vals[i] as number);
-      const [dsym, , dbits] = distanceCode(dist);
-      const ll = litLen[lsym] as number;
-      const dl = distLen[dsym] as number;
-      /* istanbul ignore next — unreachable, same reason as the literal case. */
-      if (ll === 0 || dl === 0) return Infinity;
-      bits += ll + lbits + dl + dbits;
+      const ls = LEN_SYM[vals[i] as number] as number;
+      const ds = distSym(dist);
+      litFreq[ls] = (litFreq[ls] as number) + 1;
+      distFreq[ds] = (distFreq[ds] as number) + 1;
     }
+  }
+};
+
+/**
+ * Bit cost of a token range under a given pair of code-length tables.
+ *
+ * Priced from the range's frequency tables rather than by walking the tokens
+ * again. The cost of a stream is `Σ freq[sym] × (len[sym] + extra[sym])`, and
+ * the frequencies had to be gathered anyway to build the tables, so the walk
+ * was re-deriving what the caller already had — twice per candidate block,
+ * for every merge of every sweep. This makes the price of a candidate depend
+ * on the size of the alphabet (318 symbols) instead of on how many tokens it
+ * covers, which is what stops the planner scaling with the input.
+ *
+ * The two are not an approximation of each other: both sum the same per-token
+ * terms, one grouped by symbol and one in stream order, so the totals are
+ * equal and the planner reaches byte-identical decisions.
+ */
+const tokenCost = (
+  litFreq: Int32Array, distFreq: Int32Array, litLen: Uint8Array, distLen: Uint8Array,
+): number => {
+  let bits = 0;
+  for (let sym = 0; sym < 288; sym++) {
+    const freq = litFreq[sym] as number;
+    if (freq === 0) continue;
+    const len = litLen[sym] as number;
+    /* istanbul ignore next — unreachable from either call site: both pass
+       tables that cover the range, so every symbol used has a length. The
+       guard stands so a future caller gets Infinity instead of a stream it
+       cannot write. */
+    if (len === 0) return Infinity;
+    // Symbols 257..285 carry the match length's extra bits with them.
+    bits += freq * (sym >= 257 ? len + (LENGTH_EXTRA[sym - 257] as number) : len);
+  }
+  for (let sym = 0; sym < 30; sym++) {
+    const freq = distFreq[sym] as number;
+    if (freq === 0) continue;
+    const len = distLen[sym] as number;
+    /* istanbul ignore next — unreachable, same reason as the literal case. */
+    if (len === 0) return Infinity;
+    bits += freq * (len + (DIST_EXTRA[sym] as number));
   }
   return bits;
 };
@@ -962,18 +1068,23 @@ const writeTokens = (
   distLen: Uint8Array,
   distCode: Int32Array,
 ): void => {
+  const vals = t.vals;
+  const dists = t.dists;
   for (let i = from; i < to; i++) {
-    const dist = t.dists[i] as number;
+    const dist = dists[i] as number;
     if (dist === 0) {
-      const sym = t.vals[i] as number;
+      const sym = vals[i] as number;
       w.code(litCode[sym] as number, litLen[sym] as number);
     } else {
-      const [lsym, lextra, lbits] = lengthCode(t.vals[i] as number);
+      const len = vals[i] as number;
+      const lsym = LEN_SYM[len] as number;
       w.code(litCode[lsym] as number, litLen[lsym] as number);
-      if (lbits > 0) w.bits(lextra, lbits);
-      const [dsym, dextra, dbits] = distanceCode(dist);
+      const lbits = LEN_XBITS[len] as number;
+      if (lbits > 0) w.bits(LEN_XVAL[len] as number, lbits);
+      const dsym = distSym(dist);
       w.code(distCode[dsym] as number, distLen[dsym] as number);
-      if (dbits > 0) w.bits(dextra, dbits);
+      const dbits = DIST_EXTRA[dsym] as number;
+      if (dbits > 0) w.bits(dist - (DIST_BASE[dsym] as number), dbits);
     }
   }
   w.code(litCode[256] as number, litLen[256] as number);
@@ -1045,6 +1156,17 @@ interface BlockPlan {
   from: number;
   to: number;
   bits: number;
+  /**
+   * The range's own symbol frequencies, kept so a merge costs an addition.
+   *
+   * Two adjacent blocks describe disjoint token ranges, so the frequencies of
+   * the joined range are the sum of theirs — no second walk over the tokens,
+   * whatever the range covers. `litFreq[256]` is the end-of-block symbol and
+   * is one per block however many blocks were joined, so the sum fixes it back
+   * to 1 rather than adding it up.
+   */
+  litFreq: Int32Array;
+  distFreq: Int32Array;
   dynamic: boolean;
   litLen: Uint8Array;
   distLen: Uint8Array;
@@ -1061,8 +1183,35 @@ interface BlockPlan {
  */
 const planBlock = (t: Tokens, from: number, to: number): BlockPlan => {
   const [litFreq, distFreq] = rangeFreqs(t, from, to);
+  return planFromFreqs(from, to, litFreq, distFreq);
+};
+
+/** The frequencies of two adjacent ranges, joined. */
+const mergeFreqs = (a: BlockPlan, b: BlockPlan): [Int32Array, Int32Array] => {
+  const litFreq = new Int32Array(288);
+  const distFreq = new Int32Array(30);
+  for (let i = 0; i < 288; i++) {
+    litFreq[i] = (a.litFreq[i] as number) + (b.litFreq[i] as number);
+  }
+  for (let i = 0; i < 30; i++) {
+    distFreq[i] = (a.distFreq[i] as number) + (b.distFreq[i] as number);
+  }
+  litFreq[256] = 1; // one end-of-block for the joined block, not two
+  return [litFreq, distFreq];
+};
+
+/**
+ * Cost out a block from its frequencies alone.
+ *
+ * Everything the planner decides — which code lengths, how big the header,
+ * how many bits the tokens take — follows from the frequency tables, so a
+ * candidate never has to be read back out of the token stream.
+ */
+const planFromFreqs = (
+  from: number, to: number, litFreq: Int32Array, distFreq: Int32Array,
+): BlockPlan => {
   const [fixedLit, fixedDist] = fixedLengthTables();
-  const fixedBits = 3 + tokenCost(t, from, to, fixedLit, fixedDist);
+  const fixedBits = 3 + tokenCost(litFreq, distFreq, fixedLit, fixedDist);
 
   const litLen = codeLengths(litFreq, 15);
   let distLen = codeLengths(distFreq, 15);
@@ -1093,12 +1242,13 @@ const planBlock = (t: Tokens, from: number, to: number): BlockPlan => {
   for (let i = 0; i < packed.syms.length; i++) {
     dynamicBits += (clenLen[packed.syms[i] as number] as number) + (packed.bits[i] as number);
   }
-  dynamicBits += tokenCost(t, from, to, litLen, distLen);
+  dynamicBits += tokenCost(litFreq, distFreq, litLen, distLen);
 
   const dynamic = dynamicBits <= fixedBits;
   return {
     from, to,
     bits: dynamic ? dynamicBits : fixedBits,
+    litFreq, distFreq,
     dynamic,
     litLen: dynamic ? litLen : fixedLit,
     distLen: dynamic ? distLen : fixedDist,
@@ -1130,6 +1280,8 @@ const planBlocks = (t: Tokens, level: number): BlockPlan[] => {
   if (plans.length < 2) return plans.length === 1 ? plans : [planBlock(t, 0, t.count)];
 
   const maxSweeps = level <= 2 ? 1 : level <= 6 ? 4 : 12;
+  // Scoped to this stream, so nothing is carried between calls.
+  const planned = new Map<string, BlockPlan>();
   for (let sweep = 0; sweep < maxSweeps; sweep++) {
     const next: BlockPlan[] = [];
     let merges = 0;
@@ -1141,7 +1293,16 @@ const planBlocks = (t: Tokens, level: number): BlockPlan[] => {
         break;
       }
       const neighbour = plans[i + 1] as BlockPlan;
-      const joined = planBlock(t, current.from, neighbour.to);
+      // A pair that lost in an earlier sweep loses again: both sides are the
+      // same ranges, so the verdict is the same. Remembering it skips the
+      // three Huffman builds that would re-derive it.
+      const key = `${current.from}:${neighbour.to}`;
+      let joined = planned.get(key);
+      if (joined === undefined) {
+        const [litFreq, distFreq] = mergeFreqs(current, neighbour);
+        joined = planFromFreqs(current.from, neighbour.to, litFreq, distFreq);
+        planned.set(key, joined);
+      }
       if (joined.bits < current.bits + neighbour.bits) {
         next.push(joined);
         merges++;

@@ -58,11 +58,18 @@ const dim = (value: number | undefined, fallback: number): number => {
   return n > 0 ? n : fallback;
 };
 
-/** Min/max over the finite values only, with a safe span. */
-const extent = (values: readonly number[], min?: number, max?: number): [number, number] => {
-  // One pass, no copy, and no spread — a spread here caps the chart at a few
-  // hundred thousand samples with a stack overflow. See `minMax`.
-  const [dataLo, dataHi] = minMax(values);
+/**
+ * Apply the caller's pinned bounds to a measured range, and widen a flat one.
+ *
+ * Split out from {@link extent} because not every chart has its values in an
+ * array to measure: a scatter plot reads x and y off the points it was given,
+ * and materializing two arrays of a few thousand numbers just to find their
+ * extent is work and garbage for nothing. Both paths share this, so the rule
+ * for a pinned or constant range is written once.
+ */
+const bounds = (
+  dataLo: number, dataHi: number, min?: number, max?: number,
+): [number, number] => {
   let lo = finite(min) ? min : dataLo;
   let hi = finite(max) ? max : dataHi;
   if (lo > hi) [lo, hi] = [hi, lo];
@@ -81,6 +88,25 @@ const extent = (values: readonly number[], min?: number, max?: number): [number,
   return [lo, hi];
 };
 
+/** Min/max over the finite values only, with a safe span. */
+const extent = (values: readonly number[], min?: number, max?: number): [number, number] => {
+  // One pass, no copy, and no spread — a spread here caps the chart at a few
+  // hundred thousand samples with a stack overflow. See `minMax`.
+  const [dataLo, dataHi] = minMax(values);
+  return bounds(dataLo, dataHi, min, max);
+};
+
+/**
+ * Lit dots per braille mask, for all 256 of them.
+ *
+ * The scatter plot asks this of every non-empty cell to drive the colour; a
+ * table answers in one load instead of eight shifts and a branch.
+ */
+const POPCOUNT = new Uint8Array(256);
+for (let mask = 1; mask < 256; mask++) {
+  POPCOUNT[mask] = (POPCOUNT[mask >> 1] as number) + (mask & 1);
+}
+
 // ─────────────────────────────────────────────
 //  Bar charts — vertical, grouped, stacked
 // ─────────────────────────────────────────────
@@ -91,6 +117,20 @@ export interface ChartSeries {
   name?: string;
   values: number[];
   /** Overrides the chart-level `colorFn` for this series. */
+  colorFn?: ChartColorFn;
+}
+
+/**
+ * A series as {@link barChart} reads one.
+ *
+ * Identical to {@link ChartSeries} except that the values are `readonly`,
+ * which is what lets the chart use the caller's array as given instead of
+ * copying it. The public type keeps its mutable array, so this is not a
+ * change to the API — a `ChartSeries` is assignable to this.
+ */
+interface SeriesIn {
+  name?: string;
+  values?: readonly number[];
   colorFn?: ChartColorFn;
 }
 
@@ -161,12 +201,20 @@ export const barChart = (
   data: readonly number[] | readonly ChartSeries[],
   opts: BarChartOptions = {},
 ): string => {
-  const series: ChartSeries[] = Array.isArray(data) && typeof data[0] === 'number'
-    ? [{ values: [...(data as readonly number[])] }]
-    : [...(data as readonly ChartSeries[])].map((s) => ({ ...s, values: [...(s.values ?? [])] }));
+  // Nothing below writes to the series or their values, so nothing is copied.
+  // This used to deep-copy the whole input — every series object and every
+  // value — on a function a live dashboard calls once per frame; the copy was
+  // larger than the chart it produced.
+  const series: readonly SeriesIn[] = Array.isArray(data) && typeof data[0] === 'number'
+    ? [{ values: data as readonly number[] }]
+    : (data as readonly SeriesIn[]);
   if (series.length === 0) return '';
 
-  const slots = Math.max(0, ...series.map((s) => s.values.length));
+  let slots = 0;
+  for (const s of series) {
+    const n = Array.isArray(s?.values) ? s.values.length : 0;
+    if (n > slots) slots = n;
+  }
   if (slots === 0) return '';
 
   const stacked = opts.mode === 'stacked';
@@ -180,16 +228,35 @@ export const barChart = (
   const tinted = (index: number): string =>
     shaded ? (STACK_CHARS[index % STACK_CHARS.length] as string) : '█';
 
-  const at = (s: ChartSeries, i: number): number => {
-    const v = s.values[i];
+  const at = (s: SeriesIn, i: number): number => {
+    const v = s.values?.[i];
     return finite(v) ? v : 0;
   };
 
   // Scale: stacked compares against group totals, grouped against each value.
-  const totals = stacked
-    ? Array.from({ length: slots }, (_, i) => series.reduce((sum, s) => sum + Math.max(0, at(s, i)), 0))
-    : series.flatMap((s) => s.values.filter(finite));
-  const [lo, hi] = extent(totals, opts.min ?? 0, opts.max);
+  let loData = Number.POSITIVE_INFINITY;
+  let hiData = Number.NEGATIVE_INFINITY;
+  if (stacked) {
+    for (let i = 0; i < slots; i++) {
+      let total = 0;
+      for (const s of series) total += Math.max(0, at(s, i));
+      if (total < loData) loData = total;
+      if (total > hiData) hiData = total;
+    }
+  } else {
+    for (const s of series) {
+      const values = s.values;
+      if (!Array.isArray(values)) continue;
+      for (const v of values) {
+        if (!finite(v)) continue;
+        if (v < loData) loData = v;
+        if (v > hiData) hiData = v;
+      }
+    }
+  }
+  const [lo, hi] = loData === Number.POSITIVE_INFINITY
+    ? extent([], opts.min ?? 0, opts.max)
+    : bounds(loData, hiData, opts.min ?? 0, opts.max);
   const span = hi - lo;
 
   if (horizontal) {
@@ -265,7 +332,9 @@ export const barChart = (
 
   const rows: string[] = [];
   for (let row = height - 1; row >= 0; row--) {
-    rows.push(columns.map((c) => c[row] as string).join(''));
+    let line = '';
+    for (let c = 0; c < columns.length; c++) line += (columns[c] as string[])[row] as string;
+    rows.push(line);
   }
 
   if (opts.labels && opts.labels.length > 0) {
@@ -275,8 +344,12 @@ export const barChart = (
       const raw = opts.labels[i] ?? '';
       // Truncate on the visible text so an escape sequence is never cut in
       // half, then centre what is left over the group it belongs to.
-      const label = plainWidth(raw) <= perGroup ? raw : [...stripAnsi(raw)].slice(0, perGroup).join('');
-      const pad = Math.max(0, perGroup - plainWidth(label));
+      const rawWidth = plainWidth(raw);
+      const fits = rawWidth <= perGroup;
+      const label = fits ? raw : [...stripAnsi(raw)].slice(0, perGroup).join('');
+      // A label that fits was already measured; only a truncated one has a
+      // width this does not yet know, and truncation is the rare case.
+      const pad = Math.max(0, perGroup - (fits ? rawWidth : plainWidth(label)));
       const left = pad >> 1;
       line += ' '.repeat(left) + label + ' '.repeat(pad - left);
       if (i < slots - 1) line += ' '.repeat(gap);
@@ -330,33 +403,43 @@ export interface AreaChartOptions {
  * @since 1.10.0
  */
 export const areaChart = (values: readonly number[], opts: AreaChartOptions = {}): string => {
-  const data = [...values];
-  if (data.length === 0) return '';
-  const width = dim(opts.width, Math.min(40, data.length));
+  // `values` is only read, so it is read where it is: the copy this used to
+  // take was a whole second array per render, on a function a dashboard calls
+  // every frame.
+  if (values.length === 0) return '';
+  const width = dim(opts.width, Math.min(40, values.length));
   const height = dim(opts.height, 8);
   const colorFn = opts.colorFn ?? identity;
   const fill = [...(opts.fill ?? '█')][0] ?? '█';
-  const [lo, hi] = extent(data, opts.min, opts.max);
+  const [lo, hi] = extent(values, opts.min, opts.max);
   const span = hi - lo;
 
-  // Resample to the chart width by nearest source sample.
-  const sampled: number[] = [];
+  // Resample to the chart width by nearest source sample, and settle each
+  // column's height while doing it. The height of a column does not depend on
+  // which row is being drawn, so computing it inside the row loop was doing
+  // the same division, clamp and floor `height` times over — 1,600 times for
+  // an 80x20 chart where 80 would do.
+  const fullOf = new Int32Array(width);
+  const eighthOf = new Int32Array(width);
   for (let x = 0; x < width; x++) {
-    const idx = width === 1 ? 0 : Math.round((x / (width - 1)) * (data.length - 1));
-    const v = data[idx];
-    sampled.push(finite(v) ? v : lo);
+    const idx = width === 1 ? 0 : Math.round((x / (width - 1)) * (values.length - 1));
+    const v = values[idx];
+    const value = finite(v) ? v : lo;
+    const filled = clamp01((value - lo) / span) * height;
+    const full = Math.floor(filled);
+    fullOf[x] = full;
+    eighthOf[x] = Math.round((filled - full) * 8);
   }
 
   const rows: string[] = [];
   for (let row = height - 1; row >= 0; row--) {
     const rowFraction = height === 1 ? 1 : (row + 1) / height;
     let line = '';
-    for (const value of sampled) {
-      const filled = clamp01((value - lo) / span) * height;
-      const full = Math.floor(filled);
+    for (let x = 0; x < width; x++) {
+      const full = fullOf[x] as number;
       if (row < full) line += colorFn(fill, rowFraction);
       else if (row === full) {
-        const eighth = Math.round((filled - full) * 8);
+        const eighth = eighthOf[x] as number;
         line += eighth > 0 ? colorFn(EIGHTHS[eighth] as string, rowFraction) : ' ';
       } else line += ' ';
     }
@@ -415,8 +498,24 @@ export const heatmap = (
   const ramp = opts.ramp && opts.ramp.length > 0 ? opts.ramp : DEFAULT_RAMP;
   const colorFn = opts.colorFn ?? identity;
   const cellWidth = dim(opts.cellWidth, 2);
-  const flat = grid.flatMap((row) => (Array.isArray(row) ? row.filter(finite) : []));
-  const [lo, hi] = extent(flat, opts.min, opts.max);
+  // Measured in place. `flatMap` + `filter` built one array per row and then
+  // one holding every finite value in the grid — for a 40x20 heatmap, 21
+  // arrays and 800 numbers, thrown away immediately, to find two of them.
+  let loData = Number.POSITIVE_INFINITY;
+  let hiData = Number.NEGATIVE_INFINITY;
+  for (const row of grid) {
+    if (!Array.isArray(row)) continue;
+    for (const value of row) {
+      if (!finite(value)) continue;
+      if (value < loData) loData = value;
+      if (value > hiData) hiData = value;
+    }
+  }
+  const [lo, hi] = loData === Number.POSITIVE_INFINITY
+    // An all-holes grid has no range of its own; `extent` of nothing is what
+    // it was before, and it answers with the caller's bounds or a unit band.
+    ? extent([], opts.min, opts.max)
+    : bounds(loData, hiData, opts.min, opts.max);
   const span = hi - lo;
 
   let labelWidth = 0;
@@ -622,61 +721,111 @@ export const scatterPlot = (
   points: readonly ScatterPoint[] | readonly (readonly [number, number])[],
   opts: ScatterOptions = {},
 ): string => {
-  const pts: ScatterPoint[] = [];
-  for (const p of points) {
-    if (Array.isArray(p)) {
-      const [x, y] = p as readonly [number, number];
-      if (finite(x) && finite(y)) pts.push({ x, y });
-    } else {
-      const o = p as ScatterPoint;
-      if (o && finite(o.x) && finite(o.y)) pts.push({ x: o.x, y: o.y });
-    }
-  }
   const width = dim(opts.width, 40);
   const height = dim(opts.height, 12);
   const colorFn = opts.colorFn ?? identity;
-  if (pts.length === 0) return Array.from({ length: height }, () => ' '.repeat(width)).join('\n');
 
-  const [xLo, xHi] = extent(pts.map((p) => p.x), opts.xMin, opts.xMax);
-  const [yLo, yHi] = extent(pts.map((p) => p.y), opts.yMin, opts.yMax);
+  // The points are read where they are, twice — once to measure and once to
+  // plot — rather than copied into an array of `{x, y}` objects first. A cloud
+  // of a few thousand samples is the normal case for this chart, and the copy
+  // was the single largest thing it allocated; the second read of an array the
+  // caller already holds costs nothing by comparison.
+  const count = points.length;
+  let xLoData = Number.POSITIVE_INFINITY;
+  let xHiData = Number.NEGATIVE_INFINITY;
+  let yLoData = Number.POSITIVE_INFINITY;
+  let yHiData = Number.NEGATIVE_INFINITY;
+  let usable = 0;
+  for (let i = 0; i < count; i++) {
+    const p = points[i];
+    let x: unknown;
+    let y: unknown;
+    if (Array.isArray(p)) {
+      x = p[0];
+      y = p[1];
+    } else if (p) {
+      x = (p as ScatterPoint).x;
+      y = (p as ScatterPoint).y;
+    }
+    if (!finite(x) || !finite(y)) continue;
+    usable++;
+    if (x < xLoData) xLoData = x;
+    if (x > xHiData) xHiData = x;
+    if (y < yLoData) yLoData = y;
+    if (y > yHiData) yHiData = y;
+  }
+  if (usable === 0) return Array.from({ length: height }, () => ' '.repeat(width)).join('\n');
+
+  const [xLo, xHi] = bounds(xLoData, xHiData, opts.xMin, opts.xMax);
+  const [yLo, yHi] = bounds(yLoData, yHiData, opts.yMin, opts.yMax);
+  const xScale = 1 / (xHi - xLo);
+  const yScale = 1 / (yHi - yLo);
 
   if (opts.marker !== undefined) {
     const mark = [...opts.marker][0] ?? '*';
-    const grid: string[][] = Array.from({ length: height }, () => new Array<string>(width).fill(' '));
-    for (const p of pts) {
+    // One flat byte per cell — set or not — instead of a grid of string rows.
+    const hit = new Uint8Array(width * height);
+    for (let i = 0; i < count; i++) {
+      const p = points[i];
+      const x = Array.isArray(p) ? p[0] : (p as ScatterPoint | undefined)?.x;
+      const y = Array.isArray(p) ? p[1] : (p as ScatterPoint | undefined)?.y;
+      if (!finite(x) || !finite(y)) continue;
       // A point outside a pinned window is dropped, not clamped to the edge:
       // clamping draws a mark where there is no sample, which reads as data.
-      const col = Math.round(((p.x - xLo) / (xHi - xLo)) * (width - 1));
-      const row = Math.round((1 - (p.y - yLo) / (yHi - yLo)) * (height - 1));
+      const col = Math.round((x - xLo) * xScale * (width - 1));
+      const row = Math.round((1 - (y - yLo) * yScale) * (height - 1));
       if (col < 0 || col > width - 1 || row < 0 || row > height - 1) continue;
-      (grid[row] as string[])[col] = mark;
+      hit[row * width + col] = 1;
     }
-    return grid.map((r) => r.map((c) => (c === ' ' ? ' ' : colorFn(c, 1))).join('')).join('\n');
+    const lines: string[] = [];
+    for (let row = 0; row < height; row++) {
+      let line = '';
+      const base = row * width;
+      // `colorFn` is called once per marked cell, as before: it is the
+      // caller's function and may well not be pure — a palette that advances
+      // per call is a reasonable thing to pass — so hoisting one call out of
+      // the loop would be changing the output, not just the speed.
+      for (let col = 0; col < width; col++) {
+        line += hit[base + col] === 1 ? colorFn(mark, 1) : ' ';
+      }
+      lines.push(line);
+    }
+    return lines.join('\n');
   }
 
   // Braille: 2 sub-columns x 4 sub-rows per cell.
   const subW = width * 2;
   const subH = height * 4;
-  const bits: number[][] = Array.from({ length: height }, () => new Array<number>(width).fill(0));
-  for (const p of pts) {
+  const masks = new Uint8Array(width * height);
+  for (let i = 0; i < count; i++) {
+    const p = points[i];
+    const x = Array.isArray(p) ? p[0] : (p as ScatterPoint | undefined)?.x;
+    const y = Array.isArray(p) ? p[1] : (p as ScatterPoint | undefined)?.y;
+    if (!finite(x) || !finite(y)) continue;
     // Same rule as the marker path: out of the window means out of the chart.
-    const sx = Math.round(((p.x - xLo) / (xHi - xLo)) * (subW - 1));
-    const sy = Math.round((1 - (p.y - yLo) / (yHi - yLo)) * (subH - 1));
+    const sx = Math.round((x - xLo) * xScale * (subW - 1));
+    const sy = Math.round((1 - (y - yLo) * yScale) * (subH - 1));
     if (sx < 0 || sx > subW - 1 || sy < 0 || sy > subH - 1) continue;
-    const row = Math.floor(sy / 4);
-    const col = Math.floor(sx / 2);
-    const bit = (BRAILLE_BITS[sy % 4] as readonly number[])[sx % 2] as number;
-    const bitRow = bits[row] as number[];
-    bitRow[col] = (bitRow[col] as number) | (1 << bit);
+    const cell = (sy >> 2) * width + (sx >> 1);
+    const bit = (BRAILLE_BITS[sy & 3] as readonly number[])[sx & 1] as number;
+    masks[cell] = (masks[cell] as number) | (1 << bit);
   }
-  return bits.map((row) => row.map((mask) => {
-    if (mask === 0) return ' ';
-    const ch = String.fromCodePoint(BRAILLE_BASE + mask);
-    // Up to 8 dots per cell; coverage drives the colour.
-    let lit = 0;
-    for (let b = 0; b < 8; b++) if ((mask >> b) & 1) lit++;
-    return colorFn(ch, lit / 8);
-  }).join('')).join('\n');
+  const lines: string[] = [];
+  for (let row = 0; row < height; row++) {
+    let line = '';
+    const base = row * width;
+    for (let col = 0; col < width; col++) {
+      const mask = masks[base + col] as number;
+      if (mask === 0) {
+        line += ' ';
+        continue;
+      }
+      // Up to 8 dots per cell; coverage drives the colour.
+      line += colorFn(String.fromCodePoint(BRAILLE_BASE + mask), (POPCOUNT[mask] as number) / 8);
+    }
+    lines.push(line);
+  }
+  return lines.join('\n');
 };
 
 // ─────────────────────────────────────────────

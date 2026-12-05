@@ -1,0 +1,259 @@
+/**
+ * ansimax/tui/component — the component tree, Phase 9.
+ *
+ * A node draws a block of text and may have children, which this module
+ * arranges in rows or columns. It is deliberately a *block* tree rather than
+ * a constraint-solved one: ansimax already has `panels` for arrangement and
+ * `compositeLayers` for overlap, and a layout engine is Phase 14's Cassowary
+ * solver, not something to half-build here.
+ *
+ * What this module adds on top of `panels` is the part a layout function
+ * cannot give you: an addressable tree. Laying out also records where every
+ * node landed, which is what makes focus order and mouse hit-testing possible
+ * at all — a joined string has forgotten which block came from which node.
+ *
+ * @module
+ * @since 1.10.2
+ */
+
+import panels from '../panels/index.js';
+import { visibleLen } from '../utils/helpers.js';
+import type { KeyEvent, MouseEvent } from '../input/index.js';
+import type { Dispose } from './signal.js';
+
+/** Where a node ended up in the rendered frame, in cells from the top left. */
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** What a node's `view` is handed. */
+export interface ViewContext {
+  /** True while this node holds focus. */
+  focused: boolean;
+  /** The frame's size, for a view that wants to fill it. */
+  width: number;
+  height: number;
+}
+
+/** A mouse event, with coordinates relative to the node that received it. */
+export interface NodeMouseEvent extends MouseEvent {
+  /** Column within the node's own rectangle, 0-based. */
+  localX: number;
+  /** Row within the node's own rectangle, 0-based. */
+  localY: number;
+}
+
+/**
+ * A handler's return value decides whether the event carries on.
+ *
+ * `true` means handled, and the event stops there. Anything else — `false`,
+ * `undefined`, no return at all — lets it bubble to the parent. Falling
+ * through by default is what lets a container own the arrow keys while its
+ * children own Enter, without either having to know about the other.
+ */
+// `boolean | undefined` would reject `() => { doWork(); }` — a function with no
+// return statement is typed `void`, which is not assignable to it — and that is
+// the shape most handlers have.
+// biome-ignore lint/suspicious/noConfusingVoidType: `undefined` rejects `() => { work(); }`
+export type EventResult = boolean | void;
+
+/** How a node arranges its children. */
+export type Layout = 'rows' | 'columns';
+
+/** A node of the tree. */
+export interface NodeSpec {
+  /** For {@link TuiTree.focus} and for finding a node in a test. */
+  id?: string;
+  /**
+   * Draws this node's own content, above its children. Reads of signals made
+   * here are tracked, so writing to one of them schedules a redraw.
+   */
+  view?: (ctx: ViewContext) => string | string[];
+  /** Children, arranged by {@link NodeSpec.layout}. */
+  children?: NodeSpec[];
+  /** `'rows'` stacks children top to bottom (the default), `'columns'` side by side. */
+  layout?: Layout;
+  /** Blank cells between children. Default `0`. */
+  gap?: number;
+  /** Whether this node can take focus. Default `false`. */
+  focusable?: boolean;
+  /**
+   * Key bindings while this node holds focus, as
+   * `{ 'ctrl+s': save, up: previous }` — the same binding strings
+   * {@link matchKey} takes. An unhandled key bubbles to the parent.
+   */
+  keys?: Record<string, (event: KeyEvent) => EventResult>;
+  /** Called when a mouse event lands inside this node's rectangle. */
+  onMouse?: (event: NodeMouseEvent) => EventResult;
+  /** Run when the node first appears. Any function it returns is teardown. */
+  // A mount hook with no teardown to register returns nothing, and that is
+  // `void`, not `undefined`.
+  // biome-ignore lint/suspicious/noConfusingVoidType: `undefined` rejects `() => { work(); }`
+  onMount?: () => Dispose | void;
+}
+
+/** A laid-out node: the spec, where it landed, and its place in the tree. */
+export interface LaidOutNode {
+  spec: NodeSpec;
+  rect: Rect;
+  parent: LaidOutNode | null;
+  children: LaidOutNode[];
+  /** Depth from the root, 0 for the root itself. */
+  depth: number;
+}
+
+/** The result of laying out a tree. */
+export interface LayoutResult {
+  /** The frame, ready for a buffer or {@link renderFrame}. */
+  lines: string[];
+  /** Every node, in the order they were visited (parents before children). */
+  nodes: LaidOutNode[];
+  /** The focusable nodes, in tree order — which is the order Tab walks. */
+  focusable: LaidOutNode[];
+}
+
+const blockLines = (block: string | string[]): string[] => {
+  if (Array.isArray(block)) return block.length === 0 ? [] : block;
+  if (typeof block !== 'string') return [];
+  return block === '' ? [] : block.split('\n');
+};
+
+const blockWidth = (lines: readonly string[]): number => {
+  let widest = 0;
+  for (const line of lines) {
+    const w = visibleLen(line);
+    if (w > widest) widest = w;
+  }
+  return widest;
+};
+
+/**
+ * Lay a tree out, producing the frame and a rectangle per node.
+ *
+ * Children are arranged at the start of the cross axis — left for rows, top
+ * for columns — which is what makes an offset a running sum and so a
+ * rectangle exact. A view that wants its content centred wraps it in
+ * `panels.center` itself; the tree then treats the result as one opaque
+ * block, and says so rather than guessing where inside it things went.
+ *
+ * @since 1.10.2
+ */
+export const layoutTree = (
+  root: NodeSpec,
+  size: { width: number; height: number },
+  focusedId: string | null,
+): LayoutResult => {
+  const nodes: LaidOutNode[] = [];
+  const focusable: LaidOutNode[] = [];
+
+  const walk = (
+    spec: NodeSpec,
+    parent: LaidOutNode | null,
+    depth: number,
+    originX: number,
+    originY: number,
+  ): { node: LaidOutNode; lines: string[] } => {
+    const focused = typeof spec.id === 'string' && spec.id === focusedId;
+    const own = spec.view
+      ? blockLines(spec.view({ focused, width: size.width, height: size.height }))
+      : [];
+
+    const node: LaidOutNode = {
+      spec,
+      rect: { x: originX, y: originY, width: blockWidth(own), height: own.length },
+      parent,
+      children: [],
+      depth,
+    };
+    nodes.push(node);
+    if (spec.focusable === true) focusable.push(node);
+
+    const kids = Array.isArray(spec.children) ? spec.children : [];
+    if (kids.length === 0) {
+      return { node, lines: own };
+    }
+
+    const layout: Layout = spec.layout === 'columns' ? 'columns' : 'rows';
+    const gap = Number.isFinite(spec.gap) ? Math.max(0, Math.trunc(spec.gap as number)) : 0;
+    // Children sit below the node's own content, so the first one starts
+    // where that content ends.
+    let cursorX = originX;
+    let cursorY = originY + own.length;
+    const childBlocks: string[] = [];
+
+    for (const kid of kids) {
+      const laid = walk(kid, node, depth + 1, cursorX, cursorY);
+      node.children.push(laid.node);
+      // A child that drew nothing occupies nothing — it is left out of the
+      // arrangement *and* out of the cursor, including its gap. Keeping it
+      // would be worse than cosmetic: `hsplit` renders an empty block as one
+      // blank row (`vsplit` gives it no columns), so every later sibling would
+      // be drawn one row below where its rectangle says it is, and a click on
+      // one of them would hit nothing.
+      if (laid.lines.length === 0) continue;
+      childBlocks.push(laid.lines.join('\n'));
+      if (layout === 'rows') {
+        cursorY += laid.lines.length + gap;
+      } else {
+        cursorX += blockWidth(laid.lines) + gap;
+      }
+    }
+
+    if (childBlocks.length === 0) {
+      return { node, lines: own };
+    }
+
+    // `panels` names these for the orientation of the split *line*, not of
+    // the arrangement: a vertical line gives columns, a horizontal one gives
+    // rows. Getting this pair backwards is the easy mistake here.
+    const arranged = layout === 'rows'
+      ? panels.hsplit(childBlocks, { gap })
+      : panels.vsplit(childBlocks, { gap });
+
+    const lines = [...own, ...blockLines(arranged)];
+    node.rect.width = Math.max(node.rect.width, blockWidth(lines));
+    node.rect.height = lines.length;
+    return { node, lines };
+  };
+
+  const { lines } = walk(root, null, 0, 0, 0);
+  return { lines, nodes, focusable };
+};
+
+/**
+ * The deepest node whose rectangle contains a point, or `null`.
+ *
+ * Deepest rather than first, because a child is drawn over its parent and is
+ * what the click was aimed at. Nodes are visited parents-first, so walking
+ * the list backwards finds the deepest match without sorting.
+ *
+ * @since 1.10.2
+ */
+export const nodeAt = (nodes: readonly LaidOutNode[], x: number, y: number): LaidOutNode | null => {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i] as LaidOutNode;
+    const { rect } = node;
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
+      return node;
+    }
+  }
+  return null;
+};
+
+/**
+ * Walk a tree and call `visit` on every spec, parents before children.
+ *
+ * Used for mounting, which has to reach every node whether or not it drew
+ * anything this frame.
+ *
+ * @since 1.10.2
+ */
+export const walkSpecs = (root: NodeSpec, visit: (spec: NodeSpec) => void): void => {
+  visit(root);
+  const kids = Array.isArray(root.children) ? root.children : [];
+  for (const kid of kids) walkSpecs(kid, visit);
+};

@@ -1,0 +1,79 @@
+/**
+ * ansimax/tui — the reactive TUI framework, Phase 9's last item.
+ *
+ * Two layers, and neither of them is large, because the primitives were
+ * already here. `signal.ts` is state that knows when it changed. `app.ts` is
+ * a loop that redraws when it does, on top of `createScreenBuffer`,
+ * `renderFrame`, `panels`, `parseKeys` and `matchKey` — none of which this
+ * module reimplements.
+ *
+ * ```js
+ * import { createApp, signal } from 'ansimax';
+ *
+ * const items = ['build', 'test', 'publish'];
+ * const selected = signal(0);
+ *
+ * const app = createApp({
+ *   root: {
+ *     layout: 'rows',
+ *     gap: 1,
+ *     children: [
+ *       { view: () => 'Pick a step' },
+ *       {
+ *         id: 'list',
+ *         focusable: true,
+ *         view: ({ focused }) => items.map((item, i) =>
+ *           `${i === selected.get() ? '▸' : ' '} ${focused ? item : item.toLowerCase()}`),
+ *         keys: {
+ *           up: () => { selected.update((n) => Math.max(0, n - 1)); return true; },
+ *           down: () => { selected.update((n) => Math.min(items.length - 1, n + 1)); return true; },
+ *         },
+ *       },
+ *     ],
+ *   },
+ *   keys: { q: () => app.stop(items[selected.peek()]) },
+ * });
+ *
+ * console.log(await app.done);   // the chosen step, or undefined on Ctrl+C
+ * ```
+ *
+ * @module
+ * @since 1.10.2
+ */
+
+export {
+  signal, computed, effect, onCleanup, untrack, batch, flushEffects,
+} from './signal.js';
+export type { Signal, Readable, Dispose, SignalOptions } from './signal.js';
+
+export { layoutTree, nodeAt, walkSpecs } from './component.js';
+export type {
+  NodeSpec, LaidOutNode, LayoutResult, Rect, ViewContext,
+  NodeMouseEvent, EventResult, Layout,
+} from './component.js';
+
+export { createApp } from './app.js';
+export type { App, AppOptions, AppInput, AppOutput } from './app.js';
+
+import {
+  signal as _signal, computed as _computed, effect as _effect,
+  onCleanup as _onCleanup, untrack as _untrack, batch as _batch,
+  flushEffects as _flushEffects,
+} from './signal.js';
+import { layoutTree as _layoutTree, nodeAt as _nodeAt, walkSpecs as _walkSpecs } from './component.js';
+import { createApp as _createApp } from './app.js';
+
+/** Namespace form, for the default export. */
+export const tui = {
+  app: _createApp,
+  signal: _signal,
+  computed: _computed,
+  effect: _effect,
+  onCleanup: _onCleanup,
+  untrack: _untrack,
+  batch: _batch,
+  flush: _flushEffects,
+  layout: _layoutTree,
+  nodeAt: _nodeAt,
+  walk: _walkSpecs,
+};

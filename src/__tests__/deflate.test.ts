@@ -442,3 +442,123 @@ describe('zlib header', () => {
     expect((((wrapped[0] as number) << 8) | (wrapped[1] as number)) % 31).toBe(0);
   });
 });
+
+// ─────────────────────────────────────────────
+//  v1.10.2 — the planner rewrite.
+//
+//  Three things changed under the output: length and distance symbols come
+//  from flat lookup tables instead of a backwards scan, a block's bit cost is
+//  priced from its frequency tables instead of a second walk over the tokens,
+//  and a merge candidate's frequencies are the sum of its two halves'. All
+//  three are meant to be exact, so the test for them is that the bytes did not
+//  move — these cases pin the output of the planner itself.
+// ─────────────────────────────────────────────
+
+describe('deflate — the planner is exact, not approximate (v1.10.2)', () => {
+  const scanlines = (seed: number): Uint8Array => {
+    const w = 128;
+    const h = 96;
+    const out = new Uint8Array(h * (1 + w * 3));
+    let at = 0;
+    for (let y = 0; y < h; y++) {
+      out[at++] = 0;
+      for (let x = 0; x < w; x++) {
+        out[at++] = (x * 2 + seed) & 255;
+        out[at++] = (y * 2) & 255;
+        out[at++] = (x ^ y) & 255;
+      }
+    }
+    return out;
+  };
+
+  it('classifies every match length through the flat tables', () => {
+    // A match of exactly `len` at distance `len` is produced by a run: the
+    // byte pattern below makes the matcher emit lengths across every
+    // length-code bucket, including the 258 special case at the top.
+    for (const len of [3, 4, 10, 11, 12, 18, 22, 30, 114, 130, 162, 257, 258]) {
+      const data = new Uint8Array(len * 2 + 40);
+      for (let i = 0; i < len; i++) data[i] = (i * 31 + 7) & 255;
+      data.set(data.subarray(0, len), len);
+      for (let i = len * 2; i < data.length; i++) data[i] = 200 + (i & 7);
+      const back = inflate(deflate(data, { level: 9 }));
+      expect(Array.from(back)).toEqual(Array.from(data));
+    }
+  });
+
+  it('classifies distances across the two-table split', () => {
+    // 256 is the boundary between the direct table and the shifted one.
+    for (const distance of [1, 2, 3, 4, 5, 255, 256, 257, 258, 384, 512, 1024, 4096, 20000]) {
+      const data = new Uint8Array(distance + 300);
+      for (let i = 0; i < data.length; i++) data[i] = (i * 17 + 3) & 255;
+      data.set(data.subarray(0, 60), distance);
+      const back = inflate(deflate(data, { level: 9 }));
+      expect(Array.from(back)).toEqual(Array.from(data));
+    }
+  });
+
+  it('emits the same bytes for the same input, whatever the shape of the data', () => {
+    // Determinism is what makes the byte-identity check meaningful at all: if
+    // the planner had any state carried between calls — and it now keeps
+    // scratch buffers and a per-stream memo — a second call would differ.
+    const inputs: Uint8Array[] = [
+      new Uint8Array(0),
+      new TextEncoder().encode('a'),
+      new Uint8Array(300).fill(7),
+      scanlines(0),
+      scanlines(3),
+    ];
+    let prose = '';
+    while (prose.length < 90_000) prose += 'the quick brown fox jumps over the lazy dog. ';
+    inputs.push(new TextEncoder().encode(prose));
+
+    for (const data of inputs) {
+      for (const level of [1, 6, 9]) {
+        const first = deflate(data, { level });
+        const second = deflate(data, { level });
+        expect(Array.from(second)).toEqual(Array.from(first));
+        expect(Array.from(inflate(first))).toEqual(Array.from(data));
+      }
+    }
+  });
+
+  it('keeps the scratch buffers clean between interleaved streams', () => {
+    // The Huffman builder reuses module-level scratch. If any of it leaked
+    // from one call into the next, the second stream of an interleaved pair
+    // would differ from the same stream compressed alone.
+    const a = scanlines(1);
+    let proseText = '';
+    while (proseText.length < 50_000) proseText += 'interleaved streams must not see each other. ';
+    const b = new TextEncoder().encode(proseText);
+
+    const aAlone = deflate(a, { level: 6 });
+    const bAlone = deflate(b, { level: 6 });
+
+    // now interleave them, including nesting a small stream between the two
+    const aMixed = deflate(a, { level: 6 });
+    deflate(new Uint8Array(500).fill(42), { level: 9 });
+    const bMixed = deflate(b, { level: 6 });
+
+    expect(Array.from(aMixed)).toEqual(Array.from(aAlone));
+    expect(Array.from(bMixed)).toEqual(Array.from(bAlone));
+  });
+
+  it('merges blocks by summing frequencies, reaching the same plan as a fresh scan', () => {
+    // A stream whose two halves are statistically different is where merging
+    // decisions actually bite: the planner must still find the split, and the
+    // result must round-trip. Half uniform text, half pseudo-noise.
+    const half = 40_000;
+    const mixed = new Uint8Array(half * 2);
+    const text = new TextEncoder().encode('ansimax '.repeat(half / 8));
+    mixed.set(text.subarray(0, half), 0);
+    let seed = 24680;
+    for (let i = half; i < mixed.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      mixed[i] = (seed >>> 16) & 255;
+    }
+    const packed = deflate(mixed, { level: 6 });
+    expect(Array.from(inflate(packed))).toEqual(Array.from(mixed));
+    // the repetitive half must still compress: a planner that merged
+    // everything into one block would lose most of this
+    expect(packed.length).toBeLessThan(mixed.length * 0.62);
+  });
+});

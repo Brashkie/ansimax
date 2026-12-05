@@ -194,6 +194,17 @@ export type {
   FormPromptOptions, WizardPromptOptions, FormField, FormFieldSpec,
   FormAnswers, FieldValue, WizardStep,
 } from './prompts/index.js';
+// v1.10.2 — Phase 9: the reactive TUI framework
+export {
+  signal, computed, effect, onCleanup, untrack, batch, flushEffects,
+  layoutTree, nodeAt, walkSpecs, createApp,
+} from './tui/index.js';
+export type {
+  Signal, Readable, Dispose, SignalOptions,
+  NodeSpec, LaidOutNode, LayoutResult, Rect, ViewContext,
+  NodeMouseEvent, EventResult, Layout,
+  App, AppOptions, AppInput, AppOutput,
+} from './tui/index.js';
 // v1.10.0 — Phase 12: baseline JPEG decoding
 export { decodeJPEG } from './images/jpeg.js';
 export type { JPEGImage, DecodeJPEGOptions } from './images/jpeg.js';
@@ -465,6 +476,10 @@ const protocolsNs = _protocolsNs;
 import { prompts as _promptsNs } from './prompts/index.js';
 const promptsNs = _promptsNs;
 
+// v1.10.2 — Phase 9 TUI namespace
+import { tui as _tuiNs } from './tui/index.js';
+const tuiNs = _tuiNs;
+
 // v1.10.0 — Phase 12 JPEG namespace
 import { jpeg as _jpegNs } from './images/jpeg.js';
 const jpegNs = _jpegNs;
@@ -562,6 +577,8 @@ const ansimax = {
   pipeline: pipelineNs,
   // v1.9.0
   input: inputNs,
+  // v1.10.2
+  tui: tuiNs,
 };
 export default ansimax;
 

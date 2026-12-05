@@ -1779,3 +1779,75 @@ describe('barrel coverage — v1.10.0 re-exports', () => {
     expect((ns.boxStats as typeof main.boxStats)([1, 2, 3, 4, 5]).q3).toBe(4);
   });
 });
+
+describe('barrel coverage — v1.10.2 re-exports (Phase 9, the TUI framework)', () => {
+  it('exports every reactive primitive and tree function by name', async () => {
+    const main = await import('../index.js');
+    for (const name of ['signal', 'computed', 'effect', 'onCleanup', 'untrack',
+      'batch', 'flushEffects', 'layoutTree', 'nodeAt', 'walkSpecs', 'createApp']) {
+      expect(typeof (main as unknown as Record<string, unknown>)[name]).toBe('function');
+    }
+  });
+
+  it('runs a whole reactive round trip through the barrel', async () => {
+    const main = await import('../index.js');
+    const n = main.signal(1);
+    const doubled = main.computed(() => n.get() * 2);
+    const seen: number[] = [];
+    const stop = main.effect(() => { seen.push(doubled.get()); });
+    main.batch(() => { n.set(2); n.set(3); });
+    expect(seen).toEqual([2, 6]);
+    main.untrack(() => n.get());
+    main.flushEffects();
+    stop();
+
+    const laid = main.layoutTree(
+      { id: 'root', view: () => 'hi' }, { width: 4, height: 2 }, null,
+    );
+    expect(laid.lines).toEqual(['hi']);
+    expect(main.nodeAt(laid.nodes, 0, 0)?.spec.id).toBe('root');
+    const visited: (string | undefined)[] = [];
+    main.walkSpecs({ id: 'root' }, (spec) => visited.push(spec.id));
+    expect(visited).toEqual(['root']);
+  });
+
+  it('exposes the Fase 9 framework on the tui namespace of the default export', async () => {
+    const main = await import('../index.js');
+    const ns = (main.default as { tui: Record<string, unknown> }).tui;
+    for (const name of ['app', 'signal', 'computed', 'effect', 'onCleanup', 'untrack',
+      'batch', 'flush', 'layout', 'nodeAt', 'walk']) {
+      expect(typeof ns[name]).toBe('function');
+    }
+    expect(ns.app).toBe(main.createApp);
+    expect(ns.layout).toBe(main.layoutTree);
+    expect(ns.flush).toBe(main.flushEffects);
+
+    // and it actually runs an app, with no terminal in sight: with no TTY it
+    // renders one frame and resolves, the way the prompts resolve a default
+    let written = '';
+    const app = (ns.app as typeof main.createApp)({
+      input: { isTTY: false, on: () => {}, removeListener: () => {} },
+      output: { write: (chunk: string) => { written += chunk; } },
+      width: 20, height: 2,
+      root: { view: () => 'from the namespace' },
+    });
+    expect(app.frame()).toEqual(['from the namespace']);
+    await expect(app.done).resolves.toBeUndefined();
+    expect(written).toBe('from the namespace\n');
+  });
+
+  it('exports the onCleanup hook so a component can register teardown', async () => {
+    const main = await import('../index.js');
+    const n = main.signal(0);
+    const torn: number[] = [];
+    const stop = main.effect(() => {
+      const value = n.get();
+      main.onCleanup(() => torn.push(value));
+    });
+    n.set(1);
+    main.flushEffects();
+    expect(torn).toEqual([0]);
+    stop();
+    expect(torn).toEqual([0, 1]);
+  });
+});

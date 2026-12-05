@@ -178,15 +178,50 @@ const editKey = (ed: Editor, key: KeyEvent): boolean => {
 };
 
 /** Draw the buffer with a visible caret, as reverse video on one cell. */
+/**
+ * Draw the line with the character under the caret inverted.
+ *
+ * Called on every keystroke, so it does not build an array of characters to
+ * find three substrings. The caret is counted in code points, which is only
+ * different from UTF-16 units when something outside the BMP is present — an
+ * emoji, an astral-plane symbol. One scan settles which case this is, and
+ * both paths then allocate nothing but the pieces that go into the output.
+ */
 const withCaret = (text: string, caret: number, placeholder: string): string => {
   if (text.length === 0 && placeholder.length > 0) {
     return sgr(GREY) + placeholder + reset();
   }
-  const chars = [...text];
-  const before = chars.slice(0, caret).join('');
-  const at = chars[caret] ?? ' ';
-  const after = chars.slice(caret + 1).join('');
-  return `${before}${sgr(STYLE.inverse)}${at}${reset()}${after}`;
+
+  let astral = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) >= 0xd800) {
+      astral = true;
+      break;
+    }
+  }
+
+  let at: number;
+  if (astral) {
+    // Walk code points up to the caret to find where it sits in UTF-16 terms.
+    at = 0;
+    for (let cp = 0; cp < caret && at < text.length; cp++) {
+      at += (text.codePointAt(at) as number) > 0xffff ? 2 : 1;
+    }
+  } else {
+    // `Math.min` would return NaN for a NaN caret, which `at >= text.length`
+    // then reads as false and the slices below turn into nonsense. The ternary
+    // clamps it to the end of the line, the same as any caret past the end.
+    // biome-ignore lint/complexity/useMathMinMax: Math.min is not equivalent on NaN
+    at = caret < text.length ? caret : text.length;
+  }
+
+  if (at >= text.length) {
+    // The caret is past the end: it shows as an inverted space.
+    return `${text}${sgr(STYLE.inverse)} ${reset()}`;
+  }
+  const next = at + ((text.codePointAt(at) as number) > 0xffff ? 2 : 1);
+  return `${text.slice(0, at)}${sgr(STYLE.inverse)}${text.slice(at, next)}`
+    + `${reset()}${text.slice(next)}`;
 };
 
 const problem = (message: string): string => `${sgr(FG.red)}✗ ${message}${reset()}`;
@@ -362,13 +397,6 @@ export const textPrompt = (
 //  Password
 // ─────────────────────────────────────────────
 
-const CLASSES: Array<[RegExp, number, string]> = [
-  [/[a-z]/, 26, 'lowercase'],
-  [/[A-Z]/, 26, 'uppercase'],
-  [/[0-9]/, 10, 'a digit'],
-  [/[^A-Za-z0-9]/, 33, 'a symbol'],
-];
-
 /**
  * Score a password by the size of the space it was drawn from.
  *
@@ -390,20 +418,51 @@ const CLASSES: Array<[RegExp, number, string]> = [
  */
 export const passwordStrength = (password: string): PasswordStrength => {
   const text = typeof password === 'string' ? password : '';
-  const length = [...text].length;
-  if (length === 0) {
+  if (text.length === 0) {
     return { score: 0, label: 'empty', bits: 0, hint: 'type something' };
   }
 
+  // One pass settles all four of them: how many code points there are, how
+  // many are distinct, which character classes appear, and which is the first
+  // one missing. This used to be two spreads into arrays, a `Set` of
+  // single-character strings and four separate regex scans of the whole
+  // string — five passes and three allocations to answer one question, on
+  // something the password prompt recomputes at every keystroke.
+  let length = 0;
+  const seen = new Set<number>();
+  let hasLower = false;
+  let hasUpper = false;
+  let hasDigit = false;
+  let hasSymbol = false;
+  for (let i = 0; i < text.length;) {
+    const cp = text.codePointAt(i) as number;
+    seen.add(cp);
+    i += cp > 0xffff ? 2 : 1;
+    length++;
+    if (cp >= 97 && cp <= 122) hasLower = true;
+    else if (cp >= 65 && cp <= 90) hasUpper = true;
+    else if (cp >= 48 && cp <= 57) hasDigit = true;
+    else hasSymbol = true;
+  }
+
   let pool = 0;
-  const missing: string[] = [];
-  for (const [pattern, size, name] of CLASSES) {
-    if (pattern.test(text)) pool += size;
-    else missing.push(name);
+  let firstMissing: string | null = null;
+  let missingCount = 0;
+  for (const [present, size, name] of [
+    [hasLower, 26, 'lowercase'],
+    [hasUpper, 26, 'uppercase'],
+    [hasDigit, 10, 'a digit'],
+    [hasSymbol, 33, 'a symbol'],
+  ] as const) {
+    if (present) pool += size;
+    else {
+      missingCount++;
+      if (firstMissing === null) firstMissing = name;
+    }
   }
   // A password of one repeated character has far less entropy than its length
   // suggests, so the count of distinct characters caps the estimate.
-  const distinct = new Set([...text]).size;
+  const distinct = seen.size;
   const effective = Math.min(length, distinct * 2);
   const bits = Math.log2(Math.max(2, pool)) * effective;
 
@@ -416,7 +475,7 @@ export const passwordStrength = (password: string): PasswordStrength => {
   let hint: string | null = null;
   if (score < 4) {
     if (length < 12) hint = 'longer is the easiest win';
-    else if (missing.length > 0) hint = `add ${missing[0]}`;
+    else if (missingCount > 0) hint = `add ${firstMissing}`;
     else if (distinct * 2 < length) hint = 'too many repeated characters';
   }
   return { score, label, bits: Math.round(bits), hint };

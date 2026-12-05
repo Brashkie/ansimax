@@ -3,6 +3,184 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.10.2] — Phase 9 closed: the reactive TUI framework
+
+The last item on Phase 9 is done, which closes the phase. Everything else in
+this release is measured faster or measured equal, and the three rewrites that
+touch output were proved byte-identical against v1.10.1 before being believed.
+
+4,175 tests green across 47 suites, 100% of statements, functions and lines,
+`biome ci` at zero warnings.
+
+### Phase 9 complete — `createApp`
+
+A reactive component tree, built on the pieces the previous phases left here
+rather than reimplementing any of them. Three new modules under `tui/`:
+
+- **`signal` / `computed` / `effect`** — fine-grained reactive state.
+  Dependencies are discovered by watching reads, so a dependency list is never
+  written by hand and never goes stale: a body that reads `b` only when `a` is
+  true stops depending on `b` the moment `a` turns false. The design is pull
+  for values, push for work — a `computed` caches its result with the versions
+  of everything it read and re-derives on read, which makes it glitch-free by
+  construction, while an `effect` has no value to hand back and so is the one
+  thing that must be queued. A derivation whose inputs moved but whose result
+  did not stops the propagation, which is most of the reason to have computeds
+  at all. Writes batch to a microtask; `batch` and `flushEffects` drain
+  synchronously for a test. An effect that feeds itself throws
+  `ANSIMAX_TUI_EFFECT_LOOP` after 100 passes rather than hanging the process.
+- **`layoutTree` / `nodeAt` / `walkSpecs`** — the component tree. Deliberately
+  a *block* tree composed with `panels` rather than a constraint-solved one:
+  a layout engine is Phase 14's Cassowary solver, and half-building it here
+  would be worse than not. What this adds over a layout function is an
+  **addressable** tree — laying out also records where every node landed,
+  which is what makes Tab focus order and mouse hit-testing possible at all.
+- **`createApp`** — the loop. One `effect` around the whole layout pass, so
+  the frame's dependencies are whatever the views read: a write schedules
+  exactly one redraw, and a write to something nothing draws schedules none.
+  Each redraw goes through `renderFrame`, so a frame that changed one row
+  emits one row. Keys route app-bindings first, then the focused node and its
+  ancestors, with an unhandled key bubbling; mouse events arrive in the
+  receiving node's own coordinates.
+
+Same two rules as the prompts module, for the same reasons: **the library
+never calls `process.exit()`** — Ctrl+C resolves the app's promise and what
+that means is the caller's to decide — and **I/O is injected**, which is why
+all 116 tests for this module drive a fake stdin and read a string, with no
+terminal anywhere.
+
+### Fixed
+
+**A node that drew nothing moved every node after it.** `panels.hsplit`
+renders an empty block as one blank row while `vsplit` gives it no columns, so
+in a `rows` layout a child whose `view` returned `''` left a blank row in the
+frame that the tree's own arithmetic did not account for. Every later sibling
+was then drawn one row below the rectangle it reported, and a click on one of
+them hit nothing. A node that draws nothing now occupies nothing, in either
+axis, gap included.
+
+### Faster
+
+Measured A/B in one process, interleaved, median of seven runs each — not
+across separate `npm run bench` invocations, which on this machine swing ±15%
+and would have made at least two of these rows meaningless.
+
+| case | v1.10.1 | v1.10.2 | |
+| --- | --: | --: | --: |
+| `scatterPlot/2k-tuples` | 291 µs | **104 µs** | 2.79x |
+| `scatterPlot/2k-marker` | 164 µs | **85 µs** | 1.93x |
+| `heatmap/40x20` | 44 µs | **23 µs** | 1.91x |
+| `scatterPlot/2k-braille` | 198 µs | **105 µs** | 1.89x |
+| `deflate/scanlines-48k` (level 9) | 8,473 µs | **4,506 µs** | 1.88x |
+| `deflate/scanlines-48k` (level 6) | 8,214 µs | **4,736 µs** | 1.73x |
+| `areaChart/200x80x20` | 44 µs | **26 µs** | 1.71x |
+| `passwordStrength/6-32-chars` | 0.807 µs | **0.552 µs** | 1.46x |
+| `barChart/horizontal` | 1.70 µs | **1.21 µs** | 1.40x |
+| `barChart/3x24-stacked` | 6.71 µs | **4.86 µs** | 1.38x |
+| `barChart/labels` | 5.06 µs | **3.98 µs** | 1.27x |
+| `barChart/60-grouped` | 41 µs | **33 µs** | 1.26x |
+| `textPrompt/43-keystrokes` | 146 µs | **116 µs** | 1.26x |
+| `png/encode-128x96` | 3,798 µs | **3,130 µs** | 1.21x |
+| `deflate/prose-120k` | 5,135 µs | **4,614 µs** | 1.11x |
+
+**The deflate profile said the opposite of what a plan would have guessed.**
+The note carried into this release said to profile the encoder before touching
+it, and that is what saved the work: LZ77 match-finding — the obvious suspect,
+and the thing every article about DEFLATE is about — was **4.5%** of the time.
+The block planner was 42%. It cuts the token stream fine and then tests merging
+adjacent blocks, and every test re-derived its candidate's symbol frequencies
+and bit cost by walking the tokens again, three times per candidate, for every
+merge of every sweep.
+
+Three changes, all exact, which is why the output did not move by a byte:
+
+- A block's **bit cost is priced from its frequency tables** instead of by a
+  second walk over the tokens. The cost of a stream is `Σ freq[sym] × (len[sym]
+  + extra[sym])`, and the frequencies had to be gathered anyway to build the
+  tables — so the walk was re-deriving what the caller already held. Pricing a
+  candidate now costs the size of the alphabet (318 symbols) rather than the
+  number of tokens it covers, which is what stops the planner scaling with the
+  input.
+- **Merge candidates sum their halves' frequencies.** Two adjacent blocks
+  describe disjoint ranges, so the joined range's frequencies are the sum of
+  theirs. A merge test is an addition over 318 slots, whatever it covers.
+- **Length and distance symbols come from flat tables**, replacing a backwards
+  scan over the RFC base arrays — which cost the most for the *common* small
+  distances, since those sit at the far end of the scan. Verified exhaustively
+  against the scans they replace: all 256 lengths and all 32,768 distances.
+
+The Huffman builder also stopped allocating. It was called three times per
+candidate and each call built nine structures — a copy of the frequencies, two
+symbol lists, three node arrays, two depth arrays, and a stack of pairs — plus
+an object per merge, 287 of them. It now reuses module-level scratch, inlines
+the queue take, and replaces the stack-based depth walk with one backwards
+pass over the node array, which is correct because a node's children are
+always built before it.
+
+The charts stopped copying and re-deriving:
+
+- `scatterPlot` read the caller's points where they are, twice, instead of
+  copying them into an array of `{x, y}` objects and then mapping that into
+  two more arrays to find the extent. A cloud of a few thousand points is the
+  normal case for this chart, and the copy was the largest thing it allocated.
+  The cell masks became one flat `Uint8Array`, and the per-cell dot count a
+  256-entry table instead of eight shifts.
+- `areaChart` settles each column's height once. The height of a column does
+  not depend on which row is being drawn, so computing it inside the row loop
+  did the same division, clamp and floor `height` times over — 1,600 times for
+  an 80×20 chart where 80 would do.
+- `heatmap` measures its range in place. `flatMap` + `filter` built one array
+  per row and then one holding every finite value: for a 40×20 grid, 21 arrays
+  and 800 numbers, thrown away immediately, to find two of them.
+- `barChart` no longer deep-copies its input. It copied every series object and
+  every value on entry — on a function a live dashboard calls once per frame —
+  and nothing downstream writes to them. Labels are also measured once rather
+  than twice.
+
+`passwordStrength` answers in one pass. It took two spreads into arrays, a
+`Set` of single-character strings and four separate regex scans of the whole
+string — five passes and three allocations — where one pass settles the code
+point count, the distinct count, which character classes appear and which is
+the first one missing. `withCaret`, which runs on every keystroke, stopped
+building an array of characters to find three substrings; one scan decides
+whether anything outside the BMP is present, and both paths then allocate only
+the pieces that go into the output. Checked against the old implementation at
+every caret position of 14 strings, emoji ZWJ sequences and combining marks
+included.
+
+**The `barChart` regression from v1.10.1 is paid back.** That release listed a
+row going the wrong way — 27 → 38 µs, the price of measuring labels by their
+visible width instead of their UTF-16 length — rather than burying it. The
+correctness fix stays; the cost is gone. `barChart/3x24-stacked` now benches at
+**20 µs**, below where it was before the fix, because the copies it was making
+of its input turned out to be worth more than the measurement ever cost.
+
+### Measured and rejected
+
+Both of these are recorded in the source so they are not tried again:
+
+- **zlib's DO16 unrolling for `adler32`: 0.83x**, i.e. slower. V8 optimizes
+  the tight, obviously-bounded loop better than the hand-unrolled form.
+- **Routing `createPaletteMapper` through `rgbToOklabInto`** with a scratch
+  buffer, to drop the object for the argument and the one for the result,
+  measured between 0.91x and 1.24x across runs — which is to say it measured
+  nothing. V8 already escape-analyzes both objects away there, so the scratch
+  buffer bought only more code. Reverted.
+
+### Removed
+
+- `lengthCode` and `distanceCode` in `deflate` — the flat tables replaced
+  them, and two ways to classify the same thing is one too many.
+- `CLASSES` in `prompts` — the four regexes the single pass replaced.
+- A placeholder `() => {}` for `createApp`'s promise resolver, which the
+  `Promise` executor overwrites synchronously and so could never be called.
+
+### Changed
+
+`extent` in `charts` was split: the rule for a pinned or constant range now
+lives in `bounds`, which both the array path and the three charts that measure
+in place share. One rule, written once.
+
 ## [1.10.1] — Phases 11 and 12 faster, five clamps become one
 
 Patch release. No new features, no API changes, no behaviour changes except
