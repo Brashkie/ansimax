@@ -112,6 +112,23 @@ export interface AppOptions {
    * what a harness holding a non-TTY stream wants.
    */
   stopWithoutTTY?: boolean;
+  /**
+   * Let the terminal scroll rows that only changed position, instead of
+   * rewriting them. Default `false`.
+   *
+   * This is {@link renderFrame}'s `scroll`, and it is the option a scrolling
+   * list wants: when a frame is the last one shifted by a row, the rows that
+   * moved are moved rather than redrawn — on a 40-row log that is an order of
+   * magnitude fewer bytes a frame. A frame that did not scroll is unaffected,
+   * because both renderings are priced and the shorter one is emitted.
+   *
+   * Off by default because a scroll region spans the terminal's full width.
+   * An app drawing to the whole terminal is exactly the case it is safe for;
+   * an app sharing the screen with something else is the case it is not.
+   *
+   * @since 1.10.4
+   */
+  scroll?: boolean;
 }
 
 /** A running application. */
@@ -257,7 +274,9 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     // In snapshot mode the frame is text in a file, not an update to a
     // screen: `renderFrame` would emit cursor moves to place each row, which
     // mean nothing to a stream and everything to whoever reads it back.
-    emit(snapshot ? result.lines.join('\n') : renderFrame(previous, result.lines));
+    emit(snapshot
+      ? result.lines.join('\n')
+      : renderFrame(previous, result.lines, { scroll: opts.scroll === true }));
     previous = result.lines;
   };
 

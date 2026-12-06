@@ -272,3 +272,35 @@ describe('createScreenBuffer dimension guards (v1.9.5)', () => {
     expect(buf.height).toBe(2);
   });
 });
+
+describe('renderFrame — relative moves on the measured path (v1.10.4)', () => {
+  // A row of plain ASCII takes the fast path, where a column is an index. The
+  // measured path is the one that converts indices to columns by weighing
+  // glyphs, and it has its own relative-move arithmetic — so it needs its own
+  // test, with a row the fast path will not touch.
+  const prev = `日${'a'.repeat(12)}日`;
+  const next = `本${'a'.repeat(12)}本`;
+
+  it('reaches a later run with a relative move, counting columns not characters', () => {
+    // The gap is 12 *columns*: one wide glyph plus twelve narrow ones is 14
+    // columns, and the second run starts at column 14 having left the cursor
+    // at column 2. Counting characters would have said 13.
+    expect(renderFrame([prev], [next], { relativeMoves: true }))
+      .toBe('\x1b[1;1H本\x1b[12C本');
+  });
+
+  it('restates the position without relative moves', () => {
+    expect(renderFrame([prev], [next])).toBe('\x1b[1;1H本\x1b[1;15H本');
+  });
+
+  it('prefers the absolute move when it is no longer', () => {
+    // Column 1 is `\x1b[1;2H` at six bytes and `\x1b[C` at three, but a
+    // three-digit gap costs six too — and the tie goes to the absolute one,
+    // because it is self-correcting.
+    const wideRow = `日${'a'.repeat(200)}日`;
+    const changed = `本${'a'.repeat(200)}本`;
+    const out = renderFrame([wideRow], [changed], { relativeMoves: true });
+    expect(out).toContain('\x1b[1;1H本');
+    expect(out.endsWith('本')).toBe(true);
+  });
+});

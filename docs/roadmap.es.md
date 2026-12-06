@@ -127,6 +127,8 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Abstracción de eventos de teclado** — `parseKey` normaliza flechas, modificadores (Ctrl/Alt/Shift), teclas de función/navegación y códigos Ctrl-letra en `{ name, ctrl, meta, shift }` (v1.9.0); **`matchKey`** compara un evento contra un atajo tipo `'ctrl+c'` / `'shift+tab'` (v1.9.1)
 - [x] **Decodificación de chunks multi-secuencia** — `splitSequences` tokeniza un chunk crudo de stdin sin pérdida (los reportes de mouse y los code points astrales quedan enteros); `parseKeys` decodifica todas las teclas que contiene (v1.9.3)
 - [x] **Dispatcher de atajos** — `createKeymap()` asocia atajos a handlers, con dedup canónico y match exacto de modificadores; `handle` devuelve `false` para que las teclas no mapeadas pasen como texto (v1.9.3)
+- [x] **Detección de scroll por hardware** — `renderFrame({ scroll: true })` detecta que un frame es el anterior desplazado y hace que la terminal mueva esas filas (`DECSTBM` + `SU`/`SD`) en vez de reescribirlas: 11,6x menos bytes en 200 frames de un log de 80×40. El desplazamiento se encuentra por votación — cada fila del frame nuevo que también aparece en el viejo nomina el desplazamiento que la llevaría ahí, y las filas demasiado comunes para ser evidencia se abstienen — y después se *cotiza*, así que un frame donde la mitad de las filas son nuevas se renderiza del modo plano. `scrollPlan` / `applyScroll` / `scrollEscape` se exportan para un renderizador que quiera la decisión sin este emisor (v1.10.4)
+- [x] **Camino rápido ASCII** — una fila de ASCII plano no tiene glifos anchos ni de ancho cero, así que un índice de carácter ya es una columna de terminal y toda la medición de ancho se puede saltear. `diffRow` y `renderFrame` lo detectan en una pasada: 2,7x más rápido que v1.10.3 y *más rápido que el código previo a v1.10.3 que estaba mal*, byte-idéntico en 90.000 filas aleatorias y 48.000 frames. El merge greedy de runs se probó óptimo por separado contra fuerza bruta sobre todas las 2ⁿ combinaciones (v1.10.4)
 - [x] **Framework TUI completo** — `createApp`: un árbol de componentes reactivo sobre las piezas de arriba. `signal` / `computed` / `effect` rastrean dependencias observando las lecturas, así que las dependencias del frame son lo que leen las vistas y una escritura programa exactamente un redibujado — una derivación cuyo resultado no cambió detiene la propagación. `layoutTree` acomoda los nodos en filas o columnas y registra un rectángulo por nodo, que es lo que hace posible el orden de foco con Tab y el hit-testing del mouse; cada redibujado pasa por `renderFrame`, así que un frame que cambió una fila emite una fila. El I/O se inyecta y la librería nunca llama `process.exit` (v1.10.2)
 
 ### ✅ Fase 10 — Charts de terminal
@@ -139,6 +141,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Scatter plots** — `scatterPlot`: canvas braille a 2×4 sub-celdas, una celda carga hasta 8 puntos; marcador plano opcional, la cobertura de puntos llega al `colorFn` (v1.10.0)
 - [x] **Box plots / candlestick** — `boxPlot` + `boxStats` (resumen de cinco números con cuartiles interpolados) y `candlestick` (cuerpo entre apertura y cierre, mecha a los extremos, regla doji, hooks de color up/down separados) (v1.10.0)
 - [x] **Streaming en tiempo real** — `createStreamChart`: ventana móvil acotada con `push`/`pushAll`/`clear` encadenables, auto-escala a la ventana o escala fija, renderizado como área o barras (v1.10.0)
+- [x] **Ejes y selección de ticks** — `axisTicks` es el *algoritmo extendido de Wilkinson* de Talbot, Lin & Hanrahan (2010), el etiquetado que usan `pretty` de R, ggplot y d3: cada conjunto candidato de etiquetas se puntúa por simplicidad, cobertura, densidad y legibilidad, y la búsqueda se ordena para conocer el máximo de cada componente antes de descender, que es lo que hace que un criterio exhaustivo corra en 2,7 µs. Tres modos de límite, porque responden preguntas distintas — etiquetas libres, etiquetas que contienen el rango, etiquetas dentro de él. `withAxes` enmarca un cuerpo de plot con un eje Y etiquetado, una regla en X y gridlines que rellenan sólo celdas vacías, así que pasan por detrás de los datos; `axis: true` lo cablea en `lineChart`, `areaChart` y `scatterPlot`. Validado contra un recorrido exhaustivo de toda la caja de candidatos en los tres modos (v1.10.4)
 - [x] **Compositor de plots** — `composePlots`: paneles en grid con títulos, alineados a un ancho común descontando los escapes ANSI, así los charts con color cuadran con los planos (v1.10.0)
 
 ### ✅ Fase 11 — Formularios e input
@@ -193,17 +196,17 @@ automáticamente el mejor método portable.
 
 ### 🟡 Fase 14 — Capa de reactividad (framework TUI)
 
-Cuatro de estos salieron en v1.10.2 como el último ítem de la Fase 9, que es
-por qué ese ítem y esta fase describen el mismo trabajo — el roadmap fue
-acumulando la duplicación con el tiempo, y los cuatro de abajo son donde
-realmente cayó.
+Los primeros cuatro salieron en v1.10.2 como el último ítem de la Fase 9, que
+es por qué ese ítem y esta fase describen el mismo trabajo — el roadmap fue
+acumulando la duplicación con el tiempo, y estas entradas son donde realmente
+cayó. El bus y el router siguieron en v1.10.4; quedan dos ítems.
 
 - [x] **Ciclo de vida de componentes** (hooks de mount/unmount/update) — `onMount` devuelve su propio teardown, `onCleanup` registra teardown por corrida del effect, y detener la app desmonta todo el árbol (v1.10.2)
 - [x] **Estado reactivo** (re-render automático al cambiar los datos, signals o hooks) — `signal` / `computed` / `effect`, rastreando dependencias al observar las lecturas (v1.10.2)
 - [x] **Diffing de DOM virtual** (updates a nivel de línea) — cada redibujado pasa por `renderFrame`, que emite solo las filas que cambiaron (v1.10.2)
 - [x] **Loop de aplicación** (un árbol de render con ciclo de vida completo) — `createApp`: un effect alrededor del layout, así que una escritura programa exactamente un redibujado (v1.10.2)
-- [ ] **Event bus** (comunicación entre componentes) — hoy las teclas y el mouse burbujean por los ancestros, que es enrutamiento, no un bus donde dos nodos cualesquiera puedan publicar
-- [ ] **Routing** (apps multi-pantalla con historial)
+- [x] **Event bus** (comunicación entre componentes) — `createEventBus`: publish/subscribe tipado para los mensajes que un árbol no puede rutear, ya que una barra de estado que quiere saber cuándo terminó un guardado no es ancestro de lo que guardó. El despacho trabaja desde un snapshot, así que un handler que se desuscribe en medio de un `emit` no hace que el loop se saltee al siguiente; un handler que lanza queda aislado y su falla se reporta en vez de tragarse; la recursión está acotada y la cota nombra la cadena. `once`, `any` y `waitFor` con `AbortSignal`, timeout y filtro (v1.10.4)
+- [x] **Routing** (apps multi-pantalla con historial) — `createRouter`: patrones `:param` y `*catch-all` ordenados por **especificidad y no por orden de declaración**, así que `/users/new` no puede quedar tapada por `/users/:id`; parseo de query, rutas con nombre vía `href`, un historial que descarta sus entradas hacia adelante cuando navegás desde el medio, y guards que pueden rechazar o redirigir — incluido rechazar un `back()`, que es lo que necesita un formulario sin guardar. La ruta actual es una señal, así que navegar redibuja los componentes que la renderizan y nada más (v1.10.4)
 - [ ] **Integración con DevTools** (inspeccionar el árbol, marcar nodos cambiados)
 - [ ] **Estilos CSS-in-TS** (estilos con alcance por componente)
 

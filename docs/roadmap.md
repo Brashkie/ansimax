@@ -133,6 +133,8 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 - [x] **Keyboard event abstraction** — `parseKey` normalizes arrows, modifiers (Ctrl/Alt/Shift), function/navigation keys, and Ctrl-letter codes into `{ name, ctrl, meta, shift }` (v1.9.0); **`matchKey`** tests an event against a keybinding string like `'ctrl+c'` / `'shift+tab'` (v1.9.1)
 - [x] **Multi-sequence chunk decoding** — `splitSequences` tokenizes one raw stdin chunk losslessly (mouse reports and astral-plane code points stay whole); `parseKeys` decodes every key in it (v1.9.3)
 - [x] **Keymap dispatcher** — `createKeymap()` binds shortcuts to handlers with canonical dedup and exact modifier matching; `handle` returns `false` so unmatched keys fall through as text (v1.9.3)
+- [x] **Hardware scroll detection** — `renderFrame({ scroll: true })` recognizes that a frame is the previous one shifted and has the terminal move those rows (`DECSTBM` + `SU`/`SD`) instead of rewriting them: 11.6x fewer bytes over 200 frames of an 80×40 log. The shift is found by a vote — every row of the new frame that also occurs in the old one nominates the shift that would carry it there, and rows too common to be evidence abstain — and then *priced*, so a frame where half the rows are new is rendered the plain way instead. `scrollPlan` / `applyScroll` / `scrollEscape` are exported for a renderer that wants the decision without this one's emitter (v1.10.4)
+- [x] **ASCII fast path** — a row of plain ASCII has no wide glyph and no zero-width one, so a character index already is a terminal column and the whole width measurement is skippable. `diffRow` and `renderFrame` detect it in one pass: 2.7x faster than v1.10.3 and *faster than the pre-v1.10.3 code that was wrong*, byte-identical over 90,000 random rows and 48,000 frames. The greedy run merge was separately proven optimal against brute force over all 2ⁿ merge choices (v1.10.4)
 - [x] **Full TUI framework** — `createApp`: a reactive component tree on top of the pieces above. `signal` / `computed` / `effect` track dependencies by watching reads, so the frame's dependencies are whatever the views read and a write schedules exactly one redraw — a derivation whose result did not change stops the propagation. `layoutTree` arranges nodes in rows or columns and records a rectangle per node, which is what makes Tab focus order and mouse hit-testing possible; each redraw goes through `renderFrame`, so a frame that changed one row emits one row. I/O is injected and the library never calls `process.exit` (v1.10.2)
 
 ### ✅ Phase 10 — Terminal charts
@@ -145,6 +147,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 - [x] **Scatter plots** — `scatterPlot`: a Braille canvas at 2×4 sub-cells, so one cell carries up to 8 points; optional plain marker, dot coverage passed to `colorFn` (v1.10.0)
 - [x] **Box plots / candlesticks** — `boxPlot` + `boxStats` (five-number summary with interpolated quartiles) and `candlestick` (body between open and close, wick to the extremes, doji rule, separate up/down color hooks) (v1.10.0)
 - [x] **Real-time streaming charts** — `createStreamChart`: a bounded rolling window with `push`/`pushAll`/`clear` chaining, auto-scaling to the window or a pinned scale, rendered as an area or bars (v1.10.0)
+- [x] **Axes and tick selection** — `axisTicks` is Talbot, Lin & Hanrahan's *extended Wilkinson algorithm* (2010), the labelling R's `pretty`, ggplot and d3 all reach for: each candidate label set is scored on simplicity, coverage, density and legibility, and the search is ordered so that each component's maximum is known before descending, which is what makes an exhaustive criterion run in 2.7 µs. Three bound modes, because they answer different questions — labels free, labels containing the range, labels inside it. `withAxes` frames a plot body with a labelled y axis, an x rule and gridlines that fill only blank cells, so they pass behind the data; `axis: true` wires it into `lineChart`, `areaChart` and `scatterPlot`. Validated against an exhaustive walk of the whole candidate box in all three modes (v1.10.4)
 - [x] **Plot composer** — `composePlots`: panels into a grid with titles, padded to a common width with ANSI escapes discounted when measuring, so coloured charts align with plain ones (v1.10.0)
 
 ### ✅ Phase 11 — Forms & Input
@@ -199,16 +202,17 @@ best portable method automatically.
 
 ### 🟡 Phase 14 — Reactivity layer (TUI framework)
 
-Four of these shipped in v1.10.2 as Phase 9's last item, which is why that
+The first four shipped in v1.10.2 as Phase 9's last item, which is why that
 item and this phase describe the same work — the roadmap grew the duplication
-over time and the four below are where it actually landed.
+over time, and these entries are where it actually landed. The bus and the
+router followed in v1.10.4; two items remain.
 
 - [x] **Component lifecycle** (mount/unmount/update hooks) — `onMount` returns its own teardown, `onCleanup` registers teardown per effect run, and stopping the app unmounts the whole tree (v1.10.2)
 - [x] **Reactive state** (auto re-render on data change, signals or hooks) — `signal` / `computed` / `effect`, tracking dependencies by watching reads (v1.10.2)
 - [x] **Virtual DOM diffing** (line-level updates) — every redraw goes through `renderFrame`, which emits only the rows that changed (v1.10.2)
 - [x] **Application loop** (single render tree with full lifecycle) — `createApp`: one effect around the layout pass, so a write schedules exactly one redraw (v1.10.2)
-- [ ] **Event bus** (component communication) — key and mouse events bubble through ancestors today, which is routing, not a bus any two nodes can publish to
-- [ ] **Routing** (multi-screen apps with history)
+- [x] **Event bus** (component communication) — `createEventBus`: typed publish/subscribe for the messages a tree cannot route, since a status bar that wants to know when a save finished is not an ancestor of the thing that saved. Dispatch works from a snapshot, so a handler that unsubscribes mid-`emit` does not make the loop skip the next one; a throwing handler is isolated and its failure reported rather than swallowed; recursion is bounded and the bound names the chain. `once`, `any`, and `waitFor` with an `AbortSignal`, a timeout and a filter (v1.10.4)
+- [x] **Routing** (multi-screen apps with history) — `createRouter`: `:param` and `*catch-all` patterns ranked by **specificity rather than declaration order**, so `/users/new` cannot be shadowed by `/users/:id`; query parsing, named routes with `href`, a history that drops its forward entries when you navigate from the middle, and guards that may refuse or redirect — including refusing a `back()`, which is what an unsaved form needs. The current route is a signal, so navigating redraws the components that render it and nothing else (v1.10.4)
 - [ ] **DevTools integration** (inspect component tree, mark changed nodes)
 - [ ] **CSS-in-TS styling** (scoped styles per component)
 

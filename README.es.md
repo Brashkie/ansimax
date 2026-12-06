@@ -117,7 +117,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.365 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.585 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -197,6 +197,9 @@ console.log(themes.primary('primary de cyberpunk'));
 - 📐 **Layout por restricciones** — `createSolver`: el simplex incremental de Cassowary con fuerzas required / strong / medium / weak. Declarás relaciones entre tamaños y el solver encuentra la asignación; `edit` + `suggest` hacen de un resize unos pocos pivots. `solveSizes` es el atajo de una llamada para una tira de paneles
 - 🧩 **Plugins** — `createRegistry` para aportes validados y con namespaces (temas, fuentes, animaciones); `applyPlugin` para cargar un objeto plano que exporta un paquete y `remove()` para sacarlo; `registerCapabilityProvider` para enchufar un detector delante de la detección de terminal; `streamRenderer` / `stringRenderer` para que la salida sea un parámetro
 - 🧬 **Framework TUI** — `createApp`: un árbol de componentes reactivo. `signal` / `computed` / `effect` descubren sus dependencias observando las lecturas, así que una escritura redibuja exactamente lo que debe; un árbol de nodos con un rectángulo cada uno da el orden de foco con Tab y el hit-testing del mouse. La I/O se inyecta y nunca llama `process.exit`
+- 📡 **Bus de eventos y router** — `createEventBus` para los mensajes que un árbol no puede rutear (despacho desde un snapshot, un handler que lanza queda aislado, recursión acotada, `waitFor` para hacer `await` de un evento); `createRouter` para apps multi-pantalla — patrones `:param` / `*catch-all` ordenados por especificidad y no por orden de declaración, historial con guards que pueden rechazar un `back()`, y la ruta actual como señal, así que navegar redibuja sólo lo que la renderiza
+- 📊 **Charts** — barras, líneas (Braille, anti-aliasing de Wu), áreas, heatmaps, tortas, scatter, box plots, candlesticks, ventanas en streaming — y **ejes cuyos números se eligen, no se interpolan**: `axisTicks` es el algoritmo extendido de Wilkinson de Talbot, Lin & Hanrahan, así que una serie que topa en 82 queda etiquetada `0 20 40 60 80`
+- 🖥️ **Renderizado consciente del scroll** — `renderFrame({ scroll: true })` detecta que un frame es el anterior desplazado y hace que la terminal mueva las filas en vez de reescribirlas: **11,6x menos bytes** en un log de 40 filas. Se cotiza contra el renderizado plano en cada frame, así que nunca es el más caro de los dos
 - 🛠️ **Utils** — Primitivas ANSI, control del cursor, hyperlinks de terminal (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
 
 ---
@@ -414,12 +417,12 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | ✅ | **6** | Motor de animaciones | 11/11 |
 | ✅ | **7** | Ecosistema de progreso | 10/10 |
 | ✅ | **8** | Detección de capacidades | 11/11 |
-| ✅ | **9** | Renderizado avanzado | 11/11 |
-| ✅ | **10** | Charts de terminal | 10/10 |
+| ✅ | **9** | Renderizado avanzado | 13/13 |
+| ✅ | **10** | Charts de terminal | 11/11 |
 | ✅ | **11** | Formularios e input | 9/9 |
 | ✅ | **12** | Imagen y media | 11/11 |
 | 🟡 | **13** | Sistema de plugins | 7/8 |
-| 🟡 | **14** | Capa de reactividad (framework TUI) | 4/8 |
+| 🟡 | **14** | Capa de reactividad (framework TUI) | 6/8 |
 | 🔵 | **15** | Pipeline de estilos AXSS / AXB (ecosistema) | 0/8 |
 
 Cada ítem, con lo que abarca y la versión en que salió, está en
@@ -428,12 +431,12 @@ Cada ítem, con lo que abarca y la versión en que salió, está en
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 4.365 tests
+npm test              # Correr los 4.585 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.10.3):
+Cobertura (a v1.10.4):
 
 | Métrica | Score |
 |---|:-:|
@@ -441,8 +444,8 @@ Cobertura (a v1.10.3):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Tests totales** | **4.365** |
-| **Test suites** | 50 |
+| **Tests totales** | **4.585** |
+| **Test suites** | 54 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
 
@@ -567,7 +570,7 @@ ansimax/
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Harness de benchmark sin dependencias + baseline
 ├── examples/           24 ejemplos (TS) + 2 (JS — ESM y CJS)
-└── src/__tests__/      50 suites de test, 4.365 tests
+└── src/__tests__/      54 suites de test, 4.585 tests
 ```
 
 ---
@@ -578,91 +581,172 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.10.3 — Fase 9 afilada, Fase 13 casi cerrada
+### v1.10.4 — Scroll, ejes, y una corrección que dejó de costar
 
-- 📐 **Fase 14: un solver de restricciones** — `createSolver` es Cassowary, el
-  simplex incremental que usa Auto Layout de Apple, y el ítem más difícil del
-  catálogo de algoritmos de este proyecto. Declarás relaciones entre tamaños
-  (`a == b`, `sidebar >= 20`, `left == total × 0.3`) con fuerzas required /
-  strong / medium / weak, y el solver encuentra la asignación que cumple todas
-  las obligatorias y se aparta de las blandas en proporción a cuánto tiran.
-  `edit` + `suggest` hacen de un resize unos pocos pivots en lugar de resolver
-  de nuevo, y `solveSizes` es el atajo de una llamada para una tira de paneles.
-  **Validado contra una búsqueda por fuerza bruta sobre el mismo programa
-  lineal** — 120 sistemas aleatorios, el óptimo real en todos — más el caso
-  canónico del punto medio, el límite de fuerzas fijado en sus dos lados,
-  independencia del orden desde cuatro órdenes de inserción, y 300 sistemas
-  aleatorios verificando que ninguna restricción obligatoria se viole nunca
-- 🐛 **Corregido: `renderFrame` ubicaba en la columna equivocada todo run
-  después de un glifo ancho** — presente desde v1.8.0, no nuevo de acá. La
-  columna de un edit es un índice sobre los caracteres de la fila, y una
-  terminal avanza por lo *ancho que dibuja* un glifo, así que un ideograma CJK
-  o un emoji corría todo lo siguiente una columna. Peor: un run que *cambia* el
-  ancho de un glifo mueve todas las celdas que siguen, que el diff llama
-  iguales porque sus caracteres lo son. Encontrado replayando frames en un VT
-  que avanza por ancho de display: de 17.558 filas con CJK, emoji y ASCII
-  mezclados el renderer viejo erraba **5.113 y el nuevo ninguna**
-- ⚡ **Una lista larga ahora cuesta su ventana, no su largo** — `viewport`
-  decide qué porción está en pantalla en tiempo constante, así que una vista
-  rebana sus datos y dibuja solo eso. Una lista de 10.000 filas en 200 frames
-  pasó de **26.016 ms a 70 ms (371x)**, y el número con ventana casi no se
-  mueve con el largo de la lista, que es justamente el punto. No guarda estado:
-  la ventana se *deriva* del cursor, así que no pueden desincronizarse — el bug
-  que termina teniendo todo offset de scroll guardado. 149.432 casos verifican
-  que el cursor siempre está dentro de la ventana, que un paso scrollea como
-  máximo una fila, y que el margen cede en los extremos en lugar de dejar un
-  hueco
-- ⚡ **Cada frame puede emitir menos bytes, si lo pedís** — `diffRow` cobraba siete bytes planos por
-  mover el cursor; el costo real depende del salto, y después de escribir un run
-  el cursor ya está en esa fila, así que al siguiente se llega con un `CUF`
-  relativo de tres o cuatro. Detrás de `relativeMoves: true`, porque un salto absoluto
-  reafirma la coordenada y corrige cualquier desacuerdo sobre dónde está el
-  cursor, mientras el relativo lo arrastra — y el **default es byte-idéntico a
-  v1.10.2**. Activado: una tabla de 24×8 con todas las celdas desplazadas emite
-  **1.362 → 1.042 bytes (23% menos)**, un dashboard **24% menos**, y una lista
-  cuyo cursor baja una fila **0%**, porque el primer salto de una fila es
-  absoluto igual. Verificado replayando los escapes en un VT y comparando
-  19.224 filas celda por celda en los dos modos
-- 🖥️ **La app sigue a la terminal** — `createApp` tomaba su tamaño una vez y lo
-  conservaba, así que un resize dejaba un frame que ya no entraba. Ahora escucha
-  en el *stream de salida* y no en `process.stdout`, que es lo que permite que un
-  test lo maneje, y repinta completo en lugar de diffear contra un frame que el
-  reflow invalidó. Una dimensión fijada queda fijada: eso fue una decisión
-- ⚡ **Myers sobre dos registros: `fuzzyDistance` hasta 8,37x** — un patrón de 33
-  caracteres se caía por un acantilado a la tabla O(m·n). La recurrencia es
-  bitwise salvo una suma, y el acarreo es lo único que la palabra baja tiene que
-  decirle a la alta. 33 caracteres **16 → 3,6 µs**, 64 caracteres **36 → 4,4 µs**,
-  y el costo deja de seguir al largo del patrón. **`fuzzySearch` no cambia
-  (0,99x)** — su costo es el prefiltro, no la comparación, y eso va a la vista en
-  lugar de escondido. 7.589 comparaciones contra un DP plano coinciden exactamente
-- 🧩 **Fase 13: cuatro de sus cinco ítems abiertos** — un plugin es un objeto
-  plano que exporta un paquete, así que aportar dos temas no requiere depender de
-  ansimax. `createRegistry` le da a temas, fuentes y animaciones un único almacén
-  validado y con namespaces en vez de tres casi-copias, con los aportes en
-  `scope/nombre` para que dos paquetes que traen un tema `dracula` no puedan
-  quedarse con el lugar del otro; `applyPlugin` valida todo antes de registrar
-  nada y devuelve un `remove()` que saca exactamente lo que puso;
-  `registerCapabilityProvider` enchufa un detector delante de
-  `detectCapabilities`, con `withCapabilities` forzando un perfil para un test;
-  `streamRenderer` y `stringRenderer` le dan nombre a la salida como parámetro, y
-  el segundo convierte un renderizado en un valor para verificar o snapshotear
-- 🐛 **Corregido: la Fase 14 estaba descrita como un solver Cassowary** en tres
-  entradas del changelog y en el código. Esa palabra no aparece en ningún lugar
-  del roadmap — la Fase 14 es la capa de reactividad, que salió en v1.10.2, y
-  cuatro de sus ocho ítems estaban completos pero anotados como cero. Corregido y
-  marcado
-- 🐛 **Corregido: una ventana de altura cero decía estar al fondo** de una lista
-  con filas. Lo encontró el barrido de invariantes, no la lectura del código
-- 🧹 **Eliminado** — `_distanceWith` en `fuzzy`, que quedó sin nada que hacer al
-  sacar la elección del algoritmo del bucle de búsqueda, y un caso `gap === 0`
-  inalcanzable en `diffRowCost`
-- 📄 **El README mide 31 KB en lugar de 153 KB** — GitHub difiere a un fetch del
-  cliente un README de ese tamaño, así que una IA o cualquier lector sin
-  JavaScript recibía un placeholder `Loading`, y npm lo truncaba a 64 KB a mitad
-  de una frase. El showcase, el roadmap y las notas por release se mudaron a
-  `docs/`, bilingües, sin perder nada
-- 🧪 **4.293 tests** en 49 suites, 100% de statements, functions y lines, `biome
-  ci` sin warnings
+- 🖥️ **Fase 9: que la terminal haga el scroll** — un redibujado con damage
+  tracking emite las filas que cambiaron, lo cual es correcto para un dashboard
+  y equivocado para un log: desplazá una lista de 40 filas una línea y *todas*
+  difieren, así que el diff reescribe las cuarenta mientras treinta y nueve ya
+  están en pantalla una fila más arriba. `renderFrame(prev, next, { scroll:
+  true })` lo detecta y hace que la terminal las mueva — **228.922 → 19.800
+  bytes en 200 frames de un log de 80x40, 11,6x menos**. La detección es una
+  votación: cada fila de `next` que también aparece en `prev` nomina el
+  desplazamiento que la llevaría ahí, y las filas demasiado comunes para ser
+  evidencia se abstienen. La decisión es una cuenta de bytes, no un argumento —
+  se cotizan los dos renderizados y se devuelve el más corto, así que un frame
+  que no scrolleó nunca sale más grande. Verificado replayando los bytes
+  emitidos en un VT que modela `DECSTBM` y `SU`/`SD`: 4.320 transiciones de
+  frame, con y sin CJK y emoji, cada pantalla igual al frame pedido
+
+```js
+import { renderFrame } from 'ansimax';
+
+const prev = Array.from({ length: 6 }, (_, i) => `line ${i} — something different ${i * 31}`);
+const next = prev.slice(1).concat(['line 6 — something different 186']);
+
+renderFrame(prev, next).length;                   // 97 bytes — seis filas reescritas
+renderFrame(prev, next, { scroll: true }).length; // 51 bytes — una fila y un scroll
+// \x1b[1;6r\x1b[1S\x1b[r … la banda, el desplazamiento, los márgenes de vuelta
+```
+
+- ⚡ **Fase 9: la corrección de ancho de v1.10.3 ya cuesta menos que nada** —
+  v1.10.3 arregló un bug real (un run después de un glifo ancho caía una
+  columna corrido) y la corrección medía el ancho de display, lo que costaba
+  1,75x. No tiene por qué: en una fila de ASCII plano ningún glifo mide dos
+  columnas y ninguno mide cero, así que un índice *ya es* una columna — y ese
+  es el caso común, no uno raro. `diffRow` y `renderFrame` ahora lo detectan en
+  una pasada. **18,9 µs contra 51,1 µs en v1.10.3, y 29,1 µs en la v1.10.2 que
+  estaba mal** — más rápido que la versión rota, y byte-idéntico a v1.10.3 en
+  90.000 filas aleatorias y 48.000 frames
+- 🧮 **Fase 9: el merge greedy de runs ya era óptimo** — fuerza bruta sobre
+  todas las 2ⁿ combinaciones de merge en 24.000 filas aleatorias y cuatro
+  modelos de costo no encontró un solo caso donde la respuesta greedy costara
+  un byte más que la mejor, así que el código no cambió. El modelo de costo
+  pasó a una función compartida, que es lo que evita que el camino rápido y el
+  medido discrepen, y la prueba quedó anotada al lado
+- 📊 **Fase 10: un eje, y el algoritmo que elige sus números** — todos los
+  charts dibujaban sus datos y dejaban al lector adivinar la escala. La mitad
+  interesante de cerrar eso es elegir los números: "números redondos cerca de
+  los datos" son cuatro reglas en competencia, porque `0 25 50 75 100` es más
+  simple que `0 20 40 60 80 100` y peor si los datos topan en 82. `axisTicks`
+  es el **algoritmo extendido de Wilkinson de Talbot, Lin & Hanrahan** (2010) —
+  el etiquetado que usan `pretty` de R, ggplot y d3. Cada candidato se puntúa
+  `w·(simplicidad, cobertura, densidad, legibilidad)`; el espacio de candidatos
+  es infinito, así que la búsqueda se ordena para conocer el máximo de cada
+  componente antes de descender y cortar la rama que no puede ganar. 2,7 µs, y
+  validado contra un recorrido exhaustivo de toda la caja de candidatos en los
+  tres modos
+
+```js
+import { axisTicks, lineChart } from 'ansimax';
+
+axisTicks(0, 82).ticks;                            // [ 0, 20, 40, 60, 80 ]
+axisTicks(0, 82, { bounds: 'contain' }).ticks;     // [ 0, 30, 60, 90 ]
+axisTicks(1000, 9412, { bounds: 'inside' }).ticks; // [ 1000, 3000, 5000, 7000, 9000 ]
+
+const data = Array.from({ length: 30 }, (_, i) => 50 + 40 * Math.sin(i / 4));
+console.log(lineChart(data, { width: 30, height: 6, axis: true }));
+```
+
+```
+   │⠀⠀⠀⢀⠤⠒⠉⠉⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠
+80 ┤⠀⢀⠔⠁⠀⠀⠀⠀⠀⠈⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀
+60 ┤⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀
+40 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢢⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠀⠀⠀⠀
+20 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠢⡀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀
+   │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠢⢄⣀⣀⠔⠊⠀⠀⠀⠀⠀⠀⠀
+   └──────────────────────────────
+```
+
+  `withAxes` enmarca cualquier cuerpo de plot, con una regla en X y gridlines
+  opcionales que rellenan sólo celdas vacías — un espacio, o la celda Braille
+  vacía de arriba — así que pasan *por detrás* de los datos, saltando las
+  secuencias de escape para que un chart con color conserve sus colores.
+  `axis: true` está cableado en `lineChart`, `areaChart` y `scatterPlot`, que
+  ya conocen los límites con los que dibujaron
+
+- 📡 **Fase 14: el bus de eventos** — las teclas y los reportes de mouse
+  burbujean por el árbol, lo cual es correcto para el input porque el input
+  tiene un lugar de origen, y equivocado para todo lo demás: una barra de
+  estado que quiere saber cuándo terminó un guardado no es ancestro de lo que
+  guardó. `createEventBus` despacha **desde un snapshot**, así que un handler
+  que se desuscribe durante un `emit` no hace que el loop se salte al
+  siguiente; **aísla un handler que lanza**, así que un listener roto no le
+  cuesta su evento a otro; y **acota la recursión**, así que dos handlers que
+  se emiten el evento del otro nombran la cadena en vez de desbordar el stack.
+  Más `once`, `any` y `waitFor` — el puente al `await`, con `AbortSignal`,
+  timeout y filtro. 0,06 µs por emit
+
+```js
+import { createEventBus } from 'ansimax';
+
+const bus = createEventBus();
+const off = bus.on('saved', ({ file }) => console.log('wrote', file));
+
+bus.emit('saved', { file: 'notes.md' });   // → wrote notes.md ; devuelve 1
+off();
+bus.emit('saved', { file: 'notes.md' });   // → devuelve 0
+
+setTimeout(() => bus.emit('ready', 7), 10);
+await bus.waitFor('ready');                // 7
+```
+
+- 🧭 **Fase 14: el router** — un match actual, una pila de historial y guards,
+  con la ruta actual como **señal**, así que una vista que la lee queda
+  suscripta y navegar redibuja sólo lo que renderiza la ruta. Las rutas se
+  ordenan por **especificidad y no por orden de declaración**, así que
+  `/users/new` le gana a `/users/:id` sin importar cuál vino primero — el
+  matching dependiente del orden deja que una ruta quede tapada por otra de
+  arriba, y el síntoma es una pantalla que nunca aparece. Un guard puede
+  rechazar o redirigir, y un `back()` es una navegación como cualquier otra,
+  así que un formulario sin guardar puede rechazarlo. 0,45 µs por resolve
+
+```js
+import { createRouter } from 'ansimax';
+
+const router = createRouter([
+  { path: '/', name: 'home' },
+  { path: '/users/:id', name: 'user' },
+  { path: '/users/new', name: 'new-user' },
+]);
+
+router.current.get().route.name;     // 'home'
+router.push('/users/new');
+router.current.get().route.name;     // 'new-user'  — no 'user'
+
+router.push('/users/42?tab=logs');
+router.current.get().params;         // { id: '42' }
+router.current.get().query;          // { tab: 'logs' }
+
+router.back();
+router.current.get().pathname;       // '/users/new'
+```
+
+- 🐛 **Arreglado: la búsqueda de Wilkinson extendido puntuaba un etiquetado que
+  pasa por cero como uno que no** — el bonus del cero es un cuarto de la
+  puntuación entera y se decidía con un módulo de punto flotante, así que
+  `-0.25 % 0.05` salía `-0.049999999999999996`. Encontrado comparando la
+  búsqueda podada contra un recorrido exhaustivo de la misma caja de candidatos
+- 🐛 **Arreglado: las etiquetas del eje se redondeaban a la precisión del
+  paso** — un salto de `j` permite que una secuencia *empiece* en `step / j`,
+  así que una primera etiqueta de `-0.825` necesita tres decimales y tenía uno:
+  etiquetas duplicadas con huecos desiguales. Y el test de precisión usaba una
+  tolerancia absoluta, así que un paso de `5e-10` parecía entero con *cero*
+  decimales y todas las etiquetas de un span de 1e-9 imprimían el mismo número
+- 🐛 **Arreglado: la ruta inicial por defecto de un router era la primera ruta
+  *ya ordenada*** — y el orden pone primero el patrón más estrecho, así que un
+  router declarado con `/` arriba arrancaba en `/users/new`
+- 🧹 **Limpieza** — dos guards inalcanzables eliminados de `scrollPlan` en vez
+  de cubiertos, con el comentario diciendo por qué en lugar de código que
+  finge lo contrario; un tick que cae una fila más allá del final del plot se
+  clampea a la fila más cercana en vez de descartarse; `withAxes` recorre sus
+  ticks de arriba hacia abajo, porque ascendente-y-gana-el-primero ponía la
+  etiqueta más baja en la fila de arriba de un chart de una fila; una regla en
+  X que quedaba una columna corta del plot de arriba; y `isAsciiText`
+  compartido desde `utils/helpers` en vez de escrito dos veces
+
+4.585 tests verdes en 54 suites, 100% de statements, functions y lines,
+`biome ci` con cero warnings.
 
 ## 🤝 Contribuir
 

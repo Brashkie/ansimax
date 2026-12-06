@@ -8,6 +8,170 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.10.4 — Scrolling, axes, and a correctness fix that stopped costing anything
+
+- 🖥️ **Phase 9: let the terminal do the scrolling** — a damage-tracked redraw
+  emits the rows that changed, which is right for a dashboard and wrong for a
+  log: scroll a 40-row list by one line and *every* row differs, so the diff
+  rewrites all forty while thirty-nine are already on screen one row up.
+  `renderFrame(prev, next, { scroll: true })` recognizes that and has the
+  terminal move them — **228,922 → 19,800 bytes over 200 frames of an 80x40
+  log, 11.6x fewer**. Recognition is a vote: every row of `next` that also
+  occurs in `prev` nominates the shift that would carry it there, and rows too
+  common to be evidence abstain. The decision is a byte count, not an
+  argument — both renderings are priced and the shorter one is returned, so a
+  frame that did not scroll is never made larger. Verified by replaying the
+  emitted bytes through a VT that models `DECSTBM` and `SU`/`SD`: 4,320 frame
+  transitions, with and without CJK and emoji, every screen equal to the frame
+  asked for
+
+```js
+import { renderFrame } from 'ansimax';
+
+const prev = Array.from({ length: 6 }, (_, i) => `line ${i} — something different ${i * 31}`);
+const next = prev.slice(1).concat(['line 6 — something different 186']);
+
+renderFrame(prev, next).length;                   // 97 bytes — six rows rewritten
+renderFrame(prev, next, { scroll: true }).length; // 51 bytes — one row and a scroll
+// \x1b[1;6r\x1b[1S\x1b[r … the band, the slide, the margins back
+```
+
+- ⚡ **Phase 9: the v1.10.3 width fix now costs less than nothing** — v1.10.3
+  fixed a real bug (a run after a wide glyph landed a column out) and the fix
+  measured display width, which cost 1.75x. It does not have to: in a row of
+  plain ASCII no glyph is two columns wide and none is zero, so an index
+  already *is* a column — and that is the common case, not a rare one. Both
+  `diffRow` and `renderFrame` now test for it in one pass. **18.9 µs against
+  51.1 µs in v1.10.3, and 29.1 µs in the v1.10.2 that was wrong** — faster
+  than the broken version, and byte-identical to v1.10.3 over 90,000 random
+  rows and 48,000 frames
+- 🧮 **Phase 9: the greedy run merge was already optimal** — brute force over
+  all 2ⁿ merge choices on 24,000 random rows in four cost models found not one
+  case where the greedy answer cost a byte more than the best one, so the code
+  did not change. The cost model moved into one shared function, which is what
+  keeps the fast and measured paths from disagreeing, and the proof is recorded
+  beside it
+- 📊 **Phase 10: an axis, and the algorithm that chooses its numbers** — every
+  chart drew its data and left the reader to guess the scale. The interesting
+  half of closing that is choosing the numbers: "round numbers near the data"
+  is four rules in competition, because `0 25 50 75 100` is simpler than
+  `0 20 40 60 80 100` and worse if the data stops at 82. `axisTicks` is
+  **Talbot, Lin & Hanrahan's extended Wilkinson algorithm** (2010) — the
+  labelling R's `pretty`, ggplot and d3 all reach for. Each candidate is scored
+  `w·(simplicity, coverage, density, legibility)`; the candidate space is
+  infinite, so the search is ordered so each component's maximum is known
+  before descending and a branch that cannot win is cut. 2.7 µs, and validated
+  against an exhaustive walk of the whole candidate box in all three modes
+
+```js
+import { axisTicks, lineChart } from 'ansimax';
+
+axisTicks(0, 82).ticks;                            // [ 0, 20, 40, 60, 80 ]
+axisTicks(0, 82, { bounds: 'contain' }).ticks;     // [ 0, 30, 60, 90 ]
+axisTicks(1000, 9412, { bounds: 'inside' }).ticks; // [ 1000, 3000, 5000, 7000, 9000 ]
+
+const data = Array.from({ length: 30 }, (_, i) => 50 + 40 * Math.sin(i / 4));
+console.log(lineChart(data, { width: 30, height: 6, axis: true }));
+```
+
+```
+   │⠀⠀⠀⢀⠤⠒⠉⠉⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠
+80 ┤⠀⢀⠔⠁⠀⠀⠀⠀⠀⠈⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀
+60 ┤⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀
+40 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢢⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠀⠀⠀⠀
+20 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠢⡀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀
+   │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠢⢄⣀⣀⠔⠊⠀⠀⠀⠀⠀⠀⠀
+   └──────────────────────────────
+```
+
+  `withAxes` frames any plot body, with an x rule and optional gridlines that
+  fill only blank cells — a space, or the empty Braille cell above — so they
+  pass *behind* the data, stepping over escape sequences so a coloured chart
+  keeps its colours. `axis: true` is wired into `lineChart`, `areaChart` and
+  `scatterPlot`, which already know the bounds they drew to
+
+- 📡 **Phase 14: the event bus** — keys and mouse reports bubble through the
+  tree, which is right for input because input has a place it came from, and
+  wrong for everything else: a status bar that wants to know when a save
+  finished is not an ancestor of the thing that saved. `createEventBus`
+  dispatches **from a snapshot**, so a handler that unsubscribes during an
+  `emit` does not make the loop skip the next one; **isolates a throwing
+  handler**, so one broken listener does not cost another its event; and
+  **bounds recursion**, so two handlers emitting each other's event name the
+  chain instead of overflowing the stack. Plus `once`, `any` and `waitFor` —
+  the bridge to `await`, with an `AbortSignal`, a timeout and a filter. 0.06 µs
+  an emit
+
+```js
+import { createEventBus } from 'ansimax';
+
+const bus = createEventBus();
+const off = bus.on('saved', ({ file }) => console.log('wrote', file));
+
+bus.emit('saved', { file: 'notes.md' });   // → wrote notes.md ; returns 1
+off();
+bus.emit('saved', { file: 'notes.md' });   // → returns 0
+
+setTimeout(() => bus.emit('ready', 7), 10);
+await bus.waitFor('ready');                // 7
+```
+
+- 🧭 **Phase 14: the router** — a current match, a history stack and guards,
+  with the current route as a **signal**, so a view that reads it is subscribed
+  and navigating redraws only what renders the route. Routes are ranked by
+  **specificity rather than declaration order**, so `/users/new` beats
+  `/users/:id` whichever came first — order-dependent matching lets a route be
+  shadowed by one above it, and the symptom is a screen that never appears. A
+  guard may refuse or redirect, and a `back()` is a navigation like any other,
+  so an unsaved form can refuse it. 0.45 µs a resolve
+
+```js
+import { createRouter } from 'ansimax';
+
+const router = createRouter([
+  { path: '/', name: 'home' },
+  { path: '/users/:id', name: 'user' },
+  { path: '/users/new', name: 'new-user' },
+]);
+
+router.current.get().route.name;     // 'home'
+router.push('/users/new');
+router.current.get().route.name;     // 'new-user'  — not 'user'
+
+router.push('/users/42?tab=logs');
+router.current.get().params;         // { id: '42' }
+router.current.get().query;          // { tab: 'logs' }
+
+router.back();
+router.current.get().pathname;       // '/users/new'
+```
+
+- 🐛 **Fixed: the extended Wilkinson search scored a labelling that passes
+  through zero as one that does not** — the zero bonus is a quarter of the whole
+  score and it was decided with a floating-point modulo, so `-0.25 % 0.05` came
+  out as `-0.049999999999999996`. Found by checking the pruned search against
+  an exhaustive walk of the same candidate box
+- 🐛 **Fixed: axis labels rounded to the step's precision** — a skip of `j`
+  lets a sequence start at `step / j`, so a first label of `-0.825` needs three
+  decimals and got one: duplicate labels with uneven gaps. And the precision
+  test used an absolute tolerance, so a step of `5e-10` looked like an integer
+  at *no* decimal places and every label on a 1e-9 span printed the same number
+- 🐛 **Fixed: a router's default initial path was the first route *as ranked***
+  — and ranking puts the narrowest pattern first, so a router declared with
+  `/` at the top started on `/users/new`
+- 🧹 **Cleanup** — two unreachable guards removed from `scrollPlan` rather than
+  covered, with the comment now saying why instead of the code pretending
+  otherwise; a tick landing a row past the end of a plot clamped to the nearest
+  row rather than dropped; `withAxes` walking its ticks top-down, since
+  ascending-with-first-wins put the lowest label on the top row of a one-row
+  chart; an x rule that was a column short of the plot above it; and
+  `isAsciiText` shared from `utils/helpers` rather than written twice
+
+4,585 tests green across 54 suites, 100% of statements, functions and lines,
+`biome ci` at zero warnings.
+
+---
+
 ### v1.10.3 — Phase 9 sharpened, Phase 13 nearly closed
 
 - ⚡ **A long list now costs its window, not its length** — `viewport` decides

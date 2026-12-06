@@ -1,4 +1,5 @@
 import { diffRow, diffRowCost } from '../diff/index.js';
+import type { DiffRowOptions } from '../diff/index.js';
 
 // Apply a diff back onto `prev` to confirm it reproduces `next` (in the
 // overlapping region).
@@ -177,5 +178,101 @@ describe('diffRow — the exact cost model (v1.10.3)', () => {
       expect(diffRow(prev, next, { relativeMoves: true })).toHaveLength(2);
       expect(diffRow(prev, next)).toHaveLength(1);
     }
+  });
+});
+
+// ─────────────────────────────────────────────
+//  The ASCII fast path (v1.10.4)
+//
+//  `diffRow` takes a different route through the function when both rows are
+//  plain ASCII — reading the strings where they are instead of spreading them
+//  into code-point arrays. Two routes to one answer is two chances to
+//  disagree, so what these pin is that they do not: every ASCII case is run
+//  again with each character mapped to a fullwidth one, which forces the
+//  measured path over a row of the same shape, and the edits have to line up.
+// ─────────────────────────────────────────────
+
+describe('diffRow — the ASCII fast path agrees with the measured path (v1.10.4)', () => {
+  /** Map printable ASCII to fullwidth, one code point for one code point. */
+  const wide = (text: string): string => {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      out += code === 0x20 ? '　' : String.fromCodePoint(code - 0x21 + 0xff01);
+    }
+    return out;
+  };
+
+  const OPTS: DiffRowOptions[] = [
+    {}, { relativeMoves: true }, { moveCost: 0 }, { moveCost: 1 },
+    { moveCost: 3 }, { moveCost: 7 }, { moveCost: 99 },
+    { moveCost: -1 }, { moveCost: Number.NaN }, { moveCost: 4, relativeMoves: true },
+  ];
+
+  it('produces the same runs for a mapped row', () => {
+    let seed = 13579;
+    const rnd = (): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const ALPHABET = ' abcXYZ0129.-|_+#';
+    const pickChar = (): string => ALPHABET[Math.floor(rnd() * ALPHABET.length)] as string;
+
+    let checked = 0;
+    for (let t = 0; t < 2500; t++) {
+      const len = Math.floor(rnd() * 50);
+      let prev = '';
+      for (let i = 0; i < len; i++) prev += pickChar();
+      // Same length, longer or shorter — all three are real cases, and the
+      // shorter one is where the two paths could most easily differ.
+      const shape = rnd();
+      const nlen = shape < 0.6 ? len
+        : shape < 0.8 ? len + Math.floor(rnd() * 8)
+          : Math.max(0, len - Math.floor(rnd() * 8));
+      let next = '';
+      for (let i = 0; i < nlen; i++) next += rnd() < 0.35 ? pickChar() : (prev[i] ?? pickChar());
+
+      const opts = OPTS[Math.floor(rnd() * OPTS.length)] as DiffRowOptions;
+      const fast = diffRow(prev, next, opts);
+      const measured = diffRow(wide(prev), wide(next), opts);
+      checked++;
+      expect(measured.map((e) => e.col)).toEqual(fast.map((e) => e.col));
+      expect(measured.map((e) => [...e.text].length)).toEqual(fast.map((e) => e.text.length));
+    }
+    expect(checked).toBe(2500);
+  });
+
+  it('takes the measured path for a row holding an escape sequence', () => {
+    // A control byte is not fast-pathed: an escape occupies no columns, and
+    // the fast path's whole premise is that an index is a column.
+    const prev = 'plain text here';
+    const next = `plain \x1b[31mtext\x1b[39m here`;
+    const edits = diffRow(prev, next);
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.col).toBe(6);
+  });
+
+  it('agrees on a row that only grew', () => {
+    expect(diffRow('abc', 'abcdef')).toEqual([{ col: 3, text: 'def' }]);
+    expect(diffRow('ａｂｃ', 'ａｂｃｄｅｆ'))
+      .toEqual([{ col: 3, text: 'ｄｅｆ' }]);
+  });
+
+  it('agrees on a row that only shrank', () => {
+    expect(diffRow('abcdef', 'abc')).toEqual([]);
+    expect(diffRow('ａｂｃｄ', 'ａｂｃ')).toEqual([]);
+  });
+
+  it('agrees that an empty next row is no edit', () => {
+    expect(diffRow('abc', '')).toEqual([]);
+    expect(diffRow('', '')).toEqual([]);
+  });
+
+  it('merges across a short gap on the fast path, as the model says', () => {
+    // Gap of 3 < 7, so the two changes become one run.
+    expect(diffRow('aXbbbYc', 'a_bbb_c')).toEqual([{ col: 1, text: '_bbb_' }]);
+    // Gap of 10 ≥ 7, so they stay apart.
+    expect(diffRow('aXbbbbbbbbbbYc', 'a_bbbbbbbbbb_c'))
+      .toEqual([{ col: 1, text: '_' }, { col: 12, text: '_' }]);
   });
 });

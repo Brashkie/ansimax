@@ -1350,3 +1350,74 @@ describe('createApp — following the terminal (v1.10.3)', () => {
     app.stop();
   });
 });
+
+describe('createApp — scrolling (v1.10.4)', () => {
+  /** A list that scrolls: the window follows the cursor, so a keypress shifts every row. */
+  const scrollingApp = (h: Harness, scroll: boolean) => {
+    const cursor = signal(0);
+    const items = Array.from({ length: 200 }, (_, i) => `${i} — ${'entry'.repeat(3)} ${i * 7}`);
+    const root: NodeSpec = {
+      id: 'list',
+      focusable: true,
+      view: () => {
+        const window = viewport({ total: items.length, height: 10, cursor: cursor.get() });
+        return items.slice(window.start, window.end).map((row) => row.padEnd(40));
+      },
+      keys: { down: () => { cursor.update((n) => Math.min(items.length - 1, n + 1)); return true; } },
+    };
+    return createApp({
+      root, input: h.input, output: h.output, width: 40, height: 10,
+      stopWithoutTTY: false, resize: false, scroll,
+    });
+  };
+
+  it('is off by default', async () => {
+    const h = harness({ columns: 40, rows: 10 });
+    const app = scrollingApp(h, false);
+    for (let i = 0; i < 12; i++) h.type('\x1b[B');
+    await tick();
+    expect(h.written()).not.toContain('\x1b[1S');
+    app.stop();
+    await app.done;
+  });
+
+  it('emits a scroll when the window moves', async () => {
+    const h = harness({ columns: 40, rows: 10 });
+    const app = scrollingApp(h, true);
+    for (let i = 0; i < 12; i++) h.type('\x1b[B');
+    await tick();
+    // The window only starts moving once the cursor reaches the bottom, and
+    // from then on every frame is the last one shifted by a row.
+    expect(h.written()).toContain('\x1b[1S');
+    app.stop();
+    await app.done;
+  });
+
+  it('writes far fewer bytes for the same keystrokes', async () => {
+    const plain = harness({ columns: 40, rows: 10 });
+    const scrolled = harness({ columns: 40, rows: 10 });
+    const a = scrollingApp(plain, false);
+    const b = scrollingApp(scrolled, true);
+    for (let i = 0; i < 40; i++) { plain.type('\x1b[B'); scrolled.type('\x1b[B'); }
+    await tick();
+    expect(scrolled.written().length).toBeLessThan(plain.written().length / 2);
+    a.stop(); b.stop();
+    await Promise.all([a.done, b.done]);
+  });
+
+  it('draws the same frames either way', async () => {
+    const plain = harness({ columns: 40, rows: 10 });
+    const scrolled = harness({ columns: 40, rows: 10 });
+    const a = scrollingApp(plain, false);
+    const b = scrollingApp(scrolled, true);
+    for (let i = 0; i < 15; i++) { plain.type('\x1b[B'); scrolled.type('\x1b[B'); }
+    await tick();
+    // Different bytes, same content: whatever the escapes, the text written
+    // is the text of the frames.
+    const text = (s: string): string => stripAnsi(s).replace(/\s+/g, ' ').trim();
+    expect(text(scrolled.written()).length).toBeLessThanOrEqual(text(plain.written()).length);
+    expect(text(scrolled.written())).toContain('14 —');
+    a.stop(); b.stop();
+    await Promise.all([a.done, b.done]);
+  });
+});

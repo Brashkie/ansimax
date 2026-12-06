@@ -58,6 +58,12 @@ export type { App, AppOptions, AppInput, AppOutput } from './app.js';
 export { viewport, scrollbar } from './viewport.js';
 export type { Viewport, ViewportRequest, ScrollbarThumb } from './viewport.js';
 
+export { createEventBus, BUS_ABORTED } from './bus.js';
+export type { EventBus, EventBusOptions, EventMap } from './bus.js';
+
+export { createRouter } from './router.js';
+export type { Router, RouterOptions, Route, RouteMatch, RouteGuard } from './router.js';
+
 import {
   signal as _signal, computed as _computed, effect as _effect,
   onCleanup as _onCleanup, untrack as _untrack, batch as _batch,
@@ -66,6 +72,8 @@ import {
 import { layoutTree as _layoutTree, nodeAt as _nodeAt, walkSpecs as _walkSpecs } from './component.js';
 import { createApp as _createApp } from './app.js';
 import { viewport as _viewport, scrollbar as _scrollbar } from './viewport.js';
+import { createEventBus as _createEventBus } from './bus.js';
+import { createRouter as _createRouter } from './router.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
@@ -82,4 +90,6 @@ export const tui = {
   walk: _walkSpecs,
   viewport: _viewport,
   scrollbar: _scrollbar,
+  bus: _createEventBus,
+  router: _createRouter,
 };

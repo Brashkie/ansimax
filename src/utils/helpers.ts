@@ -967,6 +967,30 @@ const VS16 = '\uFE0F';
  *  - 2 for wide CJK / emoji presentation
  *  - 1 for everything else
  */
+/**
+ * Whether every character of `text` is printable ASCII (`0x20`–`0x7e`).
+ *
+ * The question behind this one is "can I treat an index as a column": in
+ * plain ASCII no glyph is two cells wide and none is zero, so a string's
+ * character indices and its terminal columns are the same numbers and the
+ * whole of Unicode width measurement can be skipped. Control bytes are
+ * excluded deliberately — an embedded escape sequence occupies no columns at
+ * all, and a caller who put one in a row is exactly the case that must take
+ * the slow, measured path.
+ *
+ * One pass over a string V8 stores as one byte per character, against the
+ * array allocations and per-character classification the measured path needs.
+ *
+ * @since 1.10.4
+ */
+export const isAsciiText = (text: string): boolean => {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) return false;
+  }
+  return true;
+};
+
 export const charWidth = (char: string): number => {
   if (!char) return 0;
   // v1.9.4 fast path: every code point below U+0300 is plain width-1. The

@@ -1905,3 +1905,49 @@ describe('barrel coverage — v1.10.3 Phase 14', () => {
     expect(ns.sum).toBe(main.exprSum);
   });
 });
+
+describe('barrel coverage — v1.10.4', () => {
+  it('exports the Phase 9 scroll surface', async () => {
+    const main = await import('../index.js');
+    const prev = ['one', 'two', 'three', 'four'];
+    const next = ['two', 'three', 'four', 'five'];
+    expect(main.scrollPlan(prev, next)).toEqual({ shift: 1, matched: 3 });
+    expect(main.applyScroll(prev, 1)).toEqual(['two', 'three', 'four', '']);
+    expect(main.scrollEscape(0, 3, 1)).toBe('\x1b[1;4r\x1b[1S\x1b[r');
+
+    const ns = (main.default as { buffer: Record<string, unknown> }).buffer;
+    expect(ns.scrollPlan).toBe(main.scrollPlan);
+    expect(ns.applyScroll).toBe(main.applyScroll);
+    expect(ns.scrollEscape).toBe(main.scrollEscape);
+  });
+
+  it('exports the Phase 10 axis surface', async () => {
+    const main = await import('../index.js');
+    expect(main.axisTicks(0, 82).ticks).toEqual([0, 20, 40, 60, 80]);
+    expect(main.formatTick(1.5, 2)).toBe('1.50');
+    expect(main.withAxes(['..'], { min: 0, max: 1 })[0]).toBe('1 ┤..');
+
+    const ns = (main.default as { chart: Record<string, unknown> }).chart;
+    expect(ns.axisTicks).toBe(main.axisTicks);
+    expect(ns.formatTick).toBe(main.formatTick);
+    expect(ns.withAxes).toBe(main.withAxes);
+  });
+
+  it('exports the Phase 14 bus and router', async () => {
+    const main = await import('../index.js');
+    const bus = main.createEventBus();
+    let got: unknown = null;
+    bus.on('ping', (payload) => { got = payload; });
+    expect(bus.emit('ping', 42)).toBe(1);
+    expect(got).toBe(42);
+    expect(typeof main.BUS_ABORTED).toBe('symbol');
+
+    const router = main.createRouter([{ path: '/' }, { path: '/a/:id' }]);
+    expect(router.push('/a/7')).toBe(true);
+    expect(router.current.get()?.params).toEqual({ id: '7' });
+
+    const ns = (main.default as { tui: Record<string, unknown> }).tui;
+    expect(ns.bus).toBe(main.createEventBus);
+    expect(ns.router).toBe(main.createRouter);
+  });
+});

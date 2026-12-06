@@ -89,6 +89,34 @@ const framesNext = framesPrev.map((rows) => {
 });
 const framePairs = framesPrev.map((prev, i) => [prev, framesNext[i]]);
 
+// v1.10.4 — a scrolling frame: the log case, where every row differs because
+// every row moved. Rows carry different text, which is what makes moving them
+// cheaper than rewriting them.
+const LOG_WORDS = ['GET /api/users', 'POST /login', 'cache miss', 'retry 2/3',
+  'flush 128 rows', 'connection reset', 'warm start', 'index rebuilt'];
+const logLine = (n) =>
+  `${String(n).padStart(5, '0')} ${LOG_WORDS[(n * 7 + (n >> 3)) % LOG_WORDS.length]} (${(n * 37) % 900}ms)`.padEnd(78);
+const scrollPairs = vary((i) => {
+  const prev = Array.from({ length: 40 }, (_, r) => logLine(i * 40 + r));
+  return [prev, prev.slice(1).concat([logLine(i * 40 + 40)])];
+});
+
+// v1.10.4 — axis labelling: ranges at assorted magnitudes, since the search's
+// pruning depends on the decade it starts from.
+const axisRanges = vary((i) => [i * 0.37 - 20, i * 0.37 - 20 + 10 ** ((i % 5) - 2) * 83]);
+const axisBody = lib.lineChart(
+  Array.from({ length: 80 }, (_, i) => Math.sin(i / 7) * 50 + 50),
+  { width: 80, height: 20 },
+).split('\n');
+
+// v1.10.4 — the event bus and the router.
+const benchBus = lib.createEventBus();
+for (let i = 0; i < 4; i++) benchBus.on('tick', () => undefined);
+const benchRouter = lib.createRouter([
+  { path: '/' }, { path: '/users/:id' }, { path: '/users/new' }, { path: '/files/*rest' },
+]);
+const routePaths = vary((i) => `/users/${i}`);
+
 const candidates = (count) => {
   const list = [];
   for (let i = 0; i < count; i++) list.push(`module-${i.toString(36)}-handler`);
@@ -226,6 +254,13 @@ const cases = [
 
   // Frame diffing — the render hot path.
   ['renderFrame/80x24-1-edit', (p) => lib.renderFrame(p[0], p[1]).length, framePairs, 20_000],
+  // v1.10.4 — the same transition with and without the terminal doing the
+  // scrolling. The second is slower per call and emits an order of magnitude
+  // fewer bytes, which is the trade the option exists to let a caller make.
+  ['renderFrame/40-row-scroll-off', (p) => lib.renderFrame(p[0], p[1]).length, scrollPairs, 3_000],
+  ['renderFrame/40-row-scroll-on',
+    (p) => lib.renderFrame(p[0], p[1], { scroll: true }).length, scrollPairs, 3_000],
+  ['scrollPlan/40-rows', (p) => lib.scrollPlan(p[0], p[1]).shift, scrollPairs, 20_000],
 
   // Fuzzy search — linear scan today; this is the case the trie should fix.
   ['fuzzySearch/1k-candidates', (q) => lib.fuzzySearch(q, pool1k, { limit: 10 }).length, queries, 500],
@@ -241,6 +276,11 @@ const cases = [
   ['scatterPlot/2k-braille', (p) => lib.scatterPlot(p, { width: 80, height: 20 }).length, cloud2k, 1_000],
   ['pieChart/r15', (s) => lib.pieChart(s, { radius: 15 }).length, pies, 2_000],
   ['streamChart/push-render', (v) => { stream.push(v); return stream.render().length; }, scalars, 5_000],
+  // v1.10.4 — axis labelling. `axisTicks` is a pruned search over an infinite
+  // candidate space, so the number that matters is that it still runs in
+  // microseconds.
+  ['axisTicks/5-labels', (r) => lib.axisTicks(r[0], r[1]).ticks.length, axisRanges, 20_000],
+  ['withAxes/80x20', () => lib.withAxes(axisBody, { min: 0, max: 100 }).length, scalars, 5_000],
 
   // Phase 12 codecs, completed in v1.10.0. These are the heavy ones: a
   // terminal image goes through decode, quantization and an encoder.
@@ -261,6 +301,11 @@ const cases = [
   ['passwordStrength/6-32-chars', (p) => lib.passwordStrength(p).bits, passwords, 50_000],
   ['formatISODate', (d) => lib.formatISODate(d).length, promptDates, 200_000],
   ['formatTime', (d) => lib.formatTime(d).length, promptDates, 200_000],
+
+  // Phase 14 — the event bus and the router (v1.10.4). Both sit on paths an
+  // application crosses many times per frame.
+  ['bus/emit-4-handlers', () => benchBus.emit('tick', 1), scalars, 200_000],
+  ['router/resolve', (p) => (benchRouter.resolve(p) ? 1 : 0), routePaths, 100_000],
 
   // QR symbols (Phase 12, new in v1.10.0).
   ['qr/encode-url', (s) => lib.encodeQR(s, { level: 'M' }).size, vary((i) => `https://example.com/p/${i}`), 300],

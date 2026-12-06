@@ -706,8 +706,8 @@ console.log(renderQR('https://npmjs.com/package/ansimax'));
 
 // Inspect the symbol
 const qr = encodeQR('https://example.com', { level: 'Q' });
-qr.version;   // → 3
-qr.size;      // → 29   (version * 4 + 17)
+qr.version;   // → 2
+qr.size;      // → 25   (version * 4 + 17)
 qr.mask;      // → lowest-penalty mask of the eight
 qr.mode;      // → 'byte'
 qr.modules[0][0];  // → true  (top-left finder is dark)
@@ -757,7 +757,7 @@ parseKey('\x1b[1;5C');  // { name: 'right', ctrl: true,  ... }   (Ctrl+Right)
 parseKey('\x03');       // { name: 'c',     ctrl: true,  ... }   (Ctrl+C)
 
 parseMouse('\x1b[<0;10;5M');  // { x: 10, y: 5, button: 'left', action: 'down', ... }
-parseMouse('\x1b[<64;3;3M');  // { x: 3,  y: 3, button: 'none', action: 'wheel', wheel: 'up' }
+parseMouse('\x1b[<64;3;3M');  // { x: 3,  y: 3, button: 'none', action: 'wheel', wheel: 'up', ... }
 
 // Match a decoded key against a keybinding string — no manual flag checks
 matchKey(parseKey('\x03'),      'ctrl+c');    // true
@@ -902,8 +902,8 @@ const when = await datePrompt({
 //   28 29 30 31
 //   09:00  tab
 
-formatISODate(when);   // '2026-12-03'
-formatTime(when);      // '10:00'
+formatISODate(when);   // '2026-12-01'
+formatTime(when);      // '09:00'
 ```
 
 The file picker's directory lister is **injectable**, which is the point: the
@@ -1258,3 +1258,252 @@ the width but never past 30 columns, a gutter that is whatever is left over.
 It is the shortcut, not the ceiling.
 
 ---
+
+## Axes, and the numbers on them (v1.10.4)
+
+Every chart in this module drew its data and left the reader to guess the
+scale. `axis: true` closes that — and the interesting half is not the rule and
+the tick marks, it is choosing the numbers.
+
+"Round numbers near the data" sounds like one rule and is four in competition.
+A label set should be *simple* (1, 2, 5 read better than 3.7), should *cover*
+the data without stranding it in the middle of the axis, should be *dense*
+enough to read and no denser, and should stay legible. Those pull against each
+other: `0 25 50 75 100` is simpler than `0 20 40 60 80 100` and worse if the
+data stops at 82.
+
+`axisTicks` is Talbot, Lin & Hanrahan's extended Wilkinson algorithm — the
+labelling R's `pretty`, ggplot and d3 all reach for. Each candidate is scored
+and the best wins, and the search is ordered so that a branch which cannot
+beat the incumbent is cut before it is explored.
+
+```js
+import { axisTicks } from 'ansimax';
+
+axisTicks(0, 82).ticks;                            // [ 0, 20, 40, 60, 80 ]
+axisTicks(0, 82, { bounds: 'contain' }).ticks;     // [ 0, 30, 60, 90 ]
+axisTicks(1000, 9412, { bounds: 'inside' }).ticks; // [ 1000, 3000, 5000, 7000, 9000 ]
+```
+
+Those three are not settings, they are three questions. `free` lets the labels
+fall where they score best. `contain` makes them *define* the range, so they
+have to cover it — and overshooting to 100 when the data stops at 82 strands it
+in the lower four fifths of the axis, which the coverage term punishes harder
+than an awkward step of 30. `inside` keeps every label within the range, which
+is what annotating a plot that is already drawn needs, and is what the charts
+use.
+
+An area chart with a y axis and quarterly labels. `xLabels` is indexed by
+**body column**, so 36 columns of twelve months is nine columns a quarter:
+
+```js
+import { areaChart } from 'ansimax';
+
+const sales = [12, 19, 14, 27, 33, 25, 41, 38, 52, 47, 61, 58];
+const months = [];
+['Jan', 'Apr', 'Jul', 'Oct'].forEach((m, q) => { months[q * 9] = m; });
+
+console.log(areaChart(sales, { width: 36, height: 9, axis: { xLabels: months } }));
+```
+
+```
+60 ┤                               ███▄▄
+   │                        ▃▃▃▃   █████
+50 ┤                        ████▃▃▃█████
+40 ┤                  ▃▃▃   ████████████
+   │                  ███▆▆▆████████████
+30 ┤            ▇▇▇   ██████████████████
+   │        ▆▆▆▆███▃▃▃██████████████████
+20 ┤  ▂▂▂   ████████████████████████████
+   │  ███▃▃▃████████████████████████████
+   └┬────────┬────────┬────────┬────────
+    Jan     Apr      Jul      Oct
+```
+
+A label that would collide with one already placed is dropped rather than
+overprinted: a collided label is worse than no label.
+
+Gridlines fill only blank cells — a space, or the empty Braille cell a line
+chart leaves — so they pass *behind* the data instead of erasing it. Escape
+sequences are stepped over rather than written into, so a coloured chart keeps
+its colours:
+
+```js
+import { lineChart } from 'ansimax';
+
+const latency = Array.from({ length: 48 }, (_, i) => 120 + 70 * Math.sin(i / 6) + (i % 5) * 4);
+console.log(lineChart(latency, { width: 48, height: 6, axis: { grid: true, yTicks: 4 } }));
+```
+
+```
+200 ┤······⣀⠤⠒⠑⠤⠤⠤⠤⡀····························⢀⠔⢄⡠⠔
+160 ┤··⢀⠔⠉⠊········⠱⣀⡀························⢀⠔⠁····
+    │⠀⡰⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⠤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠑⠁⠀⠀⠀⠀⠀⠀
+120 ┤⠊··················⠱⣀···············⢀⠔⠁·········
+ 80 ┤·····················⠉⠒⠤⢤········⢀⠔⠒⠁···········
+    │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠣⠤⠤⠤⠔⢄⡠⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    └────────────────────────────────────────────────
+```
+
+`withAxes` does the same for any block of rows you already have, chart or not,
+and `formatTick` is replaceable — the right label format is the one thing that
+depends on the domain, since bytes want `1.2 MB` and money wants `$1.20`.
+
+---
+
+## Scrolling without redrawing (v1.10.4)
+
+A damage-tracked redraw emits the rows that changed. For a dashboard that is
+exactly right. For a log it is the wrong answer to the right question: scroll a
+forty-row list by one line and *every* row differs, so the diff rewrites all
+forty — and thirty-nine of them are already on screen, one row up.
+
+Terminals can do that move themselves. `DECSTBM` names a band of rows and
+`SU`/`SD` slides the band's contents within it, which costs about a dozen bytes
+however tall the band is.
+
+```js
+import { renderFrame, scrollPlan } from 'ansimax';
+
+const prev = Array.from({ length: 6 }, (_, i) => `line ${i} — something different ${i * 31}`);
+const next = prev.slice(1).concat(['line 6 — something different 186']);
+
+scrollPlan(prev, next);                            // { shift: 1, matched: 5 }
+
+renderFrame(prev, next).length;                    // 97 bytes — six rows rewritten
+renderFrame(prev, next, { scroll: true }).length;  // 51 bytes — one row and a scroll
+```
+
+Over a longer run the gap widens, because the scroll's cost does not grow with
+the frame:
+
+```
+200 frames of an 80x40 log:   228,922 → 19,800 bytes   (11.6x fewer)
+```
+
+Finding the shift is a vote. Every row of `next` that also occurs in `prev`
+nominates the shift that would carry it there, the shift with the most
+nominations wins, and rows too common to be evidence — a blank line, a repeated
+separator — abstain, because they would nominate every shift equally, which is
+the same as nominating none.
+
+Then it is *priced*. A frame where half the rows are genuinely new has to be
+written either way, and there the scroll buys nothing, so both renderings are
+costed and the shorter one is returned. The case that shows the model earning
+its keep is not the obvious one:
+
+```js
+// A frame of alternating rows makes a shift of 2 look like it carries two
+// rows — it does — but only one cell actually changed.
+const prev = ['alpha', 'beta', 'alpha', 'beta'];
+const next = ['alpha', 'beta', 'alpha', 'betZ'];
+
+scrollPlan(prev, next);                            // { shift: 2, matched: 2 }
+renderFrame(prev, next, { scroll: true })
+  === renderFrame(prev, next);                     // true — the plan is refused
+```
+
+It is **off by default**, for one reason: a scroll region spans the terminal's
+full width. An app drawing to the whole terminal is what it is safe for; a
+frame sharing its rows with something to the left or right is not, which is
+why an `originCol` other than `0` declines the optimization outright rather
+than corrupting the screen. `createApp({ scroll: true })` passes it through,
+which is what a scrolling list wants.
+
+---
+
+## Talking across the tree (v1.10.4)
+
+Keys and mouse reports already travel through the component tree: an event
+starts at the focused node and bubbles up through its ancestors until something
+handles it. That is *routing*, and it is the right model for input, because
+input has a place it came from.
+
+It is the wrong model for everything else. A status bar that wants to know when
+a save finished is not an ancestor of the thing that saved, and making it one —
+threading a callback down four layers, or hoisting the state to the common
+parent — is how a component tree turns into a tangle.
+
+```js
+import { createEventBus } from 'ansimax';
+
+const bus = createEventBus();
+
+const off = bus.on('saved', ({ file }) => console.log('wrote', file));
+bus.emit('saved', { file: 'notes.md' });   // → wrote notes.md ; returns 1
+off();
+bus.emit('saved', { file: 'notes.md' });   // → returns 0
+
+// Await an event instead of subscribing to it
+setTimeout(() => bus.emit('ready', 7), 10);
+const value = await bus.waitFor('ready');  // 7
+```
+
+Three things in it are decisions rather than details, and each one is a bug
+this would otherwise have. **Dispatch works from a snapshot**, so a handler
+that unsubscribes during an `emit` does not change that emit — without it, a
+handler removing itself shifts the list under the loop and the next handler is
+skipped. **A throwing handler is isolated**, so one broken listener does not
+cost another its event; failures go to `onError`, and with no `onError` the
+first is rethrown once everyone has had their turn. **Recursion is bounded**,
+because emitting from a handler is the point of a bus and two handlers emitting
+each other's event forever is a hang — so the depth is capped and the cap names
+the chain.
+
+---
+
+## Multi-screen apps (v1.10.4)
+
+An application with more than one screen has to answer three questions, and
+answering them by hand is where the bugs live: which screen am I on, how did I
+get here, and may I leave.
+
+```js
+import { createRouter } from 'ansimax';
+
+const router = createRouter([
+  { path: '/', name: 'home', meta: { title: 'Dashboard' } },
+  { path: '/users/:id', name: 'user' },
+  { path: '/users/new', name: 'new-user' },
+  { path: '/files/*rest', name: 'file' },
+]);
+
+router.current.get().route.name;     // 'home'
+
+router.push('/users/new');
+router.current.get().route.name;     // 'new-user'  — not 'user'
+
+router.push('/users/42?tab=logs');
+router.current.get().params;         // { id: '42' }
+router.current.get().query;          // { tab: 'logs' }
+
+router.push('/files/a/b/c.txt');
+router.current.get().params;         // { rest: 'a/b/c.txt' }
+
+router.back();
+router.current.get().pathname;       // '/users/42'
+```
+
+Routes are ranked by **specificity, not declaration order**: `/users/new` beats
+`/users/:id` whichever order they were registered in. Order-dependent matching
+means a route can be shadowed by one declared above it, and the symptom — a
+screen that never appears — is nowhere near the cause.
+
+The current route is a **signal**, which is the whole reason this lives beside
+`createApp`: a view that reads `router.current.get()` is subscribed to it, so
+navigating redraws exactly the components that render the route and nothing
+else. There is no `router.onChange(() => app.redraw())` to forget to call.
+
+Guards may refuse a navigation or redirect it, and a `back()` is a navigation
+like any other — which is what lets an unsaved form refuse one:
+
+```js
+router.beforeEach((to) => to.pathname !== '/admin');            // refuse
+router.beforeEach((to) => (to.pathname === '/old' ? '/' : undefined));  // redirect
+```
+
+A chain of guards that redirect into each other is a hang, so the chain is
+capped and the cap names the loop.
+
+---
+

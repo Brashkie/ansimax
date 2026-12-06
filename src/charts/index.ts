@@ -11,6 +11,8 @@
 // ─────────────────────────────────────────────
 
 import { minMax } from '../utils/math.js';
+import { withAxes } from './axis.js';
+import type { AxisOptions } from './axis.js';
 
 // Eight levels of vertical block, from 1/8 to 8/8. Index 0 is the lowest
 // visible bar; a dedicated space is used for "no data" so gaps read clearly.
@@ -241,6 +243,19 @@ export interface LineChartOptions {
    * @since 1.7.2
    */
   antialias?: boolean;
+  /**
+   * Frame the chart with a labelled y axis. `true` for the defaults, or an
+   * {@link AxisOptions} object to pick the tick count, the label format,
+   * gridlines or x labels.
+   *
+   * The labels come from {@link axisTicks}, so they are *chosen* rather than
+   * interpolated: a series topping out at 82 is labelled `0 20 40 60 80`, not
+   * `0 20.5 41 61.5 82`. The chart already knows its own bounds, which is why
+   * this belongs here and not in a wrapper.
+   *
+   * @since 1.10.4
+   */
+  axis?: boolean | AxisOptions;
 }
 
 const _bresenham = (
@@ -406,7 +421,11 @@ export const lineChart = (
     }
     out.push(line);
   }
-  return out.join('\n');
+  if (opts.axis === undefined || opts.axis === false) return out.join('\n');
+  // The bounds the body was drawn to are the bounds the axis has to label —
+  // `lo`/`hi`, which already account for an explicit `min`/`max`.
+  const axisOpts: AxisOptions = opts.axis === true ? {} : opts.axis;
+  return withAxes(out, { ...axisOpts, min: lo, max: hi }).join('\n');
 };
 
 // ─────────────────────────────────────────────
@@ -422,3 +441,11 @@ export type {
   BoxPlotOptions, BoxStats, Candle, CandlestickOptions,
   StreamChartOptions, StreamChart, PlotPanel, ComposePlotsOptions,
 } from './plots.js';
+
+// ─────────────────────────────────────────────
+//  v1.10.4 — Phase 10 axis labelling (see ./axis.ts)
+// ─────────────────────────────────────────────
+export { axisTicks, formatTick, withAxes } from './axis.js';
+export type {
+  TickScale, AxisTicksOptions, AxisChars, AxisOptions, AxisFrame,
+} from './axis.js';

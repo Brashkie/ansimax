@@ -102,6 +102,11 @@ export type {
   SparklineOptions, BarOptions, HistogramRow, HistogramOptions,
   LineChartSeries, LineChartOptions,
 } from './charts/index.js';
+// v1.10.4 — Phase 10: axis labelling (extended Wilkinson)
+export { axisTicks, formatTick, withAxes } from './charts/index.js';
+export type {
+  TickScale, AxisTicksOptions, AxisChars, AxisOptions, AxisFrame,
+} from './charts/index.js';
 // v1.7.2 — Phase 11: fuzzy matching & ranking (Myers bit-parallel)
 export {
   fuzzyDistance, fuzzyMatch, fuzzyScore, fuzzySearch,
@@ -200,6 +205,8 @@ export {
   layoutTree, nodeAt, walkSpecs, createApp,
   // v1.10.3 — windowing, so a long list costs its window and not its length
   viewport, scrollbar,
+  // v1.10.4 — Phase 14: the event bus and the router
+  createEventBus, BUS_ABORTED, createRouter,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
@@ -207,6 +214,8 @@ export type {
   NodeMouseEvent, EventResult, Layout,
   App, AppOptions, AppInput, AppOutput,
   Viewport, ViewportRequest, ScrollbarThumb,
+  EventBus, EventBusOptions, EventMap,
+  Router, RouterOptions, Route, RouteMatch, RouteGuard,
 } from './tui/index.js';
 // v1.10.3 — Phase 14: constraint-based layout
 export {
@@ -260,6 +269,9 @@ export type { RenderFrameOptions, ScreenBuffer } from './buffer/index.js';
 // v1.8.1 — Phase 9: z-index layer compositing
 export { compositeLayers } from './buffer/index.js';
 export type { Layer, CompositeOptions } from './buffer/index.js';
+// v1.10.4 — Phase 9: hardware scroll detection
+export { scrollPlan, applyScroll, scrollEscape } from './buffer/index.js';
+export type { ScrollPlan, ScrollPlanOptions } from './buffer/index.js';
 // v1.9.0 — Phase 9: keyboard & mouse input parsing
 export { parseKey, parseMouse } from './input/index.js';
 export type { KeyEvent, MouseEvent, MouseButton, MouseAction } from './input/index.js';
@@ -470,6 +482,7 @@ import {
   pieChart as _pieChart, scatterPlot as _scatter, boxPlot as _boxPlot,
   boxStats as _boxStats, candlestick as _candle,
   createStreamChart as _streamChart, composePlots as _compose,
+  axisTicks as _axisTicks, formatTick as _formatTick, withAxes as _withAxes,
 } from './charts/index.js';
 const chartNs = {
   sparkline: _spark, bar: _bar, histogram: _histo, lineChart: _line,
@@ -478,6 +491,8 @@ const chartNs = {
   pieChart: _pieChart, scatterPlot: _scatter, boxPlot: _boxPlot,
   boxStats: _boxStats, candlestick: _candle,
   createStreamChart: _streamChart, composePlots: _compose,
+  // v1.10.4 — Phase 10
+  axisTicks: _axisTicks, formatTick: _formatTick, withAxes: _withAxes,
 };
 
 // v1.7.2 — Phase 11 fuzzy namespace
@@ -545,10 +560,12 @@ const diffNs = { diffRow: _diffRow, diffRowCost: _diffRowCost };
 import {
   renderFrame as _renderFrame, renderFrameCost as _renderFrameCost,
   createScreenBuffer as _createScreenBuffer, compositeLayers as _compositeLayers,
+  scrollPlan as _scrollPlan, applyScroll as _applyScroll, scrollEscape as _scrollEscape,
 } from './buffer/index.js';
 const bufferNs = {
   renderFrame: _renderFrame, renderFrameCost: _renderFrameCost,
   createScreenBuffer: _createScreenBuffer, compositeLayers: _compositeLayers,
+  scrollPlan: _scrollPlan, applyScroll: _applyScroll, scrollEscape: _scrollEscape,
 };
 
 // v1.8.0 — Phase 13 pipeline namespace

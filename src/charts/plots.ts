@@ -13,6 +13,8 @@
 import { cellAspectRatio } from '../utils/capabilities.js';
 import { minMax } from '../utils/math.js';
 import { stripAnsi, visibleLen } from '../utils/helpers.js';
+import { withAxes } from './axis.js';
+import type { AxisOptions } from './axis.js';
 
 /** Paints a cell's text; receives the normalized value that produced it. */
 export type ChartColorFn = (text: string, fraction: number) => string;
@@ -377,6 +379,14 @@ export interface AreaChartOptions {
   colorFn?: ChartColorFn;
   /** Character filling the area. Default `'█'`. */
   fill?: string;
+  /**
+   * Frame the chart with a labelled y axis — `true` for the defaults, or an
+   * {@link AxisOptions} object. The labels come from {@link axisTicks}, and
+   * the bounds labelled are the ones the area was drawn to.
+   *
+   * @since 1.10.4
+   */
+  axis?: boolean | AxisOptions;
 }
 
 /**
@@ -445,7 +455,9 @@ export const areaChart = (values: readonly number[], opts: AreaChartOptions = {}
     }
     rows.push(line);
   }
-  return rows.join('\n');
+  if (opts.axis === undefined || opts.axis === false) return rows.join('\n');
+  const axisOpts: AxisOptions = opts.axis === true ? {} : opts.axis;
+  return withAxes(rows, { ...axisOpts, min: lo, max: hi }).join('\n');
 };
 
 // ─────────────────────────────────────────────
@@ -695,6 +707,15 @@ export interface ScatterOptions {
   colorFn?: ChartColorFn;
   /** Draw plain marks instead of Braille dots (each point a whole cell). */
   marker?: string;
+  /**
+   * Frame the cloud with a labelled y axis — `true` for the defaults, or an
+   * {@link AxisOptions} object. The y bounds labelled are the window the
+   * points were plotted into, so a point clipped out of the window is also
+   * outside the labels.
+   *
+   * @since 1.10.4
+   */
+  axis?: boolean | AxisOptions;
 }
 
 /**
@@ -758,6 +779,13 @@ export const scatterPlot = (
 
   const [xLo, xHi] = bounds(xLoData, xHiData, opts.xMin, opts.xMax);
   const [yLo, yHi] = bounds(yLoData, yHiData, opts.yMin, opts.yMax);
+  // Both rendering paths end here, so the axis is applied in one place rather
+  // than bolted onto each `return`.
+  const finish = (lines: readonly string[]): string => {
+    if (opts.axis === undefined || opts.axis === false) return lines.join('\n');
+    const axisOpts: AxisOptions = opts.axis === true ? {} : opts.axis;
+    return withAxes(lines, { ...axisOpts, min: yLo, max: yHi }).join('\n');
+  };
   const xScale = 1 / (xHi - xLo);
   const yScale = 1 / (yHi - yLo);
 
@@ -790,7 +818,7 @@ export const scatterPlot = (
       }
       lines.push(line);
     }
-    return lines.join('\n');
+    return finish(lines);
   }
 
   // Braille: 2 sub-columns x 4 sub-rows per cell.
@@ -825,7 +853,7 @@ export const scatterPlot = (
     }
     lines.push(line);
   }
-  return lines.join('\n');
+  return finish(lines);
 };
 
 // ─────────────────────────────────────────────

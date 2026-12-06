@@ -700,8 +700,8 @@ const when = await datePrompt({
 //   28 29 30 31
 //   09:00  tab
 
-formatISODate(when);   // '2026-12-03'
-formatTime(when);      // '10:00'
+formatISODate(when);   // '2026-12-01'
+formatTime(when);      // '09:00'
 ```
 
 El listador de directorios del picker es **inyectable**, y ahí está el punto:

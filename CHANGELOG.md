@@ -3,6 +3,223 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.10.4] — Scrolling, axes, and the correctness fix that stopped costing anything
+
+Every figure here was measured in one process with the two builds interleaved,
+median of nine, against the **published 1.10.3** — not against this repo's
+`HEAD`, which is a release behind, and not across separate `npm run bench`
+runs, which on this machine swing far enough to invent regressions in code
+nobody touched. Five did get flagged that way; all five were faster or level
+when measured properly.
+
+4,585 tests green across 54 suites, 100% of statements, functions and lines,
+`biome ci` at zero warnings.
+
+### Phase 9 — let the terminal do the scrolling
+
+A damage-tracked redraw emits the rows that changed, which is right for a
+dashboard and wrong for a log. Scroll a 40-row list by one line and *every*
+row differs: the diff rewrites all forty, and thirty-nine of them are already
+on screen one row up.
+
+`renderFrame(prev, next, { scroll: true })` recognizes that and moves them
+instead. `DECSTBM` names a band of rows and `SU`/`SD` slides its contents
+within it, for about a dozen bytes however tall the band is.
+
+```
+200 frames of an 80x40 log:   228,922 → 19,800 bytes   (11.6x fewer)
+```
+
+- **Recognition is a vote.** Every row of `next` that also occurs in `prev`
+  nominates the shift that would carry it there, and the shift with the most
+  nominations wins. Rows too common to be evidence — a blank line, a repeated
+  separator — abstain, because they would nominate every shift equally, which
+  is the same as nominating none. One linear pass; `ncurses`' hashmap idea
+  without its scored alignment.
+- **The decision is a byte count, not an argument.** A frame where half the
+  rows are genuinely new has to be written either way, and there the scroll is
+  *worse* — so both renderings are priced and the shorter one is returned. A
+  frame that did not scroll is never made larger. The case that proves the
+  model earns its keep is not the obvious one: a frame of alternating rows
+  makes a two-row shift look like it carries two rows, which it does, while
+  only one cell actually changed — the plan is real and taking it would be a
+  loss, so it is refused.
+- **Off by default**, because a scroll region spans the terminal's *full
+  width*. An app drawing to the whole terminal is what it is safe for; a frame
+  sharing its rows with something else is not, which is why an `originCol`
+  other than `0` declines it outright rather than corrupting the screen.
+- **`scrollPlan` / `applyScroll` / `scrollEscape`** are exported on their own,
+  for a renderer that wants the decision without this one's emitter.
+- **`createApp({ scroll: true })`** passes it through, which is what a
+  scrolling list wants.
+
+Verified by replaying the emitted bytes through a VT that models DECSTBM and
+SU/SD: 4,320 frame transitions across seven scenarios, with and without CJK
+and emoji, in both move modes — the screen equalled the frame that was asked
+for every time.
+
+### Phase 9 — the width fix now costs less than nothing
+
+v1.10.3 fixed a real bug: a run after a wide glyph landed in the wrong column,
+because an edit's index was being used as a terminal column. The fix measures
+display width, and measuring cost 1.75x.
+
+It does not have to. In a row of plain ASCII no glyph is two columns wide and
+none is zero, so an index already *is* a column and the whole measurement is
+skippable — and that is not a rare case, it is the common one: a status bar, a
+table of numbers, a log, a progress line. Both `diffRow` and `renderFrame` now
+test for it in one pass over a string V8 holds as one byte per character,
+against the two array allocations and per-character classification the
+measured path needs.
+
+```
+renderFrame, 24x78:   1.10.2 (wrong)  29.1 µs
+                      1.10.3 (right)  51.1 µs   1.75x
+                      1.10.4 (right)  18.9 µs   0.37x of 1.10.3, 0.65x of 1.10.2
+diffRow, 48 chars:                              0.61x of 1.10.3
+```
+
+Faster than the version that was broken. Byte-identical to 1.10.3 over 90,000
+random rows and 48,000 frames, across ten option combinations and three
+character mixes — the published build was the reference, so the two paths were
+compared against something neither of them is.
+
+- **The greedy merge was already optimal.** `diffRow` folds a changed run into
+  the previous one when the gap between them is cheaper to overwrite than to
+  jump, left to right, one gap at a time. Brute force over all 2ⁿ merge
+  choices on 24,000 random rows in four cost models: not one case where the
+  greedy answer cost a byte more than the best one. So the code did not
+  change — the cost model moved into one shared function, which is what keeps
+  the fast and measured paths from disagreeing about it, and the proof is
+  recorded beside it.
+
+### Phase 10 — an axis, and the algorithm that chooses its numbers
+
+Every chart in the module drew its data and left the reader to guess the
+scale. The interesting half of closing that is not drawing the axis, it is
+choosing the numbers on it.
+
+"Round numbers near the data" sounds like one rule and is four in competition.
+A label set should be *simple* (1, 2, 5 read better than 3.7), should *cover*
+the data without stranding it in the middle of the axis, should be *dense*
+enough to read and no denser, and should stay legible — and 0, 25, 50, 75, 100
+is simpler than 0, 20, 40, 60, 80, 100 and worse if the data stops at 82.
+
+`axisTicks` is **Talbot, Lin & Hanrahan's extended Wilkinson algorithm**
+(2010), the labelling R's `pretty`, ggplot and d3 all reach for. Each
+candidate is scored `w·(simplicity, coverage, density, legibility)` and the
+best wins; the candidate space is infinite, so the search is ordered so that
+each component's *maximum possible* value is known before descending and a
+branch that cannot beat the incumbent is cut. The bound is the algorithm.
+
+```js
+axisTicks(0, 82).ticks                            // [ 0, 20, 40, 60, 80 ]
+axisTicks(0, 82, { bounds: 'contain' }).ticks      // [ 0, 30, 60, 90 ]
+axisTicks(1000, 9412, { bounds: 'inside' }).ticks  // [ 1000, 3000, 5000, 7000, 9000 ]
+```
+
+Those three are not settings, they are three different questions. `free` lets
+the labels fall where they score best. `contain` makes them *define* the
+range, so they have to cover it — and overshooting to 100 when the data stops
+at 82 strands it in the lower four fifths of the axis, which the coverage term
+punishes harder than an awkward step of 30. `inside` keeps every label within
+the range, which is what annotating an already-drawn plot needs.
+
+- **`withAxes`** frames a plot body with a labelled y axis, an x rule with
+  ticks under the labelled columns, and optional gridlines. Gridlines fill only
+  blank cells — a space, or the empty Braille cell a line chart leaves — so
+  they pass *behind* the data, and escape sequences are stepped over rather
+  than written into, so a coloured chart keeps its colours.
+- **`axis: true`** on `lineChart`, `areaChart` and `scatterPlot`. The chart
+  already knows the bounds it drew to, which is why the option belongs there
+  and not in a wrapper.
+- **`formatTick`** is the one piece whose right answer depends on the domain —
+  bytes want `1.2 MB`, money wants `$1.20` — so it is replaceable.
+
+`axisTicks` runs in 2.7 µs. Validated against an exhaustive walk of the whole
+candidate box, with no bounds and no cuts, in all three modes over 48 ranges
+and three label counts: the pruned search reached the exhaustive optimum every
+time. Plus an invariant sweep over 1,500 random ranges — ascending, evenly
+spaced, exact at the precision printed.
+
+That verification found three real bugs, none of them visible by reading the
+code. The zero bonus is a quarter of the whole score and it was being decided
+with a floating-point modulo, so `-0.25 % 0.05` came out as
+`-0.049999999999999996` and a labelling that *does* pass through zero scored as
+one that does not. Labels were rounded to the step's precision, but a skip of
+`j` lets a sequence start at `step / j`, so a first label of `-0.825` needs
+three decimals and got one — duplicate labels with uneven gaps. And the
+precision test used an absolute tolerance, so a step of `5e-10` looked like an
+integer at *no* decimal places and every label on a 1e-9 span printed the same
+number.
+
+### Phase 14 — the event bus and the router
+
+Two of the four items left open.
+
+**`createEventBus`** — keys and mouse reports already travel through the tree:
+an event starts at the focused node and bubbles up until something handles it.
+That is routing, and it is right for input, because input has a place it came
+from. It is wrong for everything else: a status bar that wants to know when a
+save finished is not an ancestor of the thing that saved, and making it one is
+how a component tree turns into a tangle.
+
+Three things in it are decisions rather than details, and each is a bug this
+would otherwise have.
+
+- **Dispatch works from a snapshot.** A handler that subscribes or
+  unsubscribes during an `emit` does not change *that* emit. Without it, a
+  handler that removes itself shifts the list under the loop and the next
+  handler is skipped — the oldest bug in every hand-rolled emitter.
+- **A throwing handler is isolated.** The rest still run and `emit` still
+  returns. Failures go to `onError`; with no `onError` the first one is
+  rethrown once the dispatch is over, so a bug is loud but not at the cost of
+  the listeners after it.
+- **Recursion is bounded.** Emitting from a handler is the point of a bus, so
+  it is allowed; two handlers emitting each other's event forever is a hang,
+  so the depth is capped and the cap names the chain.
+
+Plus `once`, `any`, and `waitFor` — the bridge to `async`/`await`, with an
+`AbortSignal`, a timeout and a `filter`, so a wait can hold out for a
+*particular* one of an event. 0.06 µs an emit with four handlers.
+
+**`createRouter`** — a current match, a history stack, and guards. The current
+route is a **signal**, which is why it belongs beside `createApp`: a view that
+reads `router.current.get()` is subscribed to it, so navigating redraws the
+components that render the route and nothing else. There is no
+`router.onChange(() => app.redraw())` to forget.
+
+- **Routes are ranked by specificity, not declaration order.** `/users/new`
+  beats `/users/:id` whichever order they were registered in. Order-dependent
+  matching lets a route be shadowed by one declared above it, and the symptom —
+  a screen that never appears — is nowhere near the cause.
+- **A guard may refuse or redirect**, and a `back()` is a navigation like any
+  other, so an unsaved form can refuse it. A chain of guards redirecting into
+  each other is a hang, so it is capped and the cap names the loop.
+- `:param`, `*catch-all`, query strings, named routes with `href`, and a
+  history that drops its forward entries when you navigate from the middle.
+  0.45 µs a resolve.
+
+One bug found by using it: the default initial path was the first route *as
+ranked*, and ranking puts the narrowest pattern first — so a router declared
+with `/` at the top started on `/users/new`.
+
+### Cleanup
+
+- Two unreachable guards removed from `scrollPlan` rather than covered: the
+  shift is non-zero by construction and a vote exists only because a row
+  really does land in place, and the comment now says why instead of the code
+  pretending otherwise.
+- A tick landing a row past the end of a plot is clamped to the nearest row
+  rather than dropped — on a span of 1e-9 the `inside` tolerance is most of
+  the span, and losing a label to a rounding error of 1e-10 is the wrong
+  trade.
+- `withAxes` walks its ticks top-down, matching the direction the rows run.
+  Ascending with first-wins put the *lowest* label on the top row of a
+  one-row chart.
+- The x rule was a column short of the plot it sat under.
+- `isAsciiText` is shared from `utils/helpers` rather than written twice.
+
 ## [1.10.3] — Phase 9 sharpened, Phase 13 nearly closed
 
 Four pieces of work, each measured against v1.10.2 in one process with the
@@ -1489,7 +1706,7 @@ parseKey('\x1b[1;5C');  // { name: 'right', ctrl: true,  ... }   (Ctrl+Right)
 parseKey('\x03');       // { name: 'c',     ctrl: true,  ... }   (Ctrl+C)
 
 parseMouse('\x1b[<0;10;5M');  // { x: 10, y: 5, button: 'left', action: 'down', ... }
-parseMouse('\x1b[<64;3;3M');  // { x: 3,  y: 3, button: 'none', action: 'wheel', wheel: 'up' }
+parseMouse('\x1b[<64;3;3M');  // { x: 3,  y: 3, button: 'none', action: 'wheel', wheel: 'up', ... }
 ```
 
 - `parseKey(seq)` → `KeyEvent { name, ctrl, meta, shift, sequence }`. Handles
@@ -2267,7 +2484,7 @@ const t = createTimer();
 t.start();
 // ...work...
 t.stop();
-t.formatted();   // "1.5s"
+t.formatted();   // "1.5s"  (for 1.5s of work)
 ```
 
 A stopwatch with `start`/`stop`/`reset`/`elapsed`/`formatted`/`isRunning`.
