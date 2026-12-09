@@ -46,6 +46,7 @@ import type { CapabilityProvider } from './capabilities.js';
 import type { Renderer } from './renderer.js';
 
 export { createRegistry, LOCAL_SCOPE } from './registry.js';
+import { discoverPlugins as _discoverPlugins, loadPlugin as _loadPlugin } from './discover.js';
 export type {
   Registry, RegistryEntry, RegistryOptions, RegisterOptions,
 } from './registry.js';
@@ -55,6 +56,12 @@ export {
 } from './capabilities.js';
 export type { CapabilityProvider } from './capabilities.js';
 export { streamRenderer, stringRenderer } from './renderer.js';
+// v1.11.0 — Phase 13 closed: finding what is installed (see ./discover.ts)
+export { discoverPlugins, loadPlugin, PLUGIN_KEYWORD } from './discover.js';
+export type {
+  Discovery, PluginManifest, PluginProblem, DiscoverOptions,
+  ListDir, ReadText, LoadModule,
+} from './discover.js';
 export type {
   Renderer, WritableLike, StreamRendererOptions, StringRenderer, StringRendererOptions,
 } from './renderer.js';
@@ -303,4 +310,7 @@ export const plugins = {
   fonts,
   animations,
   themes,
+  // v1.11.0
+  discover: _discoverPlugins,
+  load: _loadPlugin,
 };

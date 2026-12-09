@@ -1871,7 +1871,8 @@ describe('barrel coverage — v1.10.3 re-exports', () => {
     const main = await import('../index.js');
     const ns = (main.default as { plugins: Record<string, unknown> }).plugins;
     expect(Object.keys(ns).sort()).toEqual(
-      ['animations', 'apply', 'fonts', 'registry', 'themes'],
+      // v1.11.0 added discover/load, which closed the phase.
+      ['animations', 'apply', 'discover', 'fonts', 'load', 'registry', 'themes'],
     );
     expect(ns.apply).toBe(main.applyPlugin);
     expect(ns.registry).toBe(main.createRegistry);
@@ -1949,5 +1950,69 @@ describe('barrel coverage — v1.10.4', () => {
     const ns = (main.default as { tui: Record<string, unknown> }).tui;
     expect(ns.bus).toBe(main.createEventBus);
     expect(ns.router).toBe(main.createRouter);
+  });
+});
+
+describe('barrel coverage — v1.11.0', () => {
+  it('exports the closed-form spring', async () => {
+    const main = await import('../index.js');
+    expect(main.springTerms({ stiffness: 100, damping: 20 }).regime).toBe('critical');
+    expect(main.springAt(0, { from: 7, to: 100 }).position).toBe(7);
+    expect(main.springDuration({ from: 3, to: 3 })).toBe(0);
+    const s = main.createSpring({ from: 0, to: 10, now: 0 });
+    expect(s.value(0)).toBe(0);
+
+    const ns = (main.default as { tween: Record<string, unknown> }).tween;
+    expect(ns.springAt).toBe(main.springAt);
+    expect(ns.springDuration).toBe(main.springDuration);
+    expect(ns.springTerms).toBe(main.springTerms);
+    expect(ns.createSpring).toBe(main.createSpring);
+  });
+
+  it('exports alignment ranking', async () => {
+    const main = await import('../index.js');
+    expect(main.alignScore('cfg', 'config.json').matched).toBe(true);
+    expect(main.alignPositions('cfg', 'config.json')).toEqual([0, 3, 5]);
+
+    const ns = (main.default as { fuzzy: Record<string, unknown> }).fuzzy;
+    expect(ns.align).toBe(main.alignScore);
+    expect(ns.alignPositions).toBe(main.alignPositions);
+  });
+
+  it('exports the Phase 14 devtools and stylesheet', async () => {
+    const main = await import('../index.js');
+    const dev = main.createInspector();
+    expect(dev.last).toBeNull();
+    const sheet = main.createStyleSheet({ '*': { bold: true } });
+    expect(sheet.resolve({ type: 'x' })).toEqual({ bold: true });
+    expect(main.applyStyle('x', {})).toBe('x');
+    expect([...main.INHERITED]).toEqual(['color', 'bg', 'dim']);
+
+    const ns = (main.default as { tui: Record<string, unknown> }).tui;
+    expect(ns.inspector).toBe(main.createInspector);
+    expect(ns.styles).toBe(main.createStyleSheet);
+    expect(ns.applyStyle).toBe(main.applyStyle);
+  });
+
+  it('exports plugin discovery', async () => {
+    const main = await import('../index.js');
+    expect(main.PLUGIN_KEYWORD).toBe('ansimax-plugin');
+    const found = main.discoverPlugins({
+      roots: ['mods'],
+      listDir: () => ['ansimax-plugin-x'],
+      readText: () => JSON.stringify({
+        name: 'ansimax-plugin-x',
+        keywords: ['ansimax-plugin'],
+        ansimax: { plugin: './p.js' },
+      }),
+    });
+    const manifest = found.plugins[0];
+    expect(manifest?.name).toBe('ansimax-plugin-x');
+    expect(main.loadPlugin(manifest as NonNullable<typeof manifest>, () => ({ themes: {} })).name)
+      .toBe('ansimax-plugin-x');
+
+    const ns = (main.default as { plugins: Record<string, unknown> }).plugins;
+    expect(ns.discover).toBe(main.discoverPlugins);
+    expect(ns.load).toBe(main.loadPlugin);
   });
 });

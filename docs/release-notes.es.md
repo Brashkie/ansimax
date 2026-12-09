@@ -8,6 +8,202 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.11.0 — Fases 13 y 14 cerradas, y springs resueltos en vez de integrados
+
+> La entrada completa, con cada medición, está en
+> **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
+
+<details open>
+<summary><strong>🌊 El spring corría 22% rápido — y era imposible de ver</strong></summary>
+
+Un spring es una sola ecuación diferencial, y esta librería la integraba con
+un paso fijo de 1/240 s, avanzando tantos pasos como entraran en cada frame.
+El intervalo de frame nunca divide al paso, así que el acumulador siempre se
+pasaba — por una cantidad distinta en cada tasa:
+
+```
+fps   frame   pasos   simulado   real    velocidad
+30     33ms       8    33.33ms   33ms     1.010x
+60     17ms       5    20.83ms   17ms     1.225x   ← el default
+120     8ms       2     8.33ms    8ms     1.042x
+```
+
+El error no era monótono en los fps, así que ningún ajuste de la config lo
+habría encontrado. `springAt` es la forma cerrada en su lugar — tres regímenes
+según la razón de amortiguamiento, cada uno exacto — comprobada contra
+integración RK4 de la misma ecuación a `dt = 1e-5` y coincidiendo a
+**2,8e-13 relativo**.
+
+```js
+import { springAt, springDuration, createSpring, springTerms } from 'ansimax';
+
+const motion = { from: 0, to: 100, config: { stiffness: 170, damping: 26 } };
+
+springAt(0.1, motion).position;   // 37.513   — el estado exacto a los 100 ms
+springDuration(motion);           // 1278     — se sabe antes de empezar
+springTerms(motion.config);       // { regime: 'under', zeta: 0.9971, ... }
+
+// Un valor persiguiendo un objetivo que se mueve, en una sola curva continua
+const offset = createSpring({ from: 0, to: 0, config: { stiffness: 210, damping: 20 } });
+offset.target(40, 0);
+offset.value(120);                // 25.3675  — la velocidad cruza el reapunte
+```
+
+Un frame que llega 3 ms tarde ahora se dibuja 3 ms adelante en la curva real
+en vez de dos ticks extra sobre una aproximada. Esa es la diferencia entre un
+tirón y un hipo.
+
+</details>
+
+<details>
+<summary><strong>🔎 Un ranking que puede ver una abreviatura</strong></summary>
+
+`cfg` está a distancia de edición 0 de `config.json`, de `.eslintrc.cfg` **y**
+de `scaffolding.ts`, así que el orden era el que el array tuviera. Lo que las
+separa es dónde caen las letras — consecutivas, al inicio de una palabra,
+después de un separador, en una joroba camelCase — que es un problema de
+alineación, resuelto por el programa dinámico de hueco afín de Gotoh.
+
+```js
+import { fuzzySearch, alignScore, alignPositions } from 'ansimax';
+
+const files = ['scaffolding.ts', '.eslintrc.cfg', 'config.json', 'src/configure.ts'];
+
+fuzzySearch('cfg', files).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'scaffolding.ts', 'src/configure.ts']
+
+fuzzySearch('cfg', files, { rank: true }).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'src/configure.ts', 'scaffolding.ts']
+
+alignScore('cfg', 'config.json').score;      // 51
+alignScore('cfg', 'scaffolding.ts').score;   // 39
+alignPositions('cfg', 'config.json');        // [0, 3, 5]  — para resaltar
+```
+
+El filtrado no cambia: un candidato se queda por distancia de edición, así que
+la tolerancia a typos no se cambia por esto. Validado contra la enumeración
+exhaustiva de cada forma posible de caer — **4.010 casos, cada score exacto y
+cada posición óptima** — que encontró un bonus de consecutividad que nunca se
+disparaba y un backtrack que devolvía una alineación válida en vez de la mejor.
+
+</details>
+
+<details>
+<summary><strong>🔧 Devtools: qué nodos redibujaron para nada</strong></summary>
+
+"Una escritura redibuja exactamente lo que debe" es una afirmación sobre algo
+invisible. `createInspector` compara layouts sucesivos y cuenta, por nodo,
+renders contra *cambios* — la brecha entre los dos es el desperdicio.
+
+```js
+import { createInspector, layoutTree, signal } from 'ansimax';
+
+const count = signal(0);
+const root = {
+  layout: 'rows',
+  children: [
+    { id: 'header', view: () => 'Dashboard' },
+    { id: 'counter', view: () => `count: ${count.get()}` },
+  ],
+};
+
+const devtools = createInspector();
+devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+count.set(1);
+const report = devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+
+report.changedNodes.map((n) => n.path);   // ['counter']
+report.wasted.map((n) => n.path);         // ['root', 'header']
+console.log(devtools.render());
+```
+
+```
+frame 2 · 3 nodes · 1 changed · 2 redrew the same
+  root  0/2
+    header  0/2
+●   counter  1/2
+```
+
+Observa en vez de instrumentar: sin hooks en `signal`, nada que cambie lo que
+mide. "Cambió" significa que cambió el texto propio del nodo, no su tamaño —
+`count: 0` y `count: 1` miden lo mismo, y un chequeo sólo de tamaño se habría
+perdido cada dígito.
+
+</details>
+
+<details>
+<summary><strong>🎨 Estilos con scope y la cascada del navegador</strong></summary>
+
+```js
+import { createStyleSheet } from 'ansimax';
+
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },       // cada nodo
+  heading: { bold: true },          // un tipo
+  '.muted': { dim: true },          // una clase
+  '#total': { color: '#a6e3a1' },   // un nodo
+  'row:focus': { inverse: true },   // un estado
+});
+
+sheet.resolve({ type: 'heading' });
+// { color: '#cdd6f4', bold: true }
+
+sheet.resolve({ type: 'heading', id: 'total', classes: ['muted'] });
+// { color: '#a6e3a1', bold: true, dim: true }   — el id gana el color
+
+sheet.explain({ type: 'heading', id: 'total' });
+// ['*', 'heading', '#total']   — para cuando la cascada sorprende
+```
+
+`id` sobre clase sobre tipo sobre `*`, y el empate a la regla declarada
+última. `color`, `bg` y `dim` heredan; `bold`, `italic` y `underline` no,
+porque un panel en negrita no debería poner en negrita cada etiqueta adentro.
+
+</details>
+
+<details>
+<summary><strong>🧩 Descubrimiento de plugins, y ⚡ un compresor 2x más rápido</strong></summary>
+
+`discoverPlugins` encuentra los paquetes instalados que se declaran, lee qué
+aportan, y dice cuáles no sirven y por qué. **El descubrimiento lee; no
+ejecuta** — `loadPlugin` es una llamada aparte y deliberada, porque una función
+que escanea `node_modules` y corre lo que encuentra es un riesgo de cadena de
+suministro disfrazado de comodidad. El filesystem se inyecta, así que funciona
+sobre cualquier cosa que pueda listar nombres y devolver texto.
+
+El cuello del compresor no estaba donde decían las notas. Un perfil puso LZ77
+en 11% y el planner de bloques en 13%, mientras que `bytes.push` y la
+conversión final `new Uint8Array(array)` sumaban cerca del **29% con el
+recolector incluido**. El sink ahora es un array tipado que crece, y los
+códigos Huffman se guardan con los bits invertidos así un código de nueve bits
+es una llamada en vez de nueve:
+
+```
+deflate/scanlines-48k   1321 → 744 µs   1.78x
+deflate/text-18k         550 → 255 µs   2.16x
+deflate/level-9         1561 → 685 µs   2.28x
+```
+
+**Byte-idéntico en 6.419 streams** contra el 1.10.4 publicado, y cada uno
+aceptado por `node:zlib`.
+
+</details>
+
+<details>
+<summary><strong>📄 Contexto para un lector que no es una persona</strong></summary>
+
+Un **[`llms.txt`](../llms.txt)** nuevo en la raíz del repo: qué es la librería,
+cómo está armada, qué cree, los algoritmos sobre los que está construida, y
+dónde mirar — la forma completa de una sola pasada, para una IA leyendo el
+repositorio en vez de una persona scrolleando una página.
+
+</details>
+
+4.767 tests verdes en 58 suites, 100% de statements, functions y lines,
+`biome ci` con cero warnings.
+
+---
+
 ### v1.10.4 — Scroll, ejes, y una corrección que dejó de costar
 
 - 🖥️ **Fase 9: que la terminal haga el scroll** — un redibujado con damage

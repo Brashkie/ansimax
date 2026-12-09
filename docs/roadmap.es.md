@@ -31,6 +31,11 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Gradientes animados** — flujo de color en el tiempo con `animateGradient()` (v1.2.0)
 - [x] **Curvas de interpolación** — `linear` / `ease-in` / `ease-out` / `ease-in-out` / `cubic-bezier` / personalizado (v1.2.0)
 - [x] **Gradientes cónicos** — barrido radial con `style: 'conic'` (v1.2.0)
+- [x] **Gradientes espejo** — relleno simétrico `A→B→C→B→A` vía `mirror` (v1.4.13)
+- [x] **Espacio de interpolación** — mezcla en `rgb` / `hsl` / `oklab` (v1.4.13)
+- [x] **16 presets de gradiente con nombre** — `viridis`, `plasma`, `pastel`, `cyberpunk` y más (v1.6.0)
+- [x] **`presetStops()` + `gradientRect({ preset })`** — reutilizar los colores de un preset en cualquier parte (v1.6.1)
+- [x] **`gradientScale()`** — muestrear un gradiente en N colores discretos de paleta (v1.6.3)
 
 ### ✅ Fase 3 — Motor ASCII
 - [x] Fuentes de bloque (`big`, `small`)
@@ -47,6 +52,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **ASCII optimizado para rostros** — histogram stretching para retratos (v1.2.5)
 - [x] **Soporte de fuentes figlet** — parser + renderer `.flf` (`parseFiglet` + `ascii.figletText`) (v1.2.5)
 - [x] **Detección de bordes** — operador Sobel integrado en `fromImage` (v1.2.5, bonus)
+- [x] **Registro de ramps ASCII** — `registerAsciiRamp` + presets con nombre (v1.4.13)
 
 ### ✅ Fase 4 — Primitivas TUI
 - [x] Tablas (filas irregulares, celdas multi-línea, conscientes de ANSI)
@@ -90,6 +96,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 - [x] **Animaciones con física de spring** (estilo `react-spring`) (v1.5.0)
 - [x] **Motor de tween** (interpolar cualquier tipo de valor) (v1.5.0)
 - [x] **Tween spline por keyframes** — `keyframes` / `interpolateSpline` recorren N waypoints con un spline Catmull-Rom C¹ (velocidad continua en cada frame) (v1.7.3)
+- [x] **Springs resueltos en vez de integrados** — `springAt` es la forma cerrada de `m·x″ + c·x′ + k·x = 0`: tres regímenes según la razón de amortiguamiento, cada uno con su fórmula exacta, así que el movimiento es independiente del frame rate y además se puede preguntar. El integrador que reemplaza tenía un defecto que ningún ajuste de config habría encontrado — el intervalo de frame nunca divide a un paso fijo de 1/240 s, así que el acumulador se pasaba por una cantidad distinta en cada tasa y **todos los springs corrían 22,5% rápido a los 60 fps por defecto**. Comprobado contra integración RK4 de la misma ecuación: coincidencia a 2,8e-13 relativo. `springDuration` dice cuánto tardará antes de empezar, `createSpring` reapunta en vuelo llevándose la velocidad exacta, `springTerms` expone ω₀ y ζ (v1.11.0)
 
 ### ✅ Fase 7 — Ecosistema de progreso
 - [x] Spinners (11 estilos) con color + AbortSignal
@@ -163,6 +170,7 @@ resuelve su default en vez de colgarse, así el mismo script corre en CI.
 - [x] **Picker de archivos** — `filePrompt`: el listador de directorios es **inyectable**, así lo que se navega puede ser un archivo comprimido, un bucket o un host remoto, y `node:fs` es solo un fallback perezoso. Filtro fuzzy al escribir, directorios primero, tamaños legibles, `directories: true` para elegir carpeta, y un `filter` de archivos que nunca oculta el camino por el árbol (v1.10.0)
 - [x] **Compositor de formularios** — `formPrompt`: unión discriminada de los seis tipos de campo, respuestas indexadas por `name`, predicados `when` para campos condicionales (un campo que deja de aplicar descarta su respuesta vieja), validación por campo, y una línea `✔ etiqueta valor` por respuesta con los passwords mascarados (v1.10.0)
 - [x] **Flujos de wizard** — `wizardPrompt`: pasos con título propio y condiciones `when`, respuestas que se acumulan para que un paso posterior dependa de uno anterior, y una barra de progreso del flujo. **Shift+Tab retrocede**, re-ejecutando el campo anterior con lo que había respondido — y aterriza en el último campo realmente *mostrado*, no en el índice previo, así un campo salteado nunca es un lugar al que mandar al usuario (v1.10.0)
+- [x] **Ranking por alineación** — la distancia de edición no puede ver una abreviatura: `cfg` está a distancia 0 de `config.json`, `.eslintrc.cfg` y `scaffolding.ts` por igual. `alignScore` es la alineación de secuencias con hueco afín de Gotoh — caracteres consecutivos, inicios de palabra, separadores y jorobas camelCase puntúan, y un hueco cuesta más abrirlo que extenderlo — y `fuzzySearch({ rank: true })` ordena por eso mientras sigue filtrando por distancia de edición, así que la tolerancia a typos no se cambia por esto. `alignPositions` da los índices que matchearon, para resaltar. Validado contra la enumeración exhaustiva de todas las formas posibles de caer: 4.010 casos, cada score exacto y cada posición óptima (v1.11.0)
 
 ### ✅ Fase 12 — Imagen y media
 
@@ -182,9 +190,10 @@ automáticamente el mejor método portable.
 - [x] **DEFLATE / zlib propios** — `deflate` / `inflate` / `crc32` / `adler32` (RFC 1950 y 1951): LZ77 sobre cadena hash, Huffman fijo y dinámico, y los límites de bloque elegidos midiendo en vez de adivinando. Comprime igual o mejor que zlib nivel 6 en todo el corpus; 2.500 entradas aleatorias validadas en ambos sentidos contra `node:zlib` (v1.10.0)
 - [x] **Generación de códigos QR** — `encodeQR` / `renderQR` / `qrCapacity`: las 40 versiones, los 4 niveles ECC, modos numérico/alfanumérico/byte UTF-8, interleaving de bloques, todos los patrones de función, format y version info (BCH), y las 8 máscaras puntuadas con las reglas de penalización del estándar. Renderizado con half-blocks, así que el símbolo mide la mitad de alto que de ancho. Construido sobre la capa Reed-Solomon de v1.7.5; verificado decodificando cada símbolo con un decoder externo y comparando matrices módulo a módulo contra una referencia (v1.10.0)
 - [x] **Generación de códigos de barras** — `encodeCode128` (los tres code sets con cambio automático y shifts, FNC1–FNC4, checksum mod 103) y `encodeEAN13` (primer dígito en la tabla de paridad, dígito de control), más `renderBarcode`. Los 107 patrones de Code 128 comparados contra un encoder de referencia, y 4.000 payloads aleatorios ida y vuelta por un decoder independiente con el mismo ancho en módulos (v1.10.0)
+- [x] **El bit writer de DEFLATE** — otra vez un perfil contradijo el plan anotado: LZ77 era 11% y el planner de bloques 13%, mientras que `bytes.push` sobre un array JS más la conversión `new Uint8Array(array)` del final sumaban ~29% con el recolector incluido. El sink ahora es un array tipado que crece, dimensionado a un cuarto del input, y los códigos Huffman se guardan con los bits invertidos así un código de nueve bits es una escritura y no nueve. 1,78x-2,28x, byte-idéntico en 6.419 streams contra el build publicado y cada uno aceptado por `node:zlib` (v1.11.0)
 - [x] **Encoders iTerm2 / Kitty** — `encodeKittyImage` (RGB/RGBA crudo o PNG, troceado base64 de 4096 bytes) y `encodeITerm2Image` (OSC 1337, passthrough de tmux opcional), sobre un `base64Encode` propio. **Siguen siendo opt-in: `renderImageAuto` nunca emite un protocolo propietario** (v1.10.0)
 
-### 🟡 Fase 13 — Sistema de plugins
+### ✅ Fase 13 — Sistema de plugins
 - [x] **Orden del pipeline** — `topoSort` / `tryTopoSort` (algoritmo de Kahn): orden de etapas determinista + error de ciclo accionable que nombra el bucle (v1.7.6)
 - [x] **Pipeline de plugins** — `createPipeline`: registrar etapas con nombre y dependencias `after`, correrlas en orden de dependencias hilando el valor (sync o async) (v1.8.0)
 - [x] **Registros de aportes** — `createRegistry`: un único almacén validado y con namespaces, usado para los `themes`, `fonts` y `animations` que aporta un plugin. Un aporte vive en `scope/nombre`, así que dos paquetes que traen un tema `dracula` son `acme/dracula` y `other/dracula` y ninguno puede quedarse con el lugar del otro; un nombre repetido dentro de un scope es un error, no un reemplazo silencioso (v1.10.3)
@@ -192,14 +201,14 @@ automáticamente el mejor método portable.
 - [x] **Registro de animaciones de la comunidad** — lo mismo, para secuencias de frames, con los frames y el intervalo validados antes de guardar nada (v1.10.3)
 - [x] **Interfaz de proveedores de capacidades** — `registerCapabilityProvider` enchufa un detector delante de `detectCapabilities`; los proveedores corren en orden refinando cada uno al anterior, uno que lanza se saltea, y `withCapabilities` fuerza un perfil para un test y lo restaura al salir (v1.10.3)
 - [x] **Plugins de renderer** — `streamRenderer` escribe un frame a cualquier destino con `write`, con la opción de juntar los muchos runs chicos de un frame en una sola llamada; `stringRenderer` convierte un renderizado en un valor para verificar, snapshotear o enviar (v1.10.3)
-- [ ] Marketplace de temas — la mitad que es *librería* está hecha (el contrato de aportes de arriba, más la carga desde un paquete). Falta el descubrimiento: un lugar donde buscar, y una razón para confiar en lo que se encuentra. Eso es trabajo de npm más que de una librería, así que este ítem quizá convenga cerrarlo antes que construirlo
+- [x] **Marketplace de temas** — cerrado como la mitad que una librería puede sostener honestamente. Un lugar donde mirar y una razón para confiar en lo que se encuentra es trabajo de npm, y construir un segundo registro sería inventarse un problema; lo que npm no puede hacer es decirle a un programa qué tiene instalado. `discoverPlugins` escanea paquetes que declaran el keyword `ansimax-plugin` (siguiendo los scopes un nivel más abajo, ya que un plugin con scope vive dos directorios adentro), lee qué aporta cada uno, y reporta los que no sirven con un motivo. **El descubrimiento lee; no ejecuta** — `loadPlugin` es una llamada aparte y deliberada, porque una función que escanea `node_modules` y corre lo que encuentra es un riesgo de cadena de suministro disfrazado de comodidad. El filesystem se inyecta, con `node:fs` como fallback lazy, así que se testea sin disco y funciona sobre cualquier cosa que pueda listar nombres y devolver texto (v1.11.0)
 
-### 🟡 Fase 14 — Capa de reactividad (framework TUI)
+### ✅ Fase 14 — Capa de reactividad (framework TUI)
 
 Los primeros cuatro salieron en v1.10.2 como el último ítem de la Fase 9, que
 es por qué ese ítem y esta fase describen el mismo trabajo — el roadmap fue
 acumulando la duplicación con el tiempo, y estas entradas son donde realmente
-cayó. El bus y el router siguieron en v1.10.4; quedan dos ítems.
+cayó. El bus y el router siguieron en v1.10.4, y los dos últimos en v1.11.0.
 
 - [x] **Ciclo de vida de componentes** (hooks de mount/unmount/update) — `onMount` devuelve su propio teardown, `onCleanup` registra teardown por corrida del effect, y detener la app desmonta todo el árbol (v1.10.2)
 - [x] **Estado reactivo** (re-render automático al cambiar los datos, signals o hooks) — `signal` / `computed` / `effect`, rastreando dependencias al observar las lecturas (v1.10.2)
@@ -207,8 +216,8 @@ cayó. El bus y el router siguieron en v1.10.4; quedan dos ítems.
 - [x] **Loop de aplicación** (un árbol de render con ciclo de vida completo) — `createApp`: un effect alrededor del layout, así que una escritura programa exactamente un redibujado (v1.10.2)
 - [x] **Event bus** (comunicación entre componentes) — `createEventBus`: publish/subscribe tipado para los mensajes que un árbol no puede rutear, ya que una barra de estado que quiere saber cuándo terminó un guardado no es ancestro de lo que guardó. El despacho trabaja desde un snapshot, así que un handler que se desuscribe en medio de un `emit` no hace que el loop se saltee al siguiente; un handler que lanza queda aislado y su falla se reporta en vez de tragarse; la recursión está acotada y la cota nombra la cadena. `once`, `any` y `waitFor` con `AbortSignal`, timeout y filtro (v1.10.4)
 - [x] **Routing** (apps multi-pantalla con historial) — `createRouter`: patrones `:param` y `*catch-all` ordenados por **especificidad y no por orden de declaración**, así que `/users/new` no puede quedar tapada por `/users/:id`; parseo de query, rutas con nombre vía `href`, un historial que descarta sus entradas hacia adelante cuando navegás desde el medio, y guards que pueden rechazar o redirigir — incluido rechazar un `back()`, que es lo que necesita un formulario sin guardar. La ruta actual es una señal, así que navegar redibuja los componentes que la renderizan y nada más (v1.10.4)
-- [ ] **Integración con DevTools** (inspeccionar el árbol, marcar nodos cambiados)
-- [ ] **Estilos CSS-in-TS** (estilos con alcance por componente)
+- [x] **Integración con DevTools** (inspeccionar el árbol, marcar nodos cambiados) — `createInspector` hace comprobable la promesa de la capa reactiva. Guarda, por nodo, qué dibujó y cuántas veces eso cambió, así que un nodo cuyo contador de renders sube mientras el de cambios no, está re-renderizando para nada — que casi siempre es un `signal.get()` en el lugar equivocado. Observa en vez de instrumentar: sin hooks en `signal`, sin proxy alrededor de las vistas, nada que cambie lo que mide. "Cambió" significa que cambiaron las *líneas propias* del nodo y no su rectángulo, lo que requirió que `layoutTree` registre lo que devolvió cada vista — `count: 0` y `count: 1` miden lo mismo, y un chequeo solo de tamaño se habría perdido cada dígito (v1.11.0)
+- [x] **Estilos CSS-in-TS** (estilos con scope por componente) — `createStyleSheet` con la cascada propia del navegador: `#id` sobre `.clase` sobre `tipo` sobre `*`, un calificador de estado sumando a aquello a lo que se pega, y un empate yendo a la regla declarada última. `color`, `bg` y `dim` heredan; `bold`, `italic` y `underline` no, porque un panel en negrita no debería poner en negrita cada etiqueta adentro. `resolve` devuelve un objeto plano, así que una vista pregunta cómo se ve y recibe una respuesta; `explain` lista los selectores que matchearon, para cuando una cascada no hace lo que parece. Deliberadamente el mismo vocabulario que el diseño de AXSS en la Fase 15, así que esta es la capa que lo va a consumir (v1.11.0)
 
 ### 🔵 Fase 15 — Pipeline de estilos AXSS / AXB (ecosistema)
 

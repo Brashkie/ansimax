@@ -358,3 +358,46 @@ describe('walkSpecs (v1.10.2)', () => {
     expect(seen).toEqual([undefined, 'invisible']);
   });
 });
+
+describe('layoutTree — a node records what it drew (v1.11.0)', () => {
+  // Recorded during the layout rather than recoverable afterwards, because
+  // the alternative is calling `view` a second time — which doubles every
+  // side effect inside it. `createInspector` reads this to tell a node that
+  // re-rendered with new content from one that re-rendered for nothing.
+  it('carries the node own lines, excluding its children', () => {
+    const result = layoutTree({
+      layout: 'rows',
+      view: () => 'parent',
+      children: [{ view: () => 'child' }],
+    }, { width: 20, height: 10 }, null);
+    expect(result.nodes[0]?.own).toEqual(['parent']);
+    expect(result.nodes[1]?.own).toEqual(['child']);
+  });
+
+  it('is empty for a node with no view', () => {
+    const result = layoutTree({ children: [{ view: () => 'x' }] }, { width: 20, height: 4 }, null);
+    expect(result.nodes[0]?.own).toEqual([]);
+  });
+
+  it('splits a multi-line view into its lines', () => {
+    const result = layoutTree({ view: () => 'a\nb\nc' }, { width: 20, height: 4 }, null);
+    expect(result.nodes[0]?.own).toEqual(['a', 'b', 'c']);
+  });
+
+  it('agrees with the rectangle it produced', () => {
+    const result = layoutTree({ view: () => 'hello' }, { width: 20, height: 4 }, null);
+    const node = result.nodes[0];
+    expect(node?.own).toHaveLength(node?.rect.height as number);
+  });
+
+  it('records what the view returned, not what the frame shows', () => {
+    // A node's own lines are its own: a sibling drawn beside it does not
+    // appear in them.
+    const result = layoutTree({
+      layout: 'columns',
+      children: [{ view: () => 'left' }, { view: () => 'right' }],
+    }, { width: 40, height: 4 }, null);
+    expect(result.nodes[1]?.own).toEqual(['left']);
+    expect(result.nodes[2]?.own).toEqual(['right']);
+  });
+});

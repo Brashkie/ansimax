@@ -1059,3 +1059,623 @@ ventana, uno fijado a un tercio del ancho pero nunca más de 30 columnas, un
 canal que es lo que sobre. Es el atajo, no el techo.
 
 ---
+
+## Ejes, y los números que van en ellos (v1.10.4)
+
+Todos los charts del módulo dibujaban sus datos y dejaban al lector adivinar
+la escala. `axis: true` cierra eso — y la mitad interesante no es la regla ni
+las marcas, es elegir los números.
+
+"Números redondos cerca de los datos" suena como una regla y son cuatro en
+competencia. Un conjunto de etiquetas debería ser *simple* (1, 2, 5 se leen
+mejor que 3,7), debería *cubrir* los datos sin dejarlos varados en el medio
+del eje, debería ser lo bastante *denso* para leerse y no más, y debería
+seguir siendo legible. Y tiran unas contra otras: `0 25 50 75 100` es más
+simple que `0 20 40 60 80 100` y es peor si los datos topan en 82.
+
+`axisTicks` es el algoritmo extendido de Wilkinson de Talbot, Lin & Hanrahan —
+el etiquetado que usan `pretty` de R, ggplot y d3. Cada candidato se puntúa y
+gana el mejor, y la búsqueda se ordena para cortar una rama que no puede
+ganarle al titular antes de explorarla.
+
+```js
+import { axisTicks } from 'ansimax';
+
+axisTicks(0, 82).ticks;                            // [ 0, 20, 40, 60, 80 ]
+axisTicks(0, 82, { bounds: 'contain' }).ticks;     // [ 0, 30, 60, 90 ]
+axisTicks(1000, 9412, { bounds: 'inside' }).ticks; // [ 1000, 3000, 5000, 7000, 9000 ]
+```
+
+Esos tres no son configuraciones, son tres preguntas. `free` deja que las
+etiquetas caigan donde mejor puntúan. `contain` hace que *definan* el rango,
+así que tienen que cubrirlo — y pasarse a 100 cuando los datos topan en 82
+deja los datos en los cuatro quintos de abajo del eje, que el término de
+cobertura castiga más fuerte que un paso incómodo de 30. `inside` mantiene
+cada etiqueta dentro del rango, que es lo que necesita anotar un plot ya
+dibujado, y es lo que usan los charts.
+
+Un área con eje Y y etiquetas trimestrales. `xLabels` se indexa por **columna
+del cuerpo**, así que 36 columnas de doce meses son nueve columnas por
+trimestre:
+
+```js
+import { areaChart } from 'ansimax';
+
+const sales = [12, 19, 14, 27, 33, 25, 41, 38, 52, 47, 61, 58];
+const months = [];
+['Jan', 'Apr', 'Jul', 'Oct'].forEach((m, q) => { months[q * 9] = m; });
+
+console.log(areaChart(sales, { width: 36, height: 9, axis: { xLabels: months } }));
+```
+
+```
+60 ┤                               ███▄▄
+   │                        ▃▃▃▃   █████
+50 ┤                        ████▃▃▃█████
+40 ┤                  ▃▃▃   ████████████
+   │                  ███▆▆▆████████████
+30 ┤            ▇▇▇   ██████████████████
+   │        ▆▆▆▆███▃▃▃██████████████████
+20 ┤  ▂▂▂   ████████████████████████████
+   │  ███▃▃▃████████████████████████████
+   └┬────────┬────────┬────────┬────────
+    Jan     Apr      Jul      Oct
+```
+
+Una etiqueta que choca con otra ya puesta se descarta en vez de superponerse:
+una etiqueta pisada es peor que ninguna.
+
+Las gridlines rellenan sólo celdas vacías — un espacio, o la celda Braille
+vacía que deja un chart de líneas — así que pasan *por detrás* de los datos en
+vez de borrarlos. Las secuencias de escape se saltean en vez de escribirse
+encima, así que un chart con color conserva sus colores:
+
+```js
+import { lineChart } from 'ansimax';
+
+const latency = Array.from({ length: 48 }, (_, i) => 120 + 70 * Math.sin(i / 6) + (i % 5) * 4);
+console.log(lineChart(latency, { width: 48, height: 6, axis: { grid: true, yTicks: 4 } }));
+```
+
+```
+200 ┤······⣀⠤⠒⠑⠤⠤⠤⠤⡀····························⢀⠔⢄⡠⠔
+160 ┤··⢀⠔⠉⠊········⠱⣀⡀························⢀⠔⠁····
+    │⠀⡰⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⠤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠑⠁⠀⠀⠀⠀⠀⠀
+120 ┤⠊··················⠱⣀···············⢀⠔⠁·········
+ 80 ┤·····················⠉⠒⠤⢤········⢀⠔⠒⠁···········
+    │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠣⠤⠤⠤⠔⢄⡠⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    └────────────────────────────────────────────────
+```
+
+`withAxes` hace lo mismo con cualquier bloque de filas que ya tengas, chart o
+no, y `formatTick` se puede reemplazar — el formato correcto de una etiqueta es
+lo único que depende del dominio, ya que los bytes quieren `1.2 MB` y el dinero
+quiere `$1.20`.
+
+---
+
+## Scroll sin redibujar (v1.10.4)
+
+Un redibujado con damage tracking emite las filas que cambiaron. Para un
+dashboard eso es exactamente correcto. Para un log es la respuesta equivocada
+a la pregunta correcta: desplazá una lista de cuarenta filas una línea y
+*todas* difieren, así que el diff reescribe las cuarenta — y treinta y nueve de
+ellas ya están en pantalla, una fila más arriba.
+
+Las terminales pueden hacer ese movimiento solas. `DECSTBM` nombra una banda
+de filas y `SU`/`SD` desplaza su contenido dentro de ella, lo que cuesta una
+docena de bytes sin importar cuán alta sea la banda.
+
+```js
+import { renderFrame, scrollPlan } from 'ansimax';
+
+const prev = Array.from({ length: 6 }, (_, i) => `line ${i} — something different ${i * 31}`);
+const next = prev.slice(1).concat(['line 6 — something different 186']);
+
+scrollPlan(prev, next);                            // { shift: 1, matched: 5 }
+
+renderFrame(prev, next).length;                    // 97 bytes — seis filas reescritas
+renderFrame(prev, next, { scroll: true }).length;  // 51 bytes — una fila y un scroll
+```
+
+En una corrida más larga la brecha se ensancha, porque el costo del scroll no
+crece con el frame:
+
+```
+200 frames de un log de 80x40:   228.922 → 19.800 bytes   (11,6x menos)
+```
+
+Encontrar el desplazamiento es una votación. Cada fila de `next` que también
+aparece en `prev` nomina el desplazamiento que la llevaría ahí, gana el que
+más nominaciones tiene, y las filas demasiado comunes para ser evidencia — una
+línea en blanco, un separador repetido — se abstienen, porque nominarían todos
+los desplazamientos por igual, que es lo mismo que no nominar ninguno.
+
+Después se **cotiza**. Un frame donde la mitad de las filas son genuinamente
+nuevas hay que escribirlo igual, y ahí el scroll no compra nada, así que se
+calculan los dos renderizados y se devuelve el más corto. El caso que muestra
+que el modelo se gana el lugar no es el obvio:
+
+```js
+// Un frame de filas alternadas hace que un shift de 2 parezca cargar dos
+// filas — y las carga — pero sólo cambió una celda.
+const prev = ['alpha', 'beta', 'alpha', 'beta'];
+const next = ['alpha', 'beta', 'alpha', 'betZ'];
+
+scrollPlan(prev, next);                            // { shift: 2, matched: 2 }
+renderFrame(prev, next, { scroll: true })
+  === renderFrame(prev, next);                     // true — el plan se rechaza
+```
+
+Está **apagado por defecto**, por una razón: una región de scroll abarca el
+ancho completo de la terminal. Una app que dibuja en toda la terminal es
+justo el caso para el que es seguro; un frame que comparte sus filas con algo
+a la izquierda o la derecha no lo es, y por eso un `originCol` distinto de `0`
+rechaza la optimización de plano en vez de corromper la pantalla.
+`createApp({ scroll: true })` lo pasa, que es lo que quiere una lista
+scrolleable.
+
+---
+
+## Hablar a través del árbol (v1.10.4)
+
+Las teclas y los reportes de mouse ya viajan por el árbol de componentes: un
+evento arranca en el nodo con foco y burbujea por sus ancestros hasta que algo
+lo maneja. Eso es *ruteo*, y es el modelo correcto para el input, porque el
+input tiene un lugar de origen.
+
+Es el modelo equivocado para todo lo demás. Una barra de estado que quiere
+saber cuándo terminó un guardado no es ancestro de lo que guardó, y hacerla
+uno — pasando un callback cuatro capas hacia abajo, o subiendo el estado al
+padre común — es cómo un árbol de componentes se convierte en una maraña.
+
+```js
+import { createEventBus } from 'ansimax';
+
+const bus = createEventBus();
+
+const off = bus.on('saved', ({ file }) => console.log('wrote', file));
+bus.emit('saved', { file: 'notes.md' });   // → wrote notes.md ; devuelve 1
+off();
+bus.emit('saved', { file: 'notes.md' });   // → devuelve 0
+
+// Esperar un evento en vez de suscribirse a él
+setTimeout(() => bus.emit('ready', 7), 10);
+const value = await bus.waitFor('ready');  // 7
+```
+
+Tres cosas son decisiones y no detalles, y cada una es un bug que esto tendría
+si no. **El despacho trabaja desde un snapshot**, así que un handler que se
+desuscribe durante un `emit` no cambia *ese* emit — sin eso, un handler que se
+remueve corre la lista debajo del loop y el siguiente handler se saltea. **Un
+handler que lanza queda aislado**, así que un listener roto no le cuesta su
+evento a otro; las fallas van a `onError`, y sin `onError` la primera se
+re-lanza una vez que todos tuvieron su turno. **La recursión está acotada**,
+porque emitir desde un handler es el punto de un bus y dos handlers emitiéndose
+el evento del otro para siempre es un cuelgue — así que la profundidad tiene
+tope y el tope nombra la cadena.
+
+---
+
+## Apps multi-pantalla (v1.10.4)
+
+Una aplicación con más de una pantalla tiene que responder tres preguntas, y
+responderlas a mano es donde viven los bugs: en qué pantalla estoy, cómo
+llegué acá, y si puedo irme.
+
+```js
+import { createRouter } from 'ansimax';
+
+const router = createRouter([
+  { path: '/', name: 'home', meta: { title: 'Dashboard' } },
+  { path: '/users/:id', name: 'user' },
+  { path: '/users/new', name: 'new-user' },
+  { path: '/files/*rest', name: 'file' },
+]);
+
+router.current.get().route.name;     // 'home'
+
+router.push('/users/new');
+router.current.get().route.name;     // 'new-user'  — no 'user'
+
+router.push('/users/42?tab=logs');
+router.current.get().params;         // { id: '42' }
+router.current.get().query;          // { tab: 'logs' }
+
+router.push('/files/a/b/c.txt');
+router.current.get().params;         // { rest: 'a/b/c.txt' }
+
+router.back();
+router.current.get().pathname;       // '/users/42'
+```
+
+Las rutas se ordenan por **especificidad, no por orden de declaración**:
+`/users/new` le gana a `/users/:id` sin importar en qué orden se registraron.
+El matching dependiente del orden significa que una ruta puede quedar tapada
+por otra declarada arriba, y el síntoma — una pantalla que nunca aparece — está
+en otra parte que la causa.
+
+La ruta actual es una **señal**, que es toda la razón por la que esto vive al
+lado de `createApp`: una vista que lee `router.current.get()` queda suscripta,
+así que navegar redibuja exactamente los componentes que renderizan la ruta y
+nada más. No hay un `router.onChange(() => app.redraw())` que olvidarse de
+llamar.
+
+Los guards pueden rechazar una navegación o redirigirla, y un `back()` es una
+navegación como cualquier otra — que es lo que le permite a un formulario sin
+guardar rechazar uno:
+
+```js
+router.beforeEach((to) => to.pathname !== '/admin');            // rechazar
+router.beforeEach((to) => (to.pathname === '/old' ? '/' : undefined));  // redirigir
+```
+
+Una cadena de guards que se redirigen entre sí es un cuelgue, así que la cadena
+tiene tope y el tope nombra el loop.
+
+---
+
+## Springs resueltos, no simulados (v1.11.0)
+
+Una animación de spring es una sola ecuación diferencial:
+
+```
+m·x″ + c·x′ + k·x = 0        x = posición − objetivo
+```
+
+La forma habitual de animarla es integrar — elegir un `dt` chico, aplicar la
+ley de Hooke, acumular. Eso es lo que hacía esta librería hasta la v1.11.0, y
+tenía tres costos invisibles hasta que los buscás: deriva, depende del tamaño
+del paso, y nadie le puede preguntar nada.
+
+El tercero es el más fácil de sentir. *¿Cuánto va a tardar? ¿Dónde va a estar
+en 200 ms?* Con un integrador la única manera de responder es correr el loop.
+
+Esta ecuación tiene solución en forma cerrada, así que nada de eso es
+necesario. Con `ω₀ = √(k/m)` la frecuencia sin amortiguar y `ζ = c/(2√(km))`
+la razón de amortiguamiento hay exactamente tres regímenes, cada uno con su
+fórmula exacta:
+
+```
+ζ < 1   subamortiguado      e^(−ζω₀t)·(A cos ω_d t + B sin ω_d t)
+ζ = 1   crítico             e^(−ω₀t)·(x₀ + (v₀ + ω₀x₀)t)
+ζ > 1   sobreamortiguado    C₁e^(r₁t) + C₂e^(r₂t)
+```
+
+Así que `springAt` responde *dónde está en el instante t* en tiempo constante,
+para cualquier `t`, sin estado y sin pasos. Acá están los tres, muestreados de
+a un frame y dibujados — el subamortiguado pasándose y oscilando, el default
+llegando una vez, el sobreamortiguado entrando de a poco:
+
+```js
+import { springAt, springDuration, lineChart } from 'ansimax';
+
+const trajectory = (config) =>
+  Array.from({ length: 60 }, (_, i) => springAt(i / 60, { from: 0, to: 100, config }).position);
+
+console.log(lineChart([
+  { data: trajectory({ stiffness: 170, damping: 10 }) },   // ζ = 0,38, oscila
+  { data: trajectory({ stiffness: 170, damping: 26 }) },   // ζ = 1,00, el default
+  { data: trajectory({ stiffness: 170, damping: 60 }) },   // ζ = 2,30, se arrastra
+], { width: 54, height: 9, min: 0, max: 130, axis: { yTicks: 4 } }));
+```
+
+```
+    │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⠔⠒⠒⠒⠢⠤⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+120 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠉⠒⠤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀⢀⣀⠤⠤⠤⠒⠒⠚⠛⠓⠚⠫⠭⠭⠭⠭⠭⠝⠛⠛⠛⠋⠉⠉⣉⣉⣉⣉⣉⣉⡩⠭⠭⠭⠭⠭⠭⠭⠭
+ 80 ┤⠀⠀⠀⠀⠀⠀⠀⡜⠀⠀⠀⣀⠔⠊⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠤⠤⠤⠤⠒⠒⠒⠊⠉⠉⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⠀⠀⠀⠀⡜⠀⣀⠔⠉⠀⠀⠀⠀⠀⠀⣀⣀⠤⠤⠒⠊⠉⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⠀⠀⢀⠎⢀⠜⠀⠀⠀⠀⡠⠤⠔⠊⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+ 40 ┤⠀⠀⠀⢀⢎⠔⠁⢀⠤⠒⠒⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⢠⢗⡡⠔⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+  0 ┤⣀⣤⠏⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    └──────────────────────────────────────────────────────
+```
+
+Y como el decaimiento tiene una envolvente, la duración se resuelve en vez de
+descubrirse:
+
+```js
+springDuration({ from: 0, to: 100, config: { stiffness: 170, damping: 10 } });   // 2585
+springDuration({ from: 0, to: 100, config: { stiffness: 170, damping: 26 } });   // 1278
+springDuration({ from: 0, to: 100, config: { stiffness: 170, damping: 60 } });   // 4246
+```
+
+Lo que muestra el resultado de libro y lo contrario de la intuición de que más
+amortiguamiento asienta más rápido: **el amortiguamiento crítico es la llegada
+más rápida**, y la duración crece a los dos lados.
+
+### Qué estaba haciendo el integrador en realidad
+
+No derivando — corriendo rápido. El loop viejo avanzaba un paso fijo de
+1/240 s tantas veces como entraran en cada frame, y el intervalo de frame nunca
+lo divide:
+
+```
+fps   frame   pasos   simulado   real    velocidad
+24     42ms      11    45.83ms   42ms     1.091x
+30     33ms       8    33.33ms   33ms     1.010x
+48     21ms       6    25.00ms   21ms     1.190x
+60     17ms       5    20.83ms   17ms     1.225x   ← el default
+120     8ms       2     8.33ms    8ms     1.042x
+144     7ms       2     8.33ms    7ms     1.190x
+```
+
+Todos los springs de la librería corrían 22,5% rápido a 60 fps, y como el
+error no es monótono en los fps, ajustar la config nunca lo habría encontrado.
+La desviación pico de la curva verdadera llegaba al 31% del recorrido.
+
+La forma cerrada se comprobó contra integración RK4 de la misma ecuación,
+escrita desde la ecuación y no desde las fórmulas, a `dt = 1e-5`:
+**coincidencia a 2,8e-13 relativo**, que es igualdad en punto flotante.
+
+### Perseguir un objetivo que se sigue moviendo
+
+El método por el que existe la forma cerrada. Un offset de scroll siguiendo un
+cursor, un medidor siguiendo una lectura, el ancho de un panel siguiendo un
+arrastre — el objetivo se mueve antes de que termine el movimiento, y el relevo
+tiene que ser continuo en valor *y* en velocidad o el valor se queda visiblemente
+parado y arranca de nuevo.
+
+```js
+import { createSpring } from 'ansimax';
+
+const offset = createSpring({ from: 0, to: 0, config: { stiffness: 210, damping: 20 } });
+
+offset.target(40, 0);        // el cursor se movió
+offset.value(0);             // 0         — en el instante del reapunte
+offset.value(120);           // 25.3675   — 120 ms después
+offset.target(10, 120);      // se movió otra vez, en vuelo
+offset.velocity(120);        // la velocidad que ya tenía, cruzada
+offset.remaining(120);       // ms hasta descansar desde acá
+```
+
+Verificado continuo a 3,6e-15 en valor y en velocidad cruzando un reapunte.
+
+---
+
+## Rankear un match por cómo se alinea (v1.11.0)
+
+El matcher de Myers responde "¿está el patrón en este candidato, con hasta k
+typos?". Esa es la pregunta correcta para tolerar un resbalón de dedo, y la
+equivocada para rankear, porque **la distancia de edición no puede ver una
+abreviatura**:
+
+```js
+import { fuzzySearch, alignScore, alignPositions } from 'ansimax';
+
+const files = ['scaffolding.ts', '.eslintrc.cfg', 'config.json', 'src/configure.ts'];
+
+// Todos están a distancia de edición 0 de 'cfg', así que el orden es
+// el que tuviera el array:
+fuzzySearch('cfg', files).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'scaffolding.ts', 'src/configure.ts']
+
+fuzzySearch('cfg', files, { rank: true }).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'src/configure.ts', 'scaffolding.ts']
+```
+
+Lo que las distingue no es *si* las letras aparecen sino **dónde**:
+consecutivas, al inicio de una palabra, después de un separador, en una joroba
+camelCase. Eso es un problema de alineación, y el algoritmo es alineación de
+secuencias con penalidad de hueco afín — el refinamiento de Gotoh sobre
+Smith–Waterman, que cobra más por abrir un hueco que por extenderlo.
+
+```js
+alignScore('cfg', '.eslintrc.cfg').score;    // 78  — el run completo, en un borde
+alignScore('cfg', 'config.json').score;      // 51  — una abreviatura
+alignScore('cfg', 'scaffolding.ts').score;   // 39  — una coincidencia
+alignScore('cfg', 'nothing here').matched;   // false
+
+// Consecutivo le gana a desparramado, que es casi toda la señal en una
+// consulta corta:
+alignScore('conf', 'config').score;          // 104
+alignScore('conf', 'cold-front').matched;    // false — no hay f después de la n
+```
+
+`alignPositions` da los índices para resaltar lo que matcheó:
+
+```js
+alignPositions('cfg', 'config.json');   // [0, 3, 5]
+alignPositions('conf', 'config');       // [0, 1, 2, 3]
+alignPositions('un', 'userName');       // [0, 4]
+```
+
+Los pesos son tuyos. `un` prefiere `user_name` por defecto, porque un borde de
+separador puntúa 8 y una joroba camelCase puntúa 7 — dalo vuelta y prefiere
+`userName`:
+
+```js
+fuzzySearch('un', ['userName', 'user_name', 'username'], { rank: true })
+  .map((r) => r.value);                              // ['user_name', 'userName', 'username']
+fuzzySearch('un', ['userName', 'user_name', 'username'], { rank: { camel: 40 } })
+  .map((r) => r.value);                              // ['userName', 'user_name', 'username']
+```
+
+Dos cosas que conviene saber antes de encenderlo. **El filtrado no cambia**: un
+candidato se queda cuando su distancia de edición está dentro de `maxErrors`,
+así que la tolerancia a typos no se cambia por el orden según intención — sólo
+cambia el orden. Y **rankear cuesta como 4x la búsqueda**: 25 ms contra 6,3 ms
+sobre 20.000 candidatos, que es por qué es opt-in. La matriz se recorta al
+tramo que puede contener la alineación, así que un match agrupado — un path, un
+identificador, la forma común — es mucho más barato que un patrón desparramado
+por el candidato: 0,463 µs contra 3,618 µs con el mismo largo de candidato.
+
+---
+
+## Averiguar qué redibujó para nada (v1.11.0)
+
+Toda la promesa de la capa reactiva es que una escritura redibuja exactamente
+lo que debe. Eso es una afirmación sobre algo invisible: el grafo de
+dependencias vive en clausuras, y cuando un frame redibuja más de lo necesario
+no hay nada que mirar — sólo la sospecha de que algo lee más de lo que usa.
+
+```js
+import { createInspector, layoutTree, signal } from 'ansimax';
+
+const count = signal(0);
+const root = {
+  layout: 'rows',
+  children: [
+    { id: 'header', view: () => 'Dashboard' },
+    { id: 'counter', view: () => `count: ${count.get()}` },
+  ],
+};
+
+const devtools = createInspector();
+devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+count.set(1);
+const report = devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+
+report.changedNodes.map((n) => n.path);   // ['counter']
+report.wasted.map((n) => n.path);         // ['root', 'header']
+
+console.log(devtools.render());
+```
+
+```
+frame 2 · 3 nodes · 1 changed · 2 redrew the same
+  root  0/2
+    header  0/2
+●   counter  1/2
+```
+
+Los números después de cada nodo son `cambios/renders`. Un nodo cuyo contador
+de renders sigue subiendo mientras el de cambios no, está re-renderizando para
+nada, y eso casi siempre es un `signal.get()` en el lugar equivocado.
+
+Dos límites deliberados, porque la versión honesta es más útil que una
+impresionante. **Observa en vez de instrumentar** — sin hooks en `signal`, sin
+proxy alrededor de las vistas, nada que cambie el comportamiento que está
+midiendo; compara layouts sucesivos, que la app ya produjo. Y **"cambió"
+significa que cambiaron las líneas propias del nodo**, no su rectángulo:
+`count: 0` y `count: 1` miden lo mismo, y un chequeo sólo de tamaño se habría
+perdido cada dígito.
+
+---
+
+## Una hoja de estilos para un árbol de componentes (v1.11.0)
+
+Una vista que colorea su propio texto funciona hasta que hay veinte vistas.
+Ahí el color de un título se decide en veinte lugares, un cambio de tema son
+veinte ediciones, y la única manera de saber cómo se va a ver un nodo es leer
+su función.
+
+```js
+import { createStyleSheet } from 'ansimax';
+
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },        // cada nodo
+  heading: { bold: true },           // un tipo
+  '.muted': { dim: true },           // una clase
+  '#total': { color: '#a6e3a1' },    // un nodo
+  'row:focus': { bg: '#45475a' },    // un estado
+  'button.primary': { bold: true },  // un tipo con una clase
+});
+
+sheet.resolve({ type: 'heading' });
+// { color: '#cdd6f4', bold: true }
+
+sheet.resolve({ type: 'heading', id: 'total', classes: ['muted'] });
+// { color: '#a6e3a1', bold: true, dim: true }   — el id gana el color
+
+sheet.resolve({ type: 'row', state: ['focus'] });
+// { color: '#cdd6f4', bg: '#45475a' }
+
+sheet.apply('Total', { type: 'heading', id: 'total' });   // con estilo, listo para imprimir
+```
+
+La cascada es la del navegador, en el mismo orden y por la misma razón: un
+`id` nombra un nodo, una `.clase` nombra un conjunto, un `tipo` nombra una
+especie, y `*` nombra todo; un calificador de estado suma a aquello a lo que se
+pega, así que `button:focus` es más específico que `button` y menos que
+`#save`. Un empate va a la regla declarada última.
+
+La herencia es parte del contrato y no un accidente:
+
+```js
+import { INHERITED } from 'ansimax';
+
+INHERITED;   // ['color', 'bg', 'dim']
+```
+
+`color`, `bg` y `dim` bajan desde un ancestro; `bold`, `italic` y `underline`
+no, porque un panel en negrita no debería poner en negrita cada etiqueta
+adentro.
+
+Y cuando una cascada no hace lo que parece que debería, preguntale:
+
+```js
+sheet.explain({ type: 'heading', id: 'total' });   // ['*', 'heading', '#total']
+sheet.explain({ type: 'nothing' });                // ['*']
+```
+
+Esto es deliberadamente el mismo vocabulario que el diseño de AXSS de la Fase
+15 — selectores de tipo, id, clase y estado, una cascada en compilación, un
+estado aplanado entregado al renderizador — así que una hoja escrita acá es la
+forma a la que AXSS compila.
+
+---
+
+## Encontrar los plugins que están instalados (v1.11.0)
+
+Un plugin se declara en su propio `package.json`:
+
+```json
+{
+  "name": "ansimax-plugin-dracula",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./dist/plugin.js", "contributes": ["themes"] }
+}
+```
+
+```js
+import { discoverPlugins, loadPlugin, applyPlugin } from 'ansimax';
+
+const found = discoverPlugins();
+
+found.plugins.map((p) => p.name);       // qué está instalado y es usable
+found.problems;                          // qué se declaró y no sirve, con un motivo
+
+for (const manifest of found.plugins) {
+  const installed = applyPlugin(loadPlugin(manifest));
+  // installed.remove() saca sus aportes de nuevo
+}
+```
+
+Dos decisiones, las dos sobre no sorprender a nadie. **El descubrimiento lee;
+no ejecuta** — `loadPlugin` es una llamada aparte que el caller hace
+deliberadamente, porque una función que escanea `node_modules` y corre lo que
+encuentra es un riesgo de cadena de suministro disfrazado de comodidad. Y **el
+filesystem se inyecta**, con `node:fs` como fallback lazy, que es la misma
+regla que sigue el file prompt: lo que se navega no tiene que ser un
+filesystem.
+
+```js
+// Así que se testea sin disco, y funciona sobre un manifiesto de bundle,
+// un lockfile, o un índice remoto:
+const files = {
+  'mods/ansimax-plugin-neon/package.json': JSON.stringify({
+    name: 'ansimax-plugin-neon',
+    keywords: ['ansimax-plugin'],
+    ansimax: { plugin: './plugin.js', contributes: ['themes'] },
+  }),
+};
+const scan = discoverPlugins({
+  roots: ['mods'],
+  listDir: () => ['ansimax-plugin-neon'],
+  readText: (path) => files[path] ?? null,
+});
+scan.plugins[0].name;          // 'ansimax-plugin-neon'
+scan.plugins[0].contributes;   // ['themes']
+```
+
+Los paquetes con scope se siguen un nivel más abajo, ya que
+`@acme/ansimax-theme` vive dos directorios adentro y un escaneo que se
+detuviera arriba se perdería cada plugin con scope. El nombre propio del
+paquete pasa a ser el scope donde caen sus aportes, que es lo que evita que dos
+paquetes que traen un tema `dracula` colisionen.
+
+---
+

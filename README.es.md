@@ -2,23 +2,28 @@
 
 <img src="media/ansimax.png" alt="Logo de Ansimax" width="380"/>
 
-### La librería definitiva de renderizado CLI para Node.js
+### Todo lo que una terminal puede dibujar, escrito desde cero
 
-_Colores • Gradientes • Animaciones • ASCII Art • Pixel Art • Árboles • Componentes • Temas_
+_Color · gradientes · ASCII art · layout · charts · imágenes · prompts · un TUI reactivo_
 
-[![npm](https://img.shields.io/npm/v/ansimax.svg?style=flat-square&color=cb3837)](https://www.npmjs.com/package/ansimax)
-[![Downloads](https://img.shields.io/npm/dm/ansimax.svg?style=flat-square&color=cb3837)](https://www.npmjs.com/package/ansimax)
+[![npm](https://img.shields.io/npm/v/ansimax.svg?style=flat-square&color=cb3837&label=npm)](https://www.npmjs.com/package/ansimax)
+[![Downloads](https://img.shields.io/npm/dm/ansimax.svg?style=flat-square&color=cb3837&label=descargas)](https://www.npmjs.com/package/ansimax)
 [![CI](https://img.shields.io/github/actions/workflow/status/Brashkie/ansimax/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Brashkie/ansimax/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
-[![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4365%20passing-brightgreen.svg?style=flat-square)](#testing)
-[![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
-[![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
-[![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
 [![Provenance](https://img.shields.io/badge/npm-provenance%20firmada-2ea44f.svg?style=flat-square)](https://docs.npmjs.com/trusted-publishers/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 
-[English](README.md) · **Español**
+<table align="center">
+<tr>
+<td align="center"><strong>0</strong><br/><sub>deps en runtime</sub></td>
+<td align="center"><strong>432</strong><br/><sub>exports</sub></td>
+<td align="center"><strong>4.767</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
+<td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
+<td align="center"><strong>≥18</strong><br/><sub>Node</sub></td>
+</tr>
+</table>
+
+[English](README.md) · **Español** · [para una IA leyendo este repo](llms.txt)
 
 </div>
 
@@ -117,7 +122,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.585 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.767 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -182,25 +187,128 @@ console.log(themes.primary('primary de cyberpunk'));
 
 ## ✨ Características
 
-- 🎨 **Colores** — Truecolor / 256 / básico con fallback adaptativo. Detección de NO_COLOR / FORCE_COLOR / TTY
-- 🌈 **Gradientes** — Lineales multi-stop, radiales, diagonales, ángulo arbitrario. Presets personalizados vía `registerPreset`
-- 🔠 **ASCII Art** — Banners (fuentes `big`/`small`), cajas (6 estilos), divisores, logos. API de stream + registro de fuentes
-- 🖼️ **Pixel Art** — Sprites, alpha blending, gradientes con dithering, canvas con renderizado dirty-rect, modo braille (sub-pixel 2×4)
-- 🌳 **Árboles** — API builder + data plana, 4 estilos, colores/iconos por nodo, max-depth, detección de ciclos, algoritmos walk/find/map/filter
-- 🎞️ **Animaciones** — Typewriter, fade, slide, pulse, wave, glitch, reveal. Conscientes de AbortSignal, modo reducedMotion
-- ⏳ **Loaders** — 11 estilos de spinner, barras animadas, tareas jerárquicas/paralelas, cuentas regresivas, gestor multi-spinner
-- 🎬 **Frames** — Reproducción secuenciada con pause/resume/seek, renderizador live push-based, timing con corrección de drift, morph
-- 🧱 **Componentes** — Tablas (conscientes de ANSI, celdas multi-línea), badges, líneas de estado, secciones, columnas, timelines, menús interactivos
-- 🎨 **Temas** — 8 built-in (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset). Aislamiento por instancia, listeners `onChange`, helpers `bg*`
-- ⚙️ **Configure** — Config centralizada con subscribers, updates batched, overrides temporales con `withConfig()`, modo strict
-- 🧾 **Prompts** — Texto (autocomplete fuzzy + historial), password (medidor de fortaleza), número, confirm, calendario, picker de archivos, formularios multi-campo y wizards con back/forward. La I/O se inyecta y Ctrl+C nunca mata el proceso
-- 📐 **Layout por restricciones** — `createSolver`: el simplex incremental de Cassowary con fuerzas required / strong / medium / weak. Declarás relaciones entre tamaños y el solver encuentra la asignación; `edit` + `suggest` hacen de un resize unos pocos pivots. `solveSizes` es el atajo de una llamada para una tira de paneles
-- 🧩 **Plugins** — `createRegistry` para aportes validados y con namespaces (temas, fuentes, animaciones); `applyPlugin` para cargar un objeto plano que exporta un paquete y `remove()` para sacarlo; `registerCapabilityProvider` para enchufar un detector delante de la detección de terminal; `streamRenderer` / `stringRenderer` para que la salida sea un parámetro
-- 🧬 **Framework TUI** — `createApp`: un árbol de componentes reactivo. `signal` / `computed` / `effect` descubren sus dependencias observando las lecturas, así que una escritura redibuja exactamente lo que debe; un árbol de nodos con un rectángulo cada uno da el orden de foco con Tab y el hit-testing del mouse. La I/O se inyecta y nunca llama `process.exit`
-- 📡 **Bus de eventos y router** — `createEventBus` para los mensajes que un árbol no puede rutear (despacho desde un snapshot, un handler que lanza queda aislado, recursión acotada, `waitFor` para hacer `await` de un evento); `createRouter` para apps multi-pantalla — patrones `:param` / `*catch-all` ordenados por especificidad y no por orden de declaración, historial con guards que pueden rechazar un `back()`, y la ruta actual como señal, así que navegar redibuja sólo lo que la renderiza
-- 📊 **Charts** — barras, líneas (Braille, anti-aliasing de Wu), áreas, heatmaps, tortas, scatter, box plots, candlesticks, ventanas en streaming — y **ejes cuyos números se eligen, no se interpolan**: `axisTicks` es el algoritmo extendido de Wilkinson de Talbot, Lin & Hanrahan, así que una serie que topa en 82 queda etiquetada `0 20 40 60 80`
-- 🖥️ **Renderizado consciente del scroll** — `renderFrame({ scroll: true })` detecta que un frame es el anterior desplazado y hace que la terminal mueva las filas en vez de reescribirlas: **11,6x menos bytes** en un log de 40 filas. Se cotiza contra el renderizado plano en cada frame, así que nunca es el más caro de los dos
-- 🛠️ **Utils** — Primitivas ANSI, control del cursor, hyperlinks de terminal (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
+Agrupadas por lo que uno va a buscar. Todo esto está en el mismo paquete, sin
+una sola dependencia de runtime detrás.
+
+<table>
+<tr><td width="33%" valign="top">
+
+**Dibujo**
+color · gradientes · ASCII art
+cajas · tablas · árboles · paneles
+markdown · resaltado de sintaxis
+
+</td><td width="33%" valign="top">
+
+**Movimiento**
+31 easings · springs · tweens
+spinners · progreso · tareas
+playback de frames · diff
+
+</td><td width="33%" valign="top">
+
+**Datos y media**
+charts con ejes · imágenes
+PNG/JPEG/Sixel · QR · barcodes
+DEFLATE · Reed–Solomon
+
+</td></tr>
+<tr><td valign="top">
+
+**Interacción**
+prompts de texto, password, número
+fechas · file picker · formularios
+wizards · autocompletado fuzzy
+
+</td><td valign="top">
+
+**Aplicaciones**
+TUI reactivo · señales · router
+bus de eventos · layout por restricciones
+devtools · estilos con scope
+
+</td><td valign="top">
+
+**Por debajo**
+detección de capacidades · keymaps
+buffer virtual · detección de scroll
+plugins · pipelines
+
+</td></tr>
+</table>
+
+<details>
+<summary><strong>Color, gradientes y ASCII art</strong></summary>
+
+- 🎨 **Colores** — truecolor / 256 / básico con fallback adaptativo, detección de `NO_COLOR` / `FORCE_COLOR` / TTY, un LRU acotado indexado por RGB empacado
+- 🌈 **Gradientes** — lineales multi-stop, radiales, diagonales, cónicos, a ángulo arbitrario; 16 presets con nombre; interpolación en `rgb` / `hsl` / `oklab`; splines Catmull-Rom para que la velocidad del color no salte en un stop; dithering Bayer 4×4 y 8×8
+- 🔠 **ASCII art** — fuentes de bloque, parseo de figlet `.flf`, 6 estilos de borde, divisores, logos, registro de fuentes propias y una API de stream
+- 🖼️ **Pixel art** — sprites, alpha blending, canvas con dirty-rect, modo braille a 2×4 sub-píxeles
+- 🎨 **Temas** — 8 built-in (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset), aislamiento por instancia, listeners `onChange`
+
+</details>
+
+<details>
+<summary><strong>Layout y componentes</strong></summary>
+
+- 🧱 **Componentes** — tablas con anchos conscientes de ANSI y celdas multi-línea, badges, líneas de estado, secciones, columnas, timelines, menús interactivos
+- 🌳 **Árboles** — API builder y de data plana, 4 estilos, colores e iconos por nodo, max-depth, detección de ciclos, walk/find/map/filter
+- 📐 **Paneles y grid** — `hsplit` / `vsplit` con alineación y anidado, `colSpan` / `rowSpan` / áreas de plantilla estilo CSS Grid, flujo tipo flexbox, word wrap de mínima irregularidad
+- 📏 **Layout por restricciones** — `createSolver` es el simplex incremental de Cassowary con fuerzas required / strong / medium / weak; `edit` + `suggest` hacen de un resize unos pocos pivots; `solveSizes` es el atajo de una llamada para una tira de paneles
+- 📝 **Markdown y JSON** — títulos, listas anidadas, task lists, bloques de código, tablas, footnotes, links por referencia, registro de temas; JSON/YAML con color, límite de profundidad y a prueba de ciclos
+
+</details>
+
+<details>
+<summary><strong>Charts</strong></summary>
+
+- 📊 **Diez tipos de chart** — barras (agrupadas, apiladas, verticales, horizontales), líneas Braille con anti-aliasing de Xiaolin Wu, áreas, heatmaps, tortas y donas, scatter sobre canvas Braille 2×4, box plots, candlesticks, ventanas en streaming, y un compositor en grid
+- 📐 **Ejes cuyos números se eligen** — `axisTicks` es el algoritmo extendido de Wilkinson de Talbot, Lin & Hanrahan, así que una serie que topa en 82 queda etiquetada `0 20 40 60 80`; las gridlines pasan por detrás de los datos y les conservan el color
+- ⚡ **Sparklines y barras inline** — visuales de una línea para una barra de estado o una línea de log
+
+</details>
+
+<details>
+<summary><strong>Movimiento</strong></summary>
+
+- 🎞️ **Animaciones** — typewriter, fade, slide, pulse, wave, glitch, reveal, morph de frames; todas conscientes de `AbortSignal` y con modo `reducedMotion`
+- 🌊 **Springs resueltos, no integrados** — `springAt` es la forma cerrada del oscilador amortiguado, así que el movimiento es exacto, independiente del frame rate y además se puede preguntar: `springDuration` dice cuánto va a tardar antes de empezar, y `createSpring` reapunta en vuelo llevándose la velocidad
+- 📈 **Tweens** — 31 easings incluyendo cubic-bezier por Newton–Raphson, splines Catmull-Rom por keyframes, y un DSL de composición `sequence` / `parallel` / `stagger` / `delay`
+- ⏳ **Loaders** — 11 estilos de spinner, barras animadas, runners de tareas jerárquicas y paralelas, cuentas regresivas, medidores de throughput, ETA por regresión de mínimos cuadrados
+
+</details>
+
+<details>
+<summary><strong>Prompts e input</strong></summary>
+
+- 🧾 **Prompts** — texto con autocompletado fuzzy e historial, password con medidor de fortaleza, número, confirm, un calendario con aritmética consciente del calendario, un file picker inyectable, formularios multi-campo y wizards que retroceden bien
+- 🔎 **Matching fuzzy** — Levenshtein bit-paralelo de Myers para tolerar typos, más alineación de hueco afín de Gotoh para rankear, así que `cfg` encuentra `config.json` en vez de empatar con todo lo que contenga esas letras
+- ⌨️ **Input** — parseo de teclas y mouse, tokenizado sin pérdida de los chunks de stdin, keymaps con deduplicación canónica
+- 🛡️ **Nunca se apodera de tu programa** — sin `process.exit`, I/O inyectada, y sin TTY cada prompt resuelve su default en vez de colgarse
+
+</details>
+
+<details>
+<summary><strong>Aplicaciones</strong></summary>
+
+- 🧬 **TUI reactivo** — `createApp` sobre un árbol de componentes; `signal` / `computed` / `effect` descubren sus dependencias observando las lecturas, así que una escritura redibuja exactamente lo que debe
+- 📡 **Bus de eventos y router** — publish/subscribe para lo que un árbol no puede rutear, y ruteo `:param` / `*catch-all` ordenado por especificidad con historial y guards
+- 🔧 **Devtools** — `createInspector` muestra qué nodos se re-renderizaron y cuáles redibujaron lo mismo, que es donde aparece un `signal.get()` de más
+- 🎨 **Estilos con scope** — una hoja de estilos con la cascada del navegador: `id` sobre clase sobre tipo sobre `*`, variantes de estado, y sólo las propiedades que deberían heredar
+- 🧩 **Plugins** — registros de aportes validados y con namespace, descubrimiento de paquetes de plugin instalados, `applyPlugin` con un `remove()` que lo deshace
+
+</details>
+
+<details>
+<summary><strong>Imágenes, códecs y la terminal misma</strong></summary>
+
+- 🖼️ **Imágenes** — `renderImageAuto` elige half-blocks o ASCII según capacidad; decode de PNG en todas sus formas no animadas y de JPEG baseline, ambos verificados contra libjpeg, Pillow y pngjs; encode de PNG sobre un DEFLATE propio
+- 🎨 **Sixel y paletas** — un encoder Sixel verificado decodificando 400 imágenes, median cut de Heckbert en Oklab, cuantización y dithering perceptuales en 7 kernels
+- 📦 **DEFLATE desde cero** — LZ77 sobre cadena de hash, Huffman fijo *y* dinámico, límites de bloque elegidos por medición; igual o mejor que zlib nivel 6 en todo el corpus, validado en ambos sentidos contra `node:zlib` en 2.500 inputs
+- 🔲 **QR y barcodes** — las 40 versiones de QR y los 4 niveles de ECC, Code 128 con cambio automático de code set, EAN-13, sobre una capa Reed–Solomon en GF(2⁸)
+- 🖥️ **Renderizado y capacidades** — un buffer de pantalla virtual, diff de daño a nivel de columna bajo un modelo de costo en bytes, detección de scroll que hace que la terminal mueva las filas en vez de redibujarlas, composición por z-index, y un snapshot consolidado de las capacidades de la terminal
+
+</details>
 
 ---
 
@@ -339,68 +447,6 @@ try {
 
 ---
 
-## 🧩 Paquetes del ecosistema
-
-El **ecosistema ansimax** se estructura en dos niveles — paquetes companion que extienden el core, y evoluciones independientes que apuntan a diferentes plataformas.
-
-### `@ansimax/*` — Paquetes companion
-
-Paquetes con scope que extienden `ansimax` sin romper su promesa de cero dependencias. Cada uno se publica de forma independiente pero comparte la filosofía y nombrado de ansimax.
-
-| Paquete | Estado | Descripción |
-|---|:-:|---|
-| `ansimax` | ✅ estable | Core de renderizado terminal. Cero dependencias. |
-| `@ansimax/image` | 🟡 planeado | Cargador imagen-a-ASCII — PNG/JPEG/WebP desde archivo/buffer/URL |
-| `@ansimax/cli` | 🟡 planeado | Binario standalone — `npx @ansimax/cli demo`, explorador de fuentes, conversor de imágenes |
-| `@ansimax/fonts` | 🟡 planeado | 250+ fuentes figlet `.flf` pre-empacadas, listas para usar |
-| `@ansimax/sprites` | 🔴 futuro | Librería curada de sprites (animales, iconos UI, diagramas técnicos) |
-| `@ansimax/video` | 🔴 futuro | Extracción de frames de video → reproducción ASCII |
-| `@ansimax/themes-extra` | 🔴 futuro | Pack de themes contribuidos por la comunidad |
-
-**Cómo se conectan:**
-
-```
-                ┌─────────────────────────────┐
-                │   ansimax  (cero deps)      │  ← core, siempre lo instalas
-                │   • colors, ASCII, panels   │
-                │   • types: PixelGrid, etc.  │
-                └────────────┬────────────────┘
-                             │ peer dependency
-        ┌────────────────────┼────────────────────┐
-        ▼                    ▼                    ▼
-  @ansimax/image      @ansimax/cli         @ansimax/fonts
-  (deps: jimp)        (binario)            (solo datos)
-```
-
-Cada companion declara `"ansimax": "^X.Y.Z"` como `peerDependency` — coordinado por semver, nunca duplicado, nunca desincronizado.
-
-### `ansimax-*` — Evoluciones independientes
-
-Proyectos standalone que se construyen **al lado de** ansimax para diferentes plataformas. No son companions — son identidades separadas con su propio scope y ciclo de release.
-
-| Paquete | Estado | Descripción |
-|---|:-:|---|
-| `ansimax-native` | 🔴 futuro | **Reescritura Rust + TS** del hot path de renderizado. Performance nativa via napi-rs. Misma superficie de API que `ansimax`. |
-| `ansimax-web` | 🔴 futuro | **Capa de renderizado para browser**. Conversión ANSI → HTML/CSS + renderizado a canvas. Para demos, sitios de docs, terminales web. |
-
-**Sub-ecosistemas**: cada uno de estos puede tener sus propios sub-paquetes con scope (`@ansimax-native/image`, `@ansimax-web/canvas`, etc.) con el tiempo.
-
-### ¿Por qué dos convenciones de nombrado?
-
-Convención de la industria usada por muchos ecosistemas maduros (Babel, Vue, Webpack, etc.):
-
-- **`@scope/*`** = "misma familia del proyecto, release coordinado, mismo equipo"
-- **`name-*`** = "inspirado en / trabaja junto con, identidad independiente"
-
-Al usar ambos, ansimax señala:
-- El **core** (`ansimax`) se mantiene pequeño, cero-deps, enfocado en renderizado terminal
-- El **ecosistema** (`@ansimax/*`) crece a su alrededor como extensiones opt-in
-- Las **evoluciones** (`ansimax-native`, `ansimax-web`) exploran diferentes plataformas sin comprometer el core
-
-> 💡 **Próximamente**: cuando se publiquen `@ansimax/image` o paquetes similares, esta sección incluirá enlaces. ¿Quieres que uno de estos se construya antes? [Abre un issue](https://github.com/Brashkie/ansimax/issues) para votar.
-
----
-
 ## 🛣️ Roadmap
 
 Ansimax se está construyendo hacia una **plataforma completa de renderizado de terminal** — una respuesta nativa de Node a lo que los desarrolladores de Python obtienen de `rich` + `textual` combinados, con mejoras específicas de Node donde importa.
@@ -410,19 +456,19 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | | # | Fase | Hechos |
 |:-:|:-:|---|:-:|
 | ✅ | **1** | Fundamento core | 7/7 |
-| ✅ | **2** | Motor de gradientes | 10/10 |
-| ✅ | **3** | Motor ASCII | 14/14 |
+| ✅ | **2** | Motor de gradientes | 15/15 |
+| ✅ | **3** | Motor ASCII | 15/15 |
 | ✅ | **4** | Primitivas TUI | 18/18 |
 | ✅ | **5** | Control de cursor y pantalla | 8/8 |
-| ✅ | **6** | Motor de animaciones | 11/11 |
+| ✅ | **6** | Motor de animaciones | 12/12 |
 | ✅ | **7** | Ecosistema de progreso | 10/10 |
 | ✅ | **8** | Detección de capacidades | 11/11 |
 | ✅ | **9** | Renderizado avanzado | 13/13 |
 | ✅ | **10** | Charts de terminal | 11/11 |
-| ✅ | **11** | Formularios e input | 9/9 |
-| ✅ | **12** | Imagen y media | 11/11 |
-| 🟡 | **13** | Sistema de plugins | 7/8 |
-| 🟡 | **14** | Capa de reactividad (framework TUI) | 6/8 |
+| ✅ | **11** | Formularios e input | 10/10 |
+| ✅ | **12** | Imagen y media | 12/12 |
+| ✅ | **13** | Sistema de plugins | 8/8 |
+| ✅ | **14** | Capa de reactividad (framework TUI) | 8/8 |
 | 🔵 | **15** | Pipeline de estilos AXSS / AXB (ecosistema) | 0/8 |
 
 Cada ítem, con lo que abarca y la versión en que salió, está en
@@ -431,12 +477,12 @@ Cada ítem, con lo que abarca y la versión en que salió, está en
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 4.585 tests
+npm test              # Correr los 4.767 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.10.4):
+Cobertura (a v1.11.0):
 
 | Métrica | Score |
 |---|:-:|
@@ -444,8 +490,8 @@ Cobertura (a v1.10.4):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Tests totales** | **4.585** |
-| **Test suites** | 54 |
+| **Tests totales** | **4.767** |
+| **Test suites** | 58 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
 
@@ -530,48 +576,17 @@ sin secret y sin caducidad. Ver los comentarios al inicio de `release.yml`.
 
 ---
 
-## 🏗️ Estructura del proyecto
+## 🏗️ Arquitectura
 
-```
-ansimax/
-├── src/
-│   ├── animations/     Typewriter, fade, slide, pulse, wave, glitch, reveal
-│   ├── ascii/          Banners, boxes, figlet fonts
-│   ├── barcode/        Code 128 and EAN-13
-│   ├── buffer/         Virtual screen buffer + z-index layer compositing
-│   ├── charts/         Sparklines, bars, braille lines, and the Phase 10 set
-│   ├── colors/         Color rendering + gradient engine + Oklab
-│   ├── components/     Tables, badges, status, timelines, menus
-│   ├── dag/            Topological sort (Kahn) + cycle diagnostics
-│   ├── deflate/        DEFLATE, zlib, CRC-32 and Adler-32, from scratch
-│   ├── diff/           Line and intra-row damage diffing
-│   ├── ecc/            Reed-Solomon over GF(2^8)
-│   ├── frames/         Sequenced playback + live renderer + morph
-│   ├── fuzzy/          Myers bit-parallel Levenshtein + adaptive prefilter
-│   ├── images/         Sprites, canvas, dithering, PNG, JPEG, protocols
-│   ├── input/          Key/mouse sequence parsing + keymap dispatch
-│   ├── json/           Pretty-printer with cycle handling
-│   ├── loaders/        Spinners, progress, tasks, meters, ETA
-│   ├── logger/         Levelled logger with themed output
-│   ├── markdown/       Terminal markdown + syntax highlighting
-│   ├── panels/         Split layouts
-│   ├── pipeline/       Plugin stages run in dependency order
-│   ├── plugins/        Registros de aportes + proveedores de capacidades + renderers
-│   ├── prompts/        Text, password, number, confirm, date, file, forms
-│   ├── qr/             QR encoder (all 40 versions, 4 ECC levels, 8 masks)
-│   ├── screen/         Cursor and screen control
-│   ├── solver/         Solver de restricciones Cassowary + dimensionado de paneles
-│   ├── sixel/          Sixel encoder (the open DEC inline-image format)
-│   ├── themes/         Theme system + 8 built-ins
-│   ├── trees/          Tree builder + algorithms
-│   ├── tui/            Signals reactivas + árbol de componentes + loop de app
-│   ├── tween/          Easings, springs, timelines
-│   ├── utils/          ANSI primitives, width machinery, math toolkit
-│   └── configure.ts    Global config + subscribers
-├── bench/              Harness de benchmark sin dependencias + baseline
-├── examples/           24 ejemplos (TS) + 2 (JS — ESM y CJS)
-└── src/__tests__/      54 suites de test, 4.585 tests
-```
+32 módulos bajo `src/`, cada uno una carpeta con su propio `index.ts`,
+re-exportados desde el barrel tanto como named exports como namespace en el
+default export. La disposición, y los paquetes compañeros `@ansimax/*`
+planeados a su alrededor, están en
+**[docs/architecture.es.md](https://github.com/Brashkie/ansimax/blob/main/docs/architecture.es.md)**.
+
+Para la forma completa de una sola pasada — módulos, algoritmos, convenciones,
+estado del roadmap — está **[llms.txt](llms.txt)**, escrito para leerse de
+corrido.
 
 ---
 
@@ -581,171 +596,198 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.10.4 — Scroll, ejes, y una corrección que dejó de costar
+### v1.11.0 — Fases 13 y 14 cerradas, y springs resueltos en vez de integrados
 
-- 🖥️ **Fase 9: que la terminal haga el scroll** — un redibujado con damage
-  tracking emite las filas que cambiaron, lo cual es correcto para un dashboard
-  y equivocado para un log: desplazá una lista de 40 filas una línea y *todas*
-  difieren, así que el diff reescribe las cuarenta mientras treinta y nueve ya
-  están en pantalla una fila más arriba. `renderFrame(prev, next, { scroll:
-  true })` lo detecta y hace que la terminal las mueva — **228.922 → 19.800
-  bytes en 200 frames de un log de 80x40, 11,6x menos**. La detección es una
-  votación: cada fila de `next` que también aparece en `prev` nomina el
-  desplazamiento que la llevaría ahí, y las filas demasiado comunes para ser
-  evidencia se abstienen. La decisión es una cuenta de bytes, no un argumento —
-  se cotizan los dos renderizados y se devuelve el más corto, así que un frame
-  que no scrolleó nunca sale más grande. Verificado replayando los bytes
-  emitidos en un VT que modela `DECSTBM` y `SU`/`SD`: 4.320 transiciones de
-  frame, con y sin CJK y emoji, cada pantalla igual al frame pedido
+> La entrada completa, con cada medición, está en
+> **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
+
+<details open>
+<summary><strong>🌊 El spring corría 22% rápido — y era imposible de ver</strong></summary>
+
+Un spring es una sola ecuación diferencial, y esta librería la integraba con
+un paso fijo de 1/240 s, avanzando tantos pasos como entraran en cada frame.
+El intervalo de frame nunca divide al paso, así que el acumulador siempre se
+pasaba — por una cantidad distinta en cada tasa:
+
+```
+fps   frame   pasos   simulado   real    velocidad
+30     33ms       8    33.33ms   33ms     1.010x
+60     17ms       5    20.83ms   17ms     1.225x   ← el default
+120     8ms       2     8.33ms    8ms     1.042x
+```
+
+El error no era monótono en los fps, así que ningún ajuste de la config lo
+habría encontrado. `springAt` es la forma cerrada en su lugar — tres regímenes
+según la razón de amortiguamiento, cada uno exacto — comprobada contra
+integración RK4 de la misma ecuación a `dt = 1e-5` y coincidiendo a
+**2,8e-13 relativo**.
 
 ```js
-import { renderFrame } from 'ansimax';
+import { springAt, springDuration, createSpring, springTerms } from 'ansimax';
 
-const prev = Array.from({ length: 6 }, (_, i) => `line ${i} — something different ${i * 31}`);
-const next = prev.slice(1).concat(['line 6 — something different 186']);
+const motion = { from: 0, to: 100, config: { stiffness: 170, damping: 26 } };
 
-renderFrame(prev, next).length;                   // 97 bytes — seis filas reescritas
-renderFrame(prev, next, { scroll: true }).length; // 51 bytes — una fila y un scroll
-// \x1b[1;6r\x1b[1S\x1b[r … la banda, el desplazamiento, los márgenes de vuelta
+springAt(0.1, motion).position;   // 37.513   — el estado exacto a los 100 ms
+springDuration(motion);           // 1278     — se sabe antes de empezar
+springTerms(motion.config);       // { regime: 'under', zeta: 0.9971, ... }
+
+// Un valor persiguiendo un objetivo que se mueve, en una sola curva continua
+const offset = createSpring({ from: 0, to: 0, config: { stiffness: 210, damping: 20 } });
+offset.target(40, 0);
+offset.value(120);                // 25.3675  — la velocidad cruza el reapunte
 ```
 
-- ⚡ **Fase 9: la corrección de ancho de v1.10.3 ya cuesta menos que nada** —
-  v1.10.3 arregló un bug real (un run después de un glifo ancho caía una
-  columna corrido) y la corrección medía el ancho de display, lo que costaba
-  1,75x. No tiene por qué: en una fila de ASCII plano ningún glifo mide dos
-  columnas y ninguno mide cero, así que un índice *ya es* una columna — y ese
-  es el caso común, no uno raro. `diffRow` y `renderFrame` ahora lo detectan en
-  una pasada. **18,9 µs contra 51,1 µs en v1.10.3, y 29,1 µs en la v1.10.2 que
-  estaba mal** — más rápido que la versión rota, y byte-idéntico a v1.10.3 en
-  90.000 filas aleatorias y 48.000 frames
-- 🧮 **Fase 9: el merge greedy de runs ya era óptimo** — fuerza bruta sobre
-  todas las 2ⁿ combinaciones de merge en 24.000 filas aleatorias y cuatro
-  modelos de costo no encontró un solo caso donde la respuesta greedy costara
-  un byte más que la mejor, así que el código no cambió. El modelo de costo
-  pasó a una función compartida, que es lo que evita que el camino rápido y el
-  medido discrepen, y la prueba quedó anotada al lado
-- 📊 **Fase 10: un eje, y el algoritmo que elige sus números** — todos los
-  charts dibujaban sus datos y dejaban al lector adivinar la escala. La mitad
-  interesante de cerrar eso es elegir los números: "números redondos cerca de
-  los datos" son cuatro reglas en competencia, porque `0 25 50 75 100` es más
-  simple que `0 20 40 60 80 100` y peor si los datos topan en 82. `axisTicks`
-  es el **algoritmo extendido de Wilkinson de Talbot, Lin & Hanrahan** (2010) —
-  el etiquetado que usan `pretty` de R, ggplot y d3. Cada candidato se puntúa
-  `w·(simplicidad, cobertura, densidad, legibilidad)`; el espacio de candidatos
-  es infinito, así que la búsqueda se ordena para conocer el máximo de cada
-  componente antes de descender y cortar la rama que no puede ganar. 2,7 µs, y
-  validado contra un recorrido exhaustivo de toda la caja de candidatos en los
-  tres modos
+Un frame que llega 3 ms tarde ahora se dibuja 3 ms adelante en la curva real
+en vez de dos ticks extra sobre una aproximada. Esa es la diferencia entre un
+tirón y un hipo.
+
+</details>
+
+<details>
+<summary><strong>🔎 Un ranking que puede ver una abreviatura</strong></summary>
+
+`cfg` está a distancia de edición 0 de `config.json`, de `.eslintrc.cfg` **y**
+de `scaffolding.ts`, así que el orden era el que el array tuviera. Lo que las
+separa es dónde caen las letras — consecutivas, al inicio de una palabra,
+después de un separador, en una joroba camelCase — que es un problema de
+alineación, resuelto por el programa dinámico de hueco afín de Gotoh.
 
 ```js
-import { axisTicks, lineChart } from 'ansimax';
+import { fuzzySearch, alignScore, alignPositions } from 'ansimax';
 
-axisTicks(0, 82).ticks;                            // [ 0, 20, 40, 60, 80 ]
-axisTicks(0, 82, { bounds: 'contain' }).ticks;     // [ 0, 30, 60, 90 ]
-axisTicks(1000, 9412, { bounds: 'inside' }).ticks; // [ 1000, 3000, 5000, 7000, 9000 ]
+const files = ['scaffolding.ts', '.eslintrc.cfg', 'config.json', 'src/configure.ts'];
 
-const data = Array.from({ length: 30 }, (_, i) => 50 + 40 * Math.sin(i / 4));
-console.log(lineChart(data, { width: 30, height: 6, axis: true }));
+fuzzySearch('cfg', files).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'scaffolding.ts', 'src/configure.ts']
+
+fuzzySearch('cfg', files, { rank: true }).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'src/configure.ts', 'scaffolding.ts']
+
+alignScore('cfg', 'config.json').score;      // 51
+alignScore('cfg', 'scaffolding.ts').score;   // 39
+alignPositions('cfg', 'config.json');        // [0, 3, 5]  — para resaltar
 ```
 
-```
-   │⠀⠀⠀⢀⠤⠒⠉⠉⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠
-80 ┤⠀⢀⠔⠁⠀⠀⠀⠀⠀⠈⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀
-60 ┤⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀
-40 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢢⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠀⠀⠀⠀
-20 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠢⡀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀
-   │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠢⢄⣀⣀⠔⠊⠀⠀⠀⠀⠀⠀⠀
-   └──────────────────────────────
-```
+El filtrado no cambia: un candidato se queda por distancia de edición, así que
+la tolerancia a typos no se cambia por esto. Validado contra la enumeración
+exhaustiva de cada forma posible de caer — **4.010 casos, cada score exacto y
+cada posición óptima** — que encontró un bonus de consecutividad que nunca se
+disparaba y un backtrack que devolvía una alineación válida en vez de la mejor.
 
-  `withAxes` enmarca cualquier cuerpo de plot, con una regla en X y gridlines
-  opcionales que rellenan sólo celdas vacías — un espacio, o la celda Braille
-  vacía de arriba — así que pasan *por detrás* de los datos, saltando las
-  secuencias de escape para que un chart con color conserve sus colores.
-  `axis: true` está cableado en `lineChart`, `areaChart` y `scatterPlot`, que
-  ya conocen los límites con los que dibujaron
+</details>
 
-- 📡 **Fase 14: el bus de eventos** — las teclas y los reportes de mouse
-  burbujean por el árbol, lo cual es correcto para el input porque el input
-  tiene un lugar de origen, y equivocado para todo lo demás: una barra de
-  estado que quiere saber cuándo terminó un guardado no es ancestro de lo que
-  guardó. `createEventBus` despacha **desde un snapshot**, así que un handler
-  que se desuscribe durante un `emit` no hace que el loop se salte al
-  siguiente; **aísla un handler que lanza**, así que un listener roto no le
-  cuesta su evento a otro; y **acota la recursión**, así que dos handlers que
-  se emiten el evento del otro nombran la cadena en vez de desbordar el stack.
-  Más `once`, `any` y `waitFor` — el puente al `await`, con `AbortSignal`,
-  timeout y filtro. 0,06 µs por emit
+<details>
+<summary><strong>🔧 Devtools: qué nodos redibujaron para nada</strong></summary>
+
+"Una escritura redibuja exactamente lo que debe" es una afirmación sobre algo
+invisible. `createInspector` compara layouts sucesivos y cuenta, por nodo,
+renders contra *cambios* — la brecha entre los dos es el desperdicio.
 
 ```js
-import { createEventBus } from 'ansimax';
+import { createInspector, layoutTree, signal } from 'ansimax';
 
-const bus = createEventBus();
-const off = bus.on('saved', ({ file }) => console.log('wrote', file));
+const count = signal(0);
+const root = {
+  layout: 'rows',
+  children: [
+    { id: 'header', view: () => 'Dashboard' },
+    { id: 'counter', view: () => `count: ${count.get()}` },
+  ],
+};
 
-bus.emit('saved', { file: 'notes.md' });   // → wrote notes.md ; devuelve 1
-off();
-bus.emit('saved', { file: 'notes.md' });   // → devuelve 0
+const devtools = createInspector();
+devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+count.set(1);
+const report = devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
 
-setTimeout(() => bus.emit('ready', 7), 10);
-await bus.waitFor('ready');                // 7
+report.changedNodes.map((n) => n.path);   // ['counter']
+report.wasted.map((n) => n.path);         // ['root', 'header']
+console.log(devtools.render());
 ```
 
-- 🧭 **Fase 14: el router** — un match actual, una pila de historial y guards,
-  con la ruta actual como **señal**, así que una vista que la lee queda
-  suscripta y navegar redibuja sólo lo que renderiza la ruta. Las rutas se
-  ordenan por **especificidad y no por orden de declaración**, así que
-  `/users/new` le gana a `/users/:id` sin importar cuál vino primero — el
-  matching dependiente del orden deja que una ruta quede tapada por otra de
-  arriba, y el síntoma es una pantalla que nunca aparece. Un guard puede
-  rechazar o redirigir, y un `back()` es una navegación como cualquier otra,
-  así que un formulario sin guardar puede rechazarlo. 0,45 µs por resolve
+```
+frame 2 · 3 nodes · 1 changed · 2 redrew the same
+  root  0/2
+    header  0/2
+●   counter  1/2
+```
+
+Observa en vez de instrumentar: sin hooks en `signal`, nada que cambie lo que
+mide. "Cambió" significa que cambió el texto propio del nodo, no su tamaño —
+`count: 0` y `count: 1` miden lo mismo, y un chequeo sólo de tamaño se habría
+perdido cada dígito.
+
+</details>
+
+<details>
+<summary><strong>🎨 Estilos con scope y la cascada del navegador</strong></summary>
 
 ```js
-import { createRouter } from 'ansimax';
+import { createStyleSheet } from 'ansimax';
 
-const router = createRouter([
-  { path: '/', name: 'home' },
-  { path: '/users/:id', name: 'user' },
-  { path: '/users/new', name: 'new-user' },
-]);
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },       // cada nodo
+  heading: { bold: true },          // un tipo
+  '.muted': { dim: true },          // una clase
+  '#total': { color: '#a6e3a1' },   // un nodo
+  'row:focus': { inverse: true },   // un estado
+});
 
-router.current.get().route.name;     // 'home'
-router.push('/users/new');
-router.current.get().route.name;     // 'new-user'  — no 'user'
+sheet.resolve({ type: 'heading' });
+// { color: '#cdd6f4', bold: true }
 
-router.push('/users/42?tab=logs');
-router.current.get().params;         // { id: '42' }
-router.current.get().query;          // { tab: 'logs' }
+sheet.resolve({ type: 'heading', id: 'total', classes: ['muted'] });
+// { color: '#a6e3a1', bold: true, dim: true }   — el id gana el color
 
-router.back();
-router.current.get().pathname;       // '/users/new'
+sheet.explain({ type: 'heading', id: 'total' });
+// ['*', 'heading', '#total']   — para cuando la cascada sorprende
 ```
 
-- 🐛 **Arreglado: la búsqueda de Wilkinson extendido puntuaba un etiquetado que
-  pasa por cero como uno que no** — el bonus del cero es un cuarto de la
-  puntuación entera y se decidía con un módulo de punto flotante, así que
-  `-0.25 % 0.05` salía `-0.049999999999999996`. Encontrado comparando la
-  búsqueda podada contra un recorrido exhaustivo de la misma caja de candidatos
-- 🐛 **Arreglado: las etiquetas del eje se redondeaban a la precisión del
-  paso** — un salto de `j` permite que una secuencia *empiece* en `step / j`,
-  así que una primera etiqueta de `-0.825` necesita tres decimales y tenía uno:
-  etiquetas duplicadas con huecos desiguales. Y el test de precisión usaba una
-  tolerancia absoluta, así que un paso de `5e-10` parecía entero con *cero*
-  decimales y todas las etiquetas de un span de 1e-9 imprimían el mismo número
-- 🐛 **Arreglado: la ruta inicial por defecto de un router era la primera ruta
-  *ya ordenada*** — y el orden pone primero el patrón más estrecho, así que un
-  router declarado con `/` arriba arrancaba en `/users/new`
-- 🧹 **Limpieza** — dos guards inalcanzables eliminados de `scrollPlan` en vez
-  de cubiertos, con el comentario diciendo por qué en lugar de código que
-  finge lo contrario; un tick que cae una fila más allá del final del plot se
-  clampea a la fila más cercana en vez de descartarse; `withAxes` recorre sus
-  ticks de arriba hacia abajo, porque ascendente-y-gana-el-primero ponía la
-  etiqueta más baja en la fila de arriba de un chart de una fila; una regla en
-  X que quedaba una columna corta del plot de arriba; y `isAsciiText`
-  compartido desde `utils/helpers` en vez de escrito dos veces
+`id` sobre clase sobre tipo sobre `*`, y el empate a la regla declarada
+última. `color`, `bg` y `dim` heredan; `bold`, `italic` y `underline` no,
+porque un panel en negrita no debería poner en negrita cada etiqueta adentro.
 
-4.585 tests verdes en 54 suites, 100% de statements, functions y lines,
+</details>
+
+<details>
+<summary><strong>🧩 Descubrimiento de plugins, y ⚡ un compresor 2x más rápido</strong></summary>
+
+`discoverPlugins` encuentra los paquetes instalados que se declaran, lee qué
+aportan, y dice cuáles no sirven y por qué. **El descubrimiento lee; no
+ejecuta** — `loadPlugin` es una llamada aparte y deliberada, porque una función
+que escanea `node_modules` y corre lo que encuentra es un riesgo de cadena de
+suministro disfrazado de comodidad. El filesystem se inyecta, así que funciona
+sobre cualquier cosa que pueda listar nombres y devolver texto.
+
+El cuello del compresor no estaba donde decían las notas. Un perfil puso LZ77
+en 11% y el planner de bloques en 13%, mientras que `bytes.push` y la
+conversión final `new Uint8Array(array)` sumaban cerca del **29% con el
+recolector incluido**. El sink ahora es un array tipado que crece, y los
+códigos Huffman se guardan con los bits invertidos así un código de nueve bits
+es una llamada en vez de nueve:
+
+```
+deflate/scanlines-48k   1321 → 744 µs   1.78x
+deflate/text-18k         550 → 255 µs   2.16x
+deflate/level-9         1561 → 685 µs   2.28x
+```
+
+**Byte-idéntico en 6.419 streams** contra el 1.10.4 publicado, y cada uno
+aceptado por `node:zlib`.
+
+</details>
+
+<details>
+<summary><strong>📄 Contexto para un lector que no es una persona</strong></summary>
+
+Un **[`llms.txt`](llms.txt)** nuevo en la raíz del repo: qué es la librería,
+cómo está armada, qué cree, los algoritmos sobre los que está construida, y
+dónde mirar — la forma completa de una sola pasada, para una IA leyendo el
+repositorio en vez de una persona scrolleando una página.
+
+</details>
+
+4.767 tests verdes en 58 suites, 100% de statements, functions y lines,
 `biome ci` con cero warnings.
 
 ## 🤝 Contribuir

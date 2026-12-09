@@ -753,3 +753,26 @@ describe('keyframes / interpolateSpline — coverage edge cases (v1.7.3)', () =>
     expect(completed).toBe(false);
   });
 });
+
+describe('spring — abort from inside onUpdate (v1.11.0)', () => {
+  it('stops at the top of the next turn, without completing', async () => {
+    // The loop checks the signal before sleeping as well as after, which is
+    // what catches a handler that aborts synchronously while drawing.
+    const controller = new AbortController();
+    let completed = false;
+    let updates = 0;
+    await spring({
+      from: 0,
+      to: 100,
+      fps: 240,
+      signal: controller.signal,
+      onUpdate: () => {
+        updates++;
+        if (updates === 2) controller.abort();
+      },
+      onComplete: () => { completed = true; },
+    });
+    expect(completed).toBe(false);
+    expect(updates).toBeGreaterThanOrEqual(2);
+  });
+});

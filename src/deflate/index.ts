@@ -597,46 +597,74 @@ export const inflate = (data: Uint8Array, opts: InflateOptions = {}): Uint8Array
 //  Huffman encoding
 // ─────────────────────────────────────────────
 
-/** Writes a DEFLATE bitstream, least-significant bit first. */
+/**
+ * Writes a DEFLATE bitstream, least-significant bit first.
+ *
+ * The sink is a growable `Uint8Array` rather than a `number[]`, which a
+ * profile said was most of the encoder (v1.11.0): `bytes.push` on a JS array
+ * of a million elements, plus `new Uint8Array(array)` converting every one of
+ * them at the end, plus the garbage both make, came to about 29% of `deflate`
+ * with the collector included. Doubling a typed array costs one copy per
+ * doubling and `finish` hands back a view.
+ */
 class BitWriter {
-  private bytes: number[] = [];
+  private buf: Uint8Array;
+  private len = 0;
   private bitBuf = 0;
   private bitCount = 0;
+
+  constructor(hint = 1024) {
+    this.buf = new Uint8Array(Math.max(64, hint));
+  }
+
+  /**
+   * Make room for `extra` more bytes, growing if there is not room already.
+   *
+   * One function rather than a capacity test at each writer: three copies of
+   * `if (len + n > buf.length)` are three places for the arithmetic to be
+   * subtly different, and the early return here is the common path anyway.
+   */
+  private ensure(extra: number): void {
+    if (this.len + extra <= this.buf.length) return;
+    let size = this.buf.length;
+    while (size < this.len + extra) size *= 2;
+    const next = new Uint8Array(size);
+    next.set(this.buf.subarray(0, this.len));
+    this.buf = next;
+  }
 
   bits(value: number, count: number): void {
     this.bitBuf |= (value & ((1 << count) - 1)) << this.bitCount;
     this.bitCount += count;
-    while (this.bitCount >= 8) {
-      this.bytes.push(this.bitBuf & 0xff);
-      this.bitBuf >>>= 8;
-      this.bitCount -= 8;
+    // At most 22 bits are buffered (7 carried plus a 15-bit code), so this
+    // runs at most twice — but the capacity check has to come first either way.
+    if (this.bitCount >= 8) {
+      this.ensure(3);
+      while (this.bitCount >= 8) {
+        this.buf[this.len++] = this.bitBuf & 0xff;
+        this.bitBuf >>>= 8;
+        this.bitCount -= 8;
+      }
     }
-  }
-
-  /**
-   * Huffman codes go out most-significant bit first, unlike every other field
-   * in the format. Getting this backwards produces a stream that inflates to
-   * garbage rather than failing, so it is worth saying out loud.
-   */
-  code(value: number, count: number): void {
-    for (let i = count - 1; i >= 0; i--) this.bits((value >>> i) & 1, 1);
   }
 
   align(): void {
     if (this.bitCount > 0) {
-      this.bytes.push(this.bitBuf & 0xff);
+      this.ensure(1);
+      this.buf[this.len++] = this.bitBuf & 0xff;
       this.bitBuf = 0;
       this.bitCount = 0;
     }
   }
 
   byte(value: number): void {
-    this.bytes.push(value & 0xff);
+    this.ensure(1);
+    this.buf[this.len++] = value & 0xff;
   }
 
   finish(): Uint8Array {
     this.align();
-    return new Uint8Array(this.bytes);
+    return this.buf.subarray(0, this.len);
   }
 }
 
@@ -801,7 +829,22 @@ const codeLengths = (freqs: Int32Array, maxBits: number): Uint8Array => {
   }
 };
 
-/** Canonical codes for a set of code lengths (RFC 1951 §3.2.2). */
+/**
+ * Canonical codes for a set of code lengths (RFC 1951 §3.2.2), stored **bit
+ * reversed**.
+ *
+ * A Huffman code goes out most-significant bit first, unlike every other field
+ * in the format — and getting that backwards produces a stream that inflates
+ * to garbage rather than failing, so it is worth saying out loud. The old
+ * writer handled it by emitting one bit at a time, which cost nine calls for a
+ * nine-bit code, once per token.
+ *
+ * Reversing the code *here* turns that into one `bits()` call: a code written
+ * least-significant-bit-first out of a reversed value lands on the wire in the
+ * same order as the same code written a bit at a time from the top. The
+ * reversal happens 288 times per block rather than once per token, which is
+ * how zlib does it too (its static trees are stored reversed).
+ */
 const canonicalCodes = (lengths: Uint8Array): Int32Array => {
   const counts = new Int32Array(16);
   for (const len of lengths) if (len > 0) counts[len] = (counts[len] as number) + 1;
@@ -815,8 +858,11 @@ const canonicalCodes = (lengths: Uint8Array): Int32Array => {
   for (let i = 0; i < lengths.length; i++) {
     const len = lengths[i] as number;
     if (len > 0) {
-      codes[i] = next[len] as number;
-      next[len] = (next[len] as number) + 1;
+      const canonical = next[len] as number;
+      next[len] = canonical + 1;
+      let reversed = 0;
+      for (let b = 0; b < len; b++) reversed |= ((canonical >>> (len - 1 - b)) & 1) << b;
+      codes[i] = reversed;
     }
   }
   return codes;
@@ -1074,20 +1120,20 @@ const writeTokens = (
     const dist = dists[i] as number;
     if (dist === 0) {
       const sym = vals[i] as number;
-      w.code(litCode[sym] as number, litLen[sym] as number);
+      w.bits(litCode[sym] as number, litLen[sym] as number);
     } else {
       const len = vals[i] as number;
       const lsym = LEN_SYM[len] as number;
-      w.code(litCode[lsym] as number, litLen[lsym] as number);
+      w.bits(litCode[lsym] as number, litLen[lsym] as number);
       const lbits = LEN_XBITS[len] as number;
       if (lbits > 0) w.bits(LEN_XVAL[len] as number, lbits);
       const dsym = distSym(dist);
-      w.code(distCode[dsym] as number, distLen[dsym] as number);
+      w.bits(distCode[dsym] as number, distLen[dsym] as number);
       const dbits = DIST_EXTRA[dsym] as number;
       if (dbits > 0) w.bits(dist - (DIST_BASE[dsym] as number), dbits);
     }
   }
-  w.code(litCode[256] as number, litLen[256] as number);
+  w.bits(litCode[256] as number, litLen[256] as number);
 };
 
 /** The fixed code lengths, as tables, so both block types share one path. */
@@ -1139,7 +1185,13 @@ export const deflateRaw = (data: Uint8Array, opts: DeflateOptions = {}): Uint8Ar
   const tokens = lz77(data, CHAIN_BY_LEVEL[level] as number);
   const plans = planBlocks(tokens, level);
 
-  const w = new BitWriter();
+  // A quarter of the input, doubling from there. Sizing the sink to the
+  // input's full length would never need to grow, and would ask for 50 MB to
+  // hold the 2 MB a 50 MB log compresses to — a guess that is always right is
+  // not a guess, it is an over-allocation. A quarter covers text and image
+  // data in one buffer, and incompressible input takes the stored path below,
+  // which sizes itself exactly.
+  const w = new BitWriter(Math.max(256, data.length >> 2));
   for (let b = 0; b < plans.length; b++) {
     writeBlock(w, tokens, plans[b] as BlockPlan, b === plans.length - 1);
   }
@@ -1332,7 +1384,7 @@ const writeBlock = (w: BitWriter, t: Tokens, plan: BlockPlan, last: boolean): vo
     const clenCode = canonicalCodes(plan.clenLen);
     for (let i = 0; i < plan.packed.syms.length; i++) {
       const sym = plan.packed.syms[i] as number;
-      w.code(clenCode[sym] as number, plan.clenLen[sym] as number);
+      w.bits(clenCode[sym] as number, plan.clenLen[sym] as number);
       const extraBits = plan.packed.bits[i] as number;
       if (extraBits > 0) w.bits(plan.packed.extra[i] as number, extraBits);
     }
@@ -1368,7 +1420,8 @@ const padIncompleteTree = (lengths: Uint8Array): void => {
 
 /** Uncompressed DEFLATE blocks: BTYPE=00, 65535 bytes at a time. */
 const storedBlocks = (data: Uint8Array): Uint8Array => {
-  const w = new BitWriter();
+  // Five bytes of header per 65,535-byte block, and the data verbatim.
+  const w = new BitWriter(data.length + 5 * (Math.ceil(data.length / 65535) + 1));
   if (data.length === 0) {
     w.bits(1, 1);
     w.bits(0, 2);

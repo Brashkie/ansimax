@@ -562,3 +562,103 @@ describe('deflate — the planner is exact, not approximate (v1.10.2)', () => {
     expect(packed.length).toBeLessThan(mixed.length * 0.62);
   });
 });
+
+// ─────────────────────────────────────────────
+//  The bit writer, rewritten in v1.11.0
+//
+//  A profile said the encoder spent about 29% of its time, GC included, on
+//  `bytes.push` into a JS array and the `new Uint8Array(array)` conversion at
+//  the end. The sink is a growable typed array now, and Huffman codes are
+//  stored bit-reversed so a nine-bit code is one `bits()` call instead of
+//  nine. Neither is allowed to change a single byte on the wire, so what these
+//  pin is the output — against `node:zlib`, which has no stake in our bugs.
+// ─────────────────────────────────────────────
+
+describe('deflate — the v1.11.0 bit writer puts the same bytes on the wire', () => {
+  const zlib = require('node:zlib') as typeof import('node:zlib');
+
+  /** Inputs chosen to exercise the writer's edges, not the compressor's. */
+  const corpus = (): Uint8Array[] => {
+    const out: Uint8Array[] = [new Uint8Array(0), new Uint8Array([0]), new Uint8Array([255])];
+    // Text: dynamic Huffman with many short codes.
+    out.push(new TextEncoder().encode('the quick brown fox jumps over the lazy dog. '.repeat(200)));
+    // A gradient: few distinct values, so long codes and long matches.
+    const gradient = new Uint8Array(24000);
+    for (let i = 0; i < gradient.length; i++) gradient[i] = (i * 7 + ((i >> 5) & 31)) & 255;
+    out.push(gradient);
+    // Incompressible: the stored-block path, where the sink grows past its hint.
+    let seed = 99;
+    const noise = new Uint8Array(20000);
+    for (let i = 0; i < noise.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      noise[i] = seed & 255;
+    }
+    out.push(noise);
+    // One value throughout: the longest possible matches.
+    out.push(new Uint8Array(40000).fill(0x41));
+    // Runs around the match limits, where a length code changes.
+    for (const run of [2, 3, 4, 257, 258, 259]) {
+      const a = new Uint8Array(run * 12 + 5);
+      for (let i = 0; i < a.length; i++) a[i] = Math.floor(i / run) & 255;
+      out.push(a);
+    }
+    return out;
+  };
+
+  it('writes streams node:zlib accepts, at every level', () => {
+    for (const data of corpus()) {
+      for (const level of [0, 1, 4, 6, 9]) {
+        const packed = deflate(data, { level });
+        const back = new Uint8Array(zlib.inflateSync(Buffer.from(packed)));
+        expect(back.length).toBe(data.length);
+        expect(Array.from(back)).toEqual(Array.from(data));
+      }
+    }
+  });
+
+  it('round-trips through our own inflate too', () => {
+    for (const data of corpus()) {
+      for (const level of [1, 6, 9]) {
+        expect(Array.from(inflate(deflate(data, { level })))).toEqual(Array.from(data));
+      }
+    }
+  });
+
+  it('writes raw streams node:zlib accepts', () => {
+    for (const data of corpus()) {
+      const raw = deflateRaw(data, { level: 6 });
+      expect(Array.from(new Uint8Array(zlib.inflateRawSync(Buffer.from(raw)))))
+        .toEqual(Array.from(data));
+    }
+  });
+
+  it('grows the sink past its hint on incompressible input', () => {
+    // The hint is the input's length, which is right for anything worth
+    // compressing and wrong for noise — so this is the path that reallocates.
+    let seed = 7;
+    const noise = new Uint8Array(70000);
+    for (let i = 0; i < noise.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      noise[i] = seed & 255;
+    }
+    const packed = deflate(noise, { level: 0 });
+    expect(packed.length).toBeGreaterThan(noise.length);
+    expect(Array.from(inflate(packed))).toEqual(Array.from(noise));
+  });
+
+  it('returns a view sized to the stream, not the capacity', () => {
+    const packed = deflate(new TextEncoder().encode('small'), { level: 6 });
+    // A sink handed back whole would be padded with zeros to its capacity,
+    // and zlib would reject the trailer.
+    expect(packed.length).toBeLessThan(64);
+    expect(() => zlib.inflateSync(Buffer.from(packed))).not.toThrow();
+  });
+
+  it('still compresses at least as well as it did', () => {
+    // The writer changed, not the compressor — so the sizes must not move.
+    const text = new TextEncoder().encode('lorem ipsum dolor sit amet '.repeat(400));
+    const ours = deflate(text, { level: 6 }).length;
+    const theirs = zlib.deflateSync(Buffer.from(text), { level: 6 }).length;
+    expect(ours).toBeLessThanOrEqual(Math.ceil(theirs * 1.05));
+  });
+});

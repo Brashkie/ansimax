@@ -19,6 +19,9 @@
 //  returns the identical distance — just without the bit-parallel speedup.
 // ─────────────────────────────────────────────
 
+import { alignScore } from './align.js';
+import type { AlignWeights } from './align.js';
+
 /** The JS bitwise register width — the longest pattern the fast path packs. */
 const BITS = 32;
 
@@ -398,6 +401,13 @@ export interface FuzzyResult<T> {
   score: number;
   /** The candidate's index in the input array. */
   index: number;
+  /**
+   * Alignment points, when {@link FuzzySearchOptions.rank} asked for them.
+   * Higher is a better-aligned match. Absent otherwise.
+   *
+   * @since 1.11.0
+   */
+  alignment?: number;
 }
 
 /** Options for {@link fuzzySearch}, extending {@link FuzzyOptions}. */
@@ -406,6 +416,23 @@ export interface FuzzySearchOptions<T> extends FuzzyOptions {
   limit?: number;
   /** Extract the searchable string from a non-string candidate. */
   key?: (item: T) => string;
+  /**
+   * Order the hits by how the pattern *lines up* rather than by edit distance
+   * alone. Default `false`.
+   *
+   * Edit distance cannot see an abbreviation: `cfg` is distance 0 from
+   * `config.json`, from `.eslintrc.cfg` and from `scaffolding.ts` alike, so
+   * the order is whatever the array happened to be. With this on, the hits are
+   * ranked by {@link alignScore} — consecutive characters, word starts,
+   * separators and camelCase humps all count — and `config.json` leads.
+   *
+   * The *filtering* is unchanged either way: a candidate is kept when its edit
+   * distance is within `maxErrors`, so typo tolerance is not traded for this.
+   * Only the order changes, and each hit's `alignment` is filled in.
+   *
+   * @since 1.11.0
+   */
+  rank?: boolean | AlignWeights;
 }
 
 /**
@@ -441,6 +468,11 @@ export const fuzzySearch = <T>(
   // v1.10.3: the algorithm depends only on the pattern, so it is chosen here
   // and called directly below rather than re-decided per candidate.
   const matcher = _pickMatcher(p);
+  // `null` when ranking is off, so the hot loop tests one reference rather
+  // than re-deciding the option's shape per candidate.
+  const ranking: AlignWeights | null = opts.rank === true
+    ? {}
+    : (opts.rank !== undefined && opts.rank !== false ? opts.rank : null);
 
   // v1.10.0 prefilter. It is pure overhead when every candidate shares the
   // pattern's characters, so it watches its own rejection rate over the first
@@ -481,7 +513,16 @@ export const fuzzySearch = <T>(
     if (distance > max) continue;
     const score = p.length === 0 ? 1 : 1 - distance / p.length;
     lengths.push(raw.length);
-    hits.push({ value, distance, score, index });
+    if (ranking === null) hits.push({ value, distance, score, index });
+    else {
+      // Scored on the RAW candidate, not the case-folded one: the case bonus
+      // is the whole reason `GET` prefers `GET /users` to `getUsers`, and
+      // folding first would throw that away before it could be read.
+      hits.push({
+        value, distance, score, index,
+        alignment: alignScore(pattern, raw, ranking).score,
+      });
+    }
   }
 
   // Sort an index permutation so each hit keeps its precomputed length.
@@ -489,6 +530,14 @@ export const fuzzySearch = <T>(
   order.sort((ia, ib) => {
     const a = hits[ia] as FuzzyResult<T>;
     const b = hits[ib] as FuzzyResult<T>;
+    if (ranking !== null) {
+      // Alignment first. A candidate matched only by way of a typo aligns
+      // worse than one matched exactly, so the distance ordering survives
+      // where it matters without being consulted first.
+      const aa = a.alignment as number;
+      const ab = b.alignment as number;
+      if (aa !== ab) return ab - aa;
+    }
     if (a.distance !== b.distance) return a.distance - b.distance;
     const la = lengths[ia] as number;
     const lb = lengths[ib] as number;
@@ -499,3 +548,9 @@ export const fuzzySearch = <T>(
   const sorted = order.map((i) => hits[i] as FuzzyResult<T>);
   return opts.limit !== undefined ? sorted.slice(0, Math.max(0, opts.limit)) : sorted;
 };
+
+// ─────────────────────────────────────────────
+//  v1.11.0 — Phase 11: ranking by alignment (see ./align.ts)
+// ─────────────────────────────────────────────
+export { alignScore, alignPositions } from './align.js';
+export type { AlignWeights, AlignResult } from './align.js';

@@ -110,8 +110,11 @@ export type {
 // v1.7.2 — Phase 11: fuzzy matching & ranking (Myers bit-parallel)
 export {
   fuzzyDistance, fuzzyMatch, fuzzyScore, fuzzySearch,
+  // v1.11.0 — ranking by alignment, so an abbreviation beats a coincidence
+  alignScore, alignPositions,
 } from './fuzzy/index.js';
 export type {
+  AlignWeights, AlignResult,
   FuzzyOptions, FuzzyResult, FuzzySearchOptions,
 } from './fuzzy/index.js';
 export type {
@@ -207,6 +210,8 @@ export {
   viewport, scrollbar,
   // v1.10.4 — Phase 14: the event bus and the router
   createEventBus, BUS_ABORTED, createRouter,
+  // v1.11.0 — Phase 14 closed: devtools and scoped styling
+  createInspector, createStyleSheet, applyStyle, INHERITED,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
@@ -216,6 +221,8 @@ export type {
   Viewport, ViewportRequest, ScrollbarThumb,
   EventBus, EventBusOptions, EventMap,
   Router, RouterOptions, Route, RouteMatch, RouteGuard,
+  Inspector, InspectorOptions, NodeReport, FrameReport, RenderInspectorOptions,
+  StyleSheet, StyleProps, StyleRules, StyleQuery, ResolvedStyle,
 } from './tui/index.js';
 // v1.10.3 — Phase 14: constraint-based layout
 export {
@@ -236,6 +243,12 @@ export {
   registerCapabilityProvider, capabilityProviders, clearCapabilityProviders,
   resolveCapabilities, withCapabilities,
   streamRenderer, stringRenderer,
+} from './plugins/index.js';
+// v1.11.0 — Phase 13 closed: plugin discovery
+export { discoverPlugins, loadPlugin, PLUGIN_KEYWORD } from './plugins/index.js';
+export type {
+  Discovery, PluginManifest, PluginProblem, DiscoverOptions,
+  ListDir, ReadText, LoadModule,
 } from './plugins/index.js';
 export type {
   Registry, RegistryEntry, RegistryOptions, RegisterOptions,
@@ -448,10 +461,15 @@ export {
 export {
   keyframes, interpolateSpline, keyframeStep,
 } from './tween/index.js';
+// v1.11.0 — Phase 6: the damped oscillator in closed form
+export {
+  springAt, springDuration, springTerms, createSpring,
+} from './tween/index.js';
 export type {
   Tweenable, TweenOptions, TweenOnUpdate,
   SpringConfig, SpringOptions, AnimationStep,
   KeyframesOptions,
+  Spring, SpringMotion, SpringStart, SpringTerms,
 } from './tween/index.js';
 
 // ── Default export: full API object ──
@@ -498,8 +516,13 @@ const chartNs = {
 // v1.7.2 — Phase 11 fuzzy namespace
 import {
   fuzzyDistance as _fd, fuzzyMatch as _fm, fuzzyScore as _fs, fuzzySearch as _fsearch,
+  alignScore as _align, alignPositions as _alignPos,
 } from './fuzzy/index.js';
-const fuzzyNs = { distance: _fd, match: _fm, score: _fs, search: _fsearch };
+const fuzzyNs = {
+  distance: _fd, match: _fm, score: _fs, search: _fsearch,
+  // v1.11.0
+  align: _align, alignPositions: _alignPos,
+};
 
 // v1.7.5 — Phase 12 error-correction namespace
 import {

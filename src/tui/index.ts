@@ -61,6 +61,16 @@ export type { Viewport, ViewportRequest, ScrollbarThumb } from './viewport.js';
 export { createEventBus, BUS_ABORTED } from './bus.js';
 export type { EventBus, EventBusOptions, EventMap } from './bus.js';
 
+export { createInspector } from './inspector.js';
+export type {
+  Inspector, InspectorOptions, NodeReport, FrameReport, RenderInspectorOptions,
+} from './inspector.js';
+
+export { createStyleSheet, applyStyle, INHERITED } from './styles.js';
+export type {
+  StyleSheet, StyleProps, StyleRules, StyleQuery, ResolvedStyle,
+} from './styles.js';
+
 export { createRouter } from './router.js';
 export type { Router, RouterOptions, Route, RouteMatch, RouteGuard } from './router.js';
 
@@ -74,6 +84,8 @@ import { createApp as _createApp } from './app.js';
 import { viewport as _viewport, scrollbar as _scrollbar } from './viewport.js';
 import { createEventBus as _createEventBus } from './bus.js';
 import { createRouter as _createRouter } from './router.js';
+import { createInspector as _createInspector } from './inspector.js';
+import { createStyleSheet as _createStyleSheet, applyStyle as _applyStyle } from './styles.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
@@ -92,4 +104,8 @@ export const tui = {
   scrollbar: _scrollbar,
   bus: _createEventBus,
   router: _createRouter,
+  // v1.11.0 — Phase 14 closed
+  inspector: _createInspector,
+  styles: _createStyleSheet,
+  applyStyle: _applyStyle,
 };

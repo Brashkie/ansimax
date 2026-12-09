@@ -28,6 +28,19 @@ coverage/
 out.png
 
 # ─────────────────────────────────────────────
+#  Profiler output
+#
+#  Written by `node --cpu-prof` and `--prof`. Every release starts by
+#  profiling, so these reappear; they are machine-specific and regenerated.
+# ─────────────────────────────────────────────
+.prof/
+*.cpuprofile
+*.heapprofile
+*.heapsnapshot
+isolate-*.log
+v8.log
+
+# ─────────────────────────────────────────────
 #  Benchmark output
 #
 #  bench/bench.mjs and bench/baseline.json ARE tracked — the harness is
@@ -150,11 +163,14 @@ temp/
 # ─────────────────────────────────────────────
 #  Project-specific (ansimax)
 # ─────────────────────────────────────────────
-# Build artifacts from tsup
+# `npm pack` output — built on demand to inspect a release, never source.
 *.tgz
 
-# Test snapshots that may include sensitive data
-__snapshots__/
+# NOTE: __snapshots__/ is deliberately NOT ignored. A jest snapshot that is
+# not committed is written fresh on the first run and then always matches, so
+# ignoring the directory turns every snapshot test into a test that cannot
+# fail. There are none in the suite today; this note is here so adding one
+# does not silently get a useless test. Terminal output holds no secrets.
 
 # Documentation site build (if you add one)
 docs-site/dist/
@@ -169,3 +185,5 @@ docs-site/.cache/
 
 # Delivery bundles handed over for a release; built on demand, never source.
 *.zip
+
+COMMIT_MSG.txt

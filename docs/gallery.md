@@ -1507,3 +1507,359 @@ capped and the cap names the loop.
 
 ---
 
+## Springs that are solved, not simulated (v1.11.0)
+
+A spring animation is one differential equation:
+
+```
+m·x″ + c·x′ + k·x = 0        x = position − target
+```
+
+The usual way to animate it is to integrate — pick a small `dt`, apply Hooke's
+law, accumulate. That is what this library did until v1.11.0, and it had three
+costs that are invisible until you look for them: it drifts, it depends on the
+step size, and nobody can ask it anything.
+
+The third one is the easiest to feel. *How long will this take? Where will it
+be in 200 ms?* With an integrator the only way to answer is to run the loop.
+
+This equation has a closed-form solution, so none of that is necessary. With
+`ω₀ = √(k/m)` the undamped frequency and `ζ = c/(2√(km))` the damping ratio
+there are exactly three regimes, each with an exact formula:
+
+```
+ζ < 1   underdamped        e^(−ζω₀t)·(A cos ω_d t + B sin ω_d t)
+ζ = 1   critically damped  e^(−ω₀t)·(x₀ + (v₀ + ω₀x₀)t)
+ζ > 1   overdamped         C₁e^(r₁t) + C₂e^(r₂t)
+```
+
+So `springAt` answers *where is it at time t* in constant time, for any `t`,
+with no state and no steps. Here are all three, sampled a frame at a time and
+drawn — underdamped overshooting and ringing, the default arriving once,
+overdamped creeping in:
+
+```js
+import { springAt, springDuration, lineChart } from 'ansimax';
+
+const trajectory = (config) =>
+  Array.from({ length: 60 }, (_, i) => springAt(i / 60, { from: 0, to: 100, config }).position);
+
+console.log(lineChart([
+  { data: trajectory({ stiffness: 170, damping: 10 }) },   // ζ = 0.38, rings
+  { data: trajectory({ stiffness: 170, damping: 26 }) },   // ζ = 1.00, the default
+  { data: trajectory({ stiffness: 170, damping: 60 }) },   // ζ = 2.30, creeps
+], { width: 54, height: 9, min: 0, max: 130, axis: { yTicks: 4 } }));
+```
+
+```
+    │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⠔⠒⠒⠒⠢⠤⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+120 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠉⠒⠤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀⢀⣀⠤⠤⠤⠒⠒⠚⠛⠓⠚⠫⠭⠭⠭⠭⠭⠝⠛⠛⠛⠋⠉⠉⣉⣉⣉⣉⣉⣉⡩⠭⠭⠭⠭⠭⠭⠭⠭
+ 80 ┤⠀⠀⠀⠀⠀⠀⠀⡜⠀⠀⠀⣀⠔⠊⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠤⠤⠤⠤⠒⠒⠒⠊⠉⠉⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⠀⠀⠀⠀⡜⠀⣀⠔⠉⠀⠀⠀⠀⠀⠀⣀⣀⠤⠤⠒⠊⠉⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⠀⠀⢀⠎⢀⠜⠀⠀⠀⠀⡠⠤⠔⠊⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+ 40 ┤⠀⠀⠀⢀⢎⠔⠁⢀⠤⠒⠒⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    │⠀⠀⢠⢗⡡⠔⠊⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+  0 ┤⣀⣤⠏⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+    └──────────────────────────────────────────────────────
+```
+
+And because the decay has an envelope, the duration can be solved rather than
+discovered:
+
+```js
+springDuration({ from: 0, to: 100, config: { stiffness: 170, damping: 10 } });   // 2585
+springDuration({ from: 0, to: 100, config: { stiffness: 170, damping: 26 } });   // 1278
+springDuration({ from: 0, to: 100, config: { stiffness: 170, damping: 60 } });   // 4246
+```
+
+Which shows the textbook result and the opposite of the intuition that more
+damping settles sooner: **critical damping is the fastest arrival**, and the
+duration grows on both sides of it.
+
+### What the integrator was really doing
+
+Not drifting — running fast. The old loop advanced a fixed 1/240 s step by
+however many fit each frame, and the frame interval never divides it:
+
+```
+fps   frame   steps   simulated   real    speed
+24     42ms      11     45.83ms   42ms   1.091x
+30     33ms       8     33.33ms   33ms   1.010x
+48     21ms       6     25.00ms   21ms   1.190x
+60     17ms       5     20.83ms   17ms   1.225x   ← the default
+120     8ms       2      8.33ms    8ms   1.042x
+144     7ms       2      8.33ms    7ms   1.190x
+```
+
+Every spring in the library ran 22.5% fast at 60 fps, and because the error is
+not monotone in the frame rate, tuning the config could never have found it.
+Peak deviation from the true curve reached 31% of the travel.
+
+The closed form was checked against RK4 integration of the same equation,
+written from the equation rather than from the formulas, at `dt = 1e-5`:
+**agreement to 2.8e-13 relative**, which is floating-point equality.
+
+### Chasing a target that keeps moving
+
+The method the closed form exists for. A scroll offset following a cursor, a
+gauge following a reading, a panel width following a drag — the target moves
+before the motion finishes, and the handover has to be continuous in both
+value *and* velocity or the value visibly stalls and sets off again.
+
+```js
+import { createSpring } from 'ansimax';
+
+const offset = createSpring({ from: 0, to: 0, config: { stiffness: 210, damping: 20 } });
+
+offset.target(40, 0);        // the cursor moved
+offset.value(0);             // 0         — at the instant it was retargeted
+offset.value(120);           // 25.3675   — 120 ms later
+offset.target(10, 120);      // moved again, mid-flight
+offset.velocity(120);        // the velocity it already had, carried across
+offset.remaining(120);       // ms until it rests from here
+```
+
+Verified continuous to 3.6e-15 in both value and velocity across a retarget.
+
+---
+
+## Ranking a match by how it lines up (v1.11.0)
+
+The Myers matcher answers "is the pattern in this candidate, within k typos".
+That is the right question for tolerating a slip of the finger, and the wrong
+question for ranking, because **edit distance cannot see an abbreviation**:
+
+```js
+import { fuzzySearch, alignScore, alignPositions } from 'ansimax';
+
+const files = ['scaffolding.ts', '.eslintrc.cfg', 'config.json', 'src/configure.ts'];
+
+// Every one of these is edit distance 0 from 'cfg', so the order is
+// whatever the array happened to be:
+fuzzySearch('cfg', files).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'scaffolding.ts', 'src/configure.ts']
+
+fuzzySearch('cfg', files, { rank: true }).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'src/configure.ts', 'scaffolding.ts']
+```
+
+What distinguishes them is not *whether* the letters occur but **where**:
+consecutively, at the start of a word, after a separator, at a camelCase hump.
+That is an alignment problem, and the algorithm for it is sequence alignment
+with an affine gap penalty — Gotoh's refinement of Smith–Waterman, which
+charges more to open a gap than to extend one.
+
+```js
+alignScore('cfg', '.eslintrc.cfg').score;    // 78  — the whole run, at a boundary
+alignScore('cfg', 'config.json').score;      // 51  — an abbreviation
+alignScore('cfg', 'scaffolding.ts').score;   // 39  — a coincidence
+alignScore('cfg', 'nothing here').matched;   // false
+
+// Consecutive beats scattered, which is most of the signal in a short query:
+alignScore('conf', 'config').score;          // 104
+alignScore('conf', 'cold-front').matched;    // false — no f after the n
+```
+
+`alignPositions` gives the indices for highlighting what matched:
+
+```js
+alignPositions('cfg', 'config.json');   // [0, 3, 5]
+alignPositions('conf', 'config');       // [0, 1, 2, 3]
+alignPositions('un', 'userName');       // [0, 4]
+```
+
+The weights are yours. `un` prefers `user_name` by default, because a
+separator boundary scores 8 and a camelCase hump scores 7 — turn that around
+and it prefers `userName`:
+
+```js
+fuzzySearch('un', ['userName', 'user_name', 'username'], { rank: true })
+  .map((r) => r.value);                              // ['user_name', 'userName', 'username']
+fuzzySearch('un', ['userName', 'user_name', 'username'], { rank: { camel: 40 } })
+  .map((r) => r.value);                              // ['userName', 'user_name', 'username']
+```
+
+Two things worth knowing before turning it on. **Filtering does not change**:
+a candidate is kept when its edit distance is within `maxErrors`, so typo
+tolerance is not traded for intent-ordering — only the order changes. And
+**ranking costs about 4x the search**: 25 ms against 6.3 ms over 20,000
+candidates, which is why it is opt-in. The matrix is trimmed to the span that
+can hold the alignment, so a clustered match — a path, an identifier, the
+common shape — is far cheaper than a pattern spread across the candidate:
+0.463 µs against 3.618 µs for the same candidate length.
+
+---
+
+## Finding out what redrew for nothing (v1.11.0)
+
+The reactive layer's whole promise is that a write redraws exactly what it
+should. That is a claim about something invisible: the dependency graph lives
+in closures, and when a frame redraws more than it needed there is nothing to
+look at — only a suspicion that something is reading more than it uses.
+
+```js
+import { createInspector, layoutTree, signal } from 'ansimax';
+
+const count = signal(0);
+const root = {
+  layout: 'rows',
+  children: [
+    { id: 'header', view: () => 'Dashboard' },
+    { id: 'counter', view: () => `count: ${count.get()}` },
+  ],
+};
+
+const devtools = createInspector();
+devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+count.set(1);
+const report = devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+
+report.changedNodes.map((n) => n.path);   // ['counter']
+report.wasted.map((n) => n.path);         // ['root', 'header']
+
+console.log(devtools.render());
+```
+
+```
+frame 2 · 3 nodes · 1 changed · 2 redrew the same
+  root  0/2
+    header  0/2
+●   counter  1/2
+```
+
+The numbers after each node are `changes/renders`. A node whose render count
+keeps climbing while its change count does not is re-rendering for nothing,
+and that is almost always one `signal.get()` in the wrong place.
+
+Two deliberate limits, because the honest version is more useful than an
+impressive one. **It observes rather than instruments** — no hooks into
+`signal`, no proxy around the views, nothing that changes the behaviour it is
+measuring; it compares successive layouts, which the app already produced. And
+**"changed" means the node's own lines changed**, not that its rectangle did:
+`count: 0` and `count: 1` are the same width, and a size-only check would have
+missed every digit.
+
+---
+
+## A stylesheet for a component tree (v1.11.0)
+
+A view that colours its own text works until there are twenty views. Then the
+colour of a heading is decided in twenty places, a theme change means twenty
+edits, and the only way to know what a node will look like is to read its
+function.
+
+```js
+import { createStyleSheet } from 'ansimax';
+
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },        // every node
+  heading: { bold: true },           // a type
+  '.muted': { dim: true },           // a class
+  '#total': { color: '#a6e3a1' },    // one node
+  'row:focus': { bg: '#45475a' },    // a state
+  'button.primary': { bold: true },  // a type carrying a class
+});
+
+sheet.resolve({ type: 'heading' });
+// { color: '#cdd6f4', bold: true }
+
+sheet.resolve({ type: 'heading', id: 'total', classes: ['muted'] });
+// { color: '#a6e3a1', bold: true, dim: true }   — the id wins the colour
+
+sheet.resolve({ type: 'row', state: ['focus'] });
+// { color: '#cdd6f4', bg: '#45475a' }
+
+sheet.apply('Total', { type: 'heading', id: 'total' });   // styled, ready to print
+```
+
+The cascade is the browser's, in the same order and for the same reason: an
+`id` names one node, a `.class` names a set, a `type` names a kind, and `*`
+names everything; a state qualifier adds to whichever of those it attaches to,
+so `button:focus` is more specific than `button` and less than `#save`. A tie
+goes to the rule declared last.
+
+Inheritance is part of the contract rather than an accident:
+
+```js
+import { INHERITED } from 'ansimax';
+
+INHERITED;   // ['color', 'bg', 'dim']
+```
+
+`color`, `bg` and `dim` flow down from an ancestor; `bold`, `italic` and
+`underline` do not, because a bold panel should not make every label inside it
+bold.
+
+And when a cascade is not doing what it looks like it should, ask it:
+
+```js
+sheet.explain({ type: 'heading', id: 'total' });   // ['*', 'heading', '#total']
+sheet.explain({ type: 'nothing' });                // ['*']
+```
+
+This is deliberately the same vocabulary as the AXSS design in Phase 15 — type,
+id, class and state selectors, a compile-time cascade, a flattened state handed
+to the renderer — so a stylesheet written here is the shape AXSS compiles to.
+
+---
+
+## Finding the plugins that are installed (v1.11.0)
+
+A plugin declares itself in its own `package.json`:
+
+```json
+{
+  "name": "ansimax-plugin-dracula",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./dist/plugin.js", "contributes": ["themes"] }
+}
+```
+
+```js
+import { discoverPlugins, loadPlugin, applyPlugin } from 'ansimax';
+
+const found = discoverPlugins();
+
+found.plugins.map((p) => p.name);       // what is installed and usable
+found.problems;                          // what declared itself and cannot be used, with a reason
+
+for (const manifest of found.plugins) {
+  const installed = applyPlugin(loadPlugin(manifest));
+  // installed.remove() takes its contributions back out again
+}
+```
+
+Two decisions, both about not surprising anyone. **Discovery reads; it does
+not execute** — `loadPlugin` is a separate call the caller makes deliberately,
+because a function that scanned `node_modules` and ran whatever it found would
+be a supply-chain hazard dressed as a convenience. And **the filesystem is
+injected**, defaulting to `node:fs` lazily, which is the same rule the file
+prompt follows: what is being browsed need not be a filesystem.
+
+```js
+// So it is testable without a disk, and works over a bundle manifest,
+// a lockfile, or a remote index:
+const files = {
+  'mods/ansimax-plugin-neon/package.json': JSON.stringify({
+    name: 'ansimax-plugin-neon',
+    keywords: ['ansimax-plugin'],
+    ansimax: { plugin: './plugin.js', contributes: ['themes'] },
+  }),
+};
+const scan = discoverPlugins({
+  roots: ['mods'],
+  listDir: () => ['ansimax-plugin-neon'],
+  readText: (path) => files[path] ?? null,
+});
+scan.plugins[0].name;          // 'ansimax-plugin-neon'
+scan.plugins[0].contributes;   // ['themes']
+```
+
+Scoped packages are followed one level down, since `@acme/ansimax-theme` lives
+two directories in and a scan that stopped at the top would miss every scoped
+plugin. The package's own name becomes the scope its contributions land in,
+which is what keeps two packages shipping a `dracula` theme from colliding.
+
+---
+

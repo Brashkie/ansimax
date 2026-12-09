@@ -2,13 +2,24 @@
 #  .npmignore — files NOT included in the npm tarball
 #
 #  SOURCE OF TRUTH is package.json "files":
-#      ["dist", "examples", "docs", "README.md",
+#      ["dist", "llms.txt", "examples", "docs", "README.md",
 #       "README.es.md", "CHANGELOG.md", "LICENSE"]
-#  "files" is a whitelist and it WINS over this file. Anything it lists
-#  ships even if a rule below matches it — so `examples/` and `docs/` are
-#  published on purpose. This file only prunes paths *inside* those
-#  directories, and keeps npm from falling back to .gitignore (which
-#  ignores dist/ — the one directory the package must ship).
+#
+#  MEASURED, not assumed (v1.11.0): packing with this file and without it
+#  produces the SAME 49 files. While "files" exists, every rule below is
+#  inert — including inside the whitelisted directories, which is why
+#  `examples/tsconfig.json` ships despite the `tsconfig*.json` rule further
+#  down. The earlier claim that this file "prunes paths inside those
+#  directories" was wrong.
+#
+#  So why keep it? Insurance with one job. If "files" is ever removed or
+#  mistyped, npm falls back to the ignore files, and `.gitignore` excludes
+#  `dist/` — the one directory the package cannot ship without. Having an
+#  `.npmignore` at all stops that fallback, and nothing below excludes
+#  `dist/`. That is the whole reason this file exists.
+#
+#  To prune something inside `docs/` or `examples/`, narrow "files" in
+#  package.json or move the file. Editing the rules below will not do it.
 #
 #  Verify before releasing:  npm pack --dry-run
 # ─────────────────────────────────────────────
@@ -32,6 +43,7 @@ examples/node_modules/
 .vscode/
 .idea/
 .husky/
+.verify/
 bench/
 bench-result.*
 *.config.js
@@ -118,4 +130,4 @@ Desktop.ini
 __snapshots__/
 .test-output/
 
-COMMIT_MSG.txt
+lims.txt

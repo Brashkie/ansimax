@@ -3,6 +3,298 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.11.0] — Phases 13 and 14 closed, springs solved instead of stepped
+
+Every figure here was measured in one process with the two builds interleaved,
+median of seven or more, against the **published 1.10.4**. Two regressions were
+flagged by `bench:check`; both were in code nobody touched and both measured
+faster when checked properly.
+
+4,767 tests across 58 suites, 100% of statements, functions and lines,
+`biome ci` at zero warnings. 432 named exports.
+
+### Phase 14 closed — devtools and scoped styling
+
+**`createInspector`** makes the reactive layer's promise checkable. "A write
+redraws exactly what it should" is a claim about something invisible: the
+dependency graph lives in closures, and when a frame redraws more than it
+needed there is nothing to look at. The inspector keeps, per node, what the
+node drew and how often that changed — so a node whose `renders` keeps
+climbing while its `changes` does not is re-rendering for nothing, which is
+almost always one `signal.get()` in the wrong place.
+
+- It **observes rather than instruments**: no hooks into `signal`, no proxy
+  around the views, nothing that changes what it measures. It compares
+  successive layouts, which the app already produced.
+- "Changed" means **the node's own lines changed**, not that its rectangle did.
+  That distinction needed `layoutTree` to record what each view returned —
+  otherwise the only way to find out is to call the view again, which doubles
+  every side effect in it. `'count: 0'` and `'count: 1'` are the same width,
+  and a size-only check would have missed every digit.
+
+**`createStyleSheet`** is the stylesheet a component tree was missing. A view
+that colours its own text works until there are twenty views; then the colour
+of a heading is decided in twenty places.
+
+```js
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },      // every node
+  heading: { bold: true },         // a type
+  '.muted': { dim: true },         // a class
+  '#total': { color: '#a6e3a1' },  // one node
+  'row:focus': { inverse: true },  // a state
+});
+```
+
+The cascade is the browser's, in the same order and for the same reason: an id
+names one node, a class names a set, a type names a kind, `*` names
+everything, and a tie goes to the rule declared last. `color`, `bg` and `dim`
+inherit; `bold`, `italic` and `underline` do not, because a bold panel should
+not make every label inside it bold. `explain()` lists which selectors matched,
+for when a cascade is not doing what it looks like it should.
+
+It is deliberately the same vocabulary as Phase 15's AXSS design — type, id,
+class and state selectors, a compile-time cascade, a flattened state handed to
+the renderer — so this is the layer that will consume it.
+
+### Phase 13 closed — plugin discovery
+
+The last item was a "theme marketplace", and most of what that phrase means is
+not a library's job: a place to browse and a reason to trust what is there is
+npm's work. What *is* a library's job is the half npm cannot do, and that is
+what shipped.
+
+`discoverPlugins` finds installed packages that declare themselves, reads what
+they contribute, and says which ones are not usable and why. Two decisions:
+
+- **Discovery reads, it does not execute.** `loadPlugin` is a separate call the
+  caller makes deliberately. A function that scanned `node_modules` and ran
+  whatever it found would be a supply-chain hazard dressed as a convenience.
+- **The filesystem is injected**, defaulting to `node:fs` lazily — the same
+  rule the file picker follows. So it is testable without a disk, and it works
+  over anything that can list names and return text.
+
+Scoped packages are followed one level down, because `@acme/ansimax-theme`
+lives two directories in and a scan that stopped at the top would miss every
+scoped plugin.
+
+### Phase 6 — the spring was running 22% fast, and nobody could have seen it
+
+A spring animation is one differential equation, `m·x″ + c·x′ + k·x = 0`, and
+until now this library integrated it: a fixed `dt` of 1/240, advanced by
+however many steps fit each frame. That loop had a defect worse than drift.
+
+The frame interval never divides the fixed timestep, so the accumulator always
+over-ran — by a different amount at each frame rate:
+
+```
+fps   frame   steps   simulated   real    speed
+30     33ms       8     33.33ms   33ms   1.010x
+48     21ms       6     25.00ms   21ms   1.190x
+60     17ms       5     20.83ms   17ms   1.225x
+120     8ms       2      8.33ms    8ms   1.042x
+```
+
+**At the default 60 fps every spring in the library ran 22.5% fast**, and the
+error was not monotone in the frame rate, so no amount of tuning the config
+would have found it. Peak deviation from the true curve reached 31% of the
+travel on a springy config.
+
+This equation has a closed-form solution, so none of that was necessary.
+`springAt(t, motion)` is the exact state at time `t` — three regimes, each with
+its own formula, chosen by the damping ratio `ζ`:
+
+```
+ζ < 1   underdamped        e^(−ζω₀t)·(A cos ω_d t + B sin ω_d t)
+ζ = 1   critically damped  e^(−ω₀t)·(x₀ + (v₀ + ω₀x₀)t)
+ζ > 1   overdamped         C₁e^(r₁t) + C₂e^(r₂t)
+```
+
+Checked against RK4 integration of the same equation at `dt = 1e-5`, written
+from the equation rather than from the formulas: **agreement to 2.8e-13
+relative**, which is floating-point equality. It *is* the solution.
+
+What that buys, beyond being right:
+
+- **Frame-rate independence.** A frame that arrives 3 ms late is drawn 3 ms
+  along the real curve instead of two extra ticks along an approximate one.
+  That is the difference between a stutter and a lurch, and it is why the
+  motion is smoother rather than merely more accurate.
+- **`springDuration`** says how long the motion will take *before* it starts,
+  found by solving the decay envelope. `Infinity` for an undamped spring,
+  because that is the honest answer rather than a number that is wrong.
+- **`createSpring`** retargets mid-flight carrying the exact velocity across,
+  so a value chasing a moving target traces one continuous curve. Verified
+  continuous to 3.6e-15 in both value and velocity at the handover.
+- **`springTerms`** exposes `ω₀` and `ζ`, which are the numbers worth tuning —
+  "how fast" and "how bouncy" — rather than stiffness and damping together.
+
+0.069 µs a sample, 14.5 million a second.
+
+### Phase 11 — ranking by alignment, because edit distance cannot see an abbreviation
+
+Type `cfg` against a list of files and every candidate containing those three
+letters ties at distance 0, so the order is whatever the array happened to be.
+`config.json`, `.eslintrc.cfg` and `scaffolding.ts` are indistinguishable to
+Myers, and they are obviously not equally good answers.
+
+What distinguishes them is not *whether* the letters occur but *where*:
+consecutively, at the start of a word, after a separator, at a camelCase hump.
+That is an alignment problem, and the algorithm for it is **Gotoh's affine-gap
+sequence alignment** — the same shape of dynamic program as the edit distance
+next door, scored to a different question, charging more to open a gap than to
+extend one.
+
+`fuzzySearch(pattern, candidates, { rank: true })` keeps the filtering exactly
+as it was — a candidate is kept when its edit distance is within `maxErrors`,
+so typo tolerance is not traded away — and orders what survived by alignment.
+`alignScore` and `alignPositions` are exported on their own, the second for
+highlighting what matched.
+
+Validated against exhaustive enumeration: every way a short pattern can land
+in a short candidate, each scored from the documented rules by code that
+shares nothing with the implementation. **4,010 cases, every score exact and
+every reported position optimal.** That check found two bugs that reading the
+code did not:
+
+- The **consecutive bonus never fired**. It was gated on reading a flag off the
+  gap row, which holds a score and not a flag, so `{ consecutive: 0 }` and
+  `{ consecutive: 40 }` produced identical output. Fixing it needed Gotoh's
+  actual two-matrix formulation — one for alignments ending in a match, one for
+  alignments ending in a gap — because a single matrix cannot tell them apart,
+  and telling them apart is the whole mechanism.
+- The **traceback returned a valid alignment rather than the optimal one** on 7
+  of 4,010 cases. The scores were right and the highlights were wrong, which is
+  the kind of bug that ships.
+
+0.613 µs a score. **Ranking costs about 4x the search**, which is the honest
+number: 25 ms against 6.3 ms over 20,000 candidates. It is opt-in for that
+reason. The matrix is trimmed to the span that can hold the alignment, which
+on a clustered match — a path, an identifier, the common shape — is most of the
+columns: 0.463 µs against 3.618 µs for the same candidate length with the
+pattern spread across it.
+
+### Phase 12 — the compressor's bottleneck was the bit writer
+
+`deflate/scanlines-48k` was the largest number left in the benchmark, and the
+recorded plan said to look at LZ77 and the block planner. A profile said
+otherwise, which is the rule this project keeps relearning: **LZ77 was 11%, the
+planner 13%, and `bytes.push` plus the `new Uint8Array(array)` conversion at
+the end came to about 29% with the collector included.**
+
+Two changes, neither allowed to move a byte on the wire:
+
+- **The sink is a growable `Uint8Array`**, not a `number[]`. `finish` hands back
+  a view rather than converting a million boxed elements. Sized at a quarter of
+  the input and doubled as needed — sizing it to the input's full length would
+  never need to grow and would ask for 50 MB to hold the 2 MB a 50 MB log
+  compresses to.
+- **Huffman codes are stored bit-reversed**, so a nine-bit code is one `bits()`
+  call rather than nine. A code goes out most-significant-bit first, unlike
+  every other field in the format; reversing it once per symbol per block
+  instead of once per token is how zlib does it too.
+
+```
+deflate/scanlines-48k   1321 → 744 µs   1.78x
+deflate/text-18k         550 → 255 µs   2.16x
+deflate/level-9         1561 → 685 µs   2.28x
+```
+
+**Byte-identical over 6,419 streams** against the published 1.10.4 — every
+level, `deflate` and `deflateRaw`, text, gradients, noise, long runs around the
+match limits — and every one of them accepted by `node:zlib` and by our own
+inflate.
+
+### Context for a reader that is not a person
+
+A new [`llms.txt`](llms.txt) at the repository root: what the library is, how
+it is arranged, what it believes, the algorithms it is built on, and where to
+look — the whole shape at once, for an AI reading the repository rather than a
+person scrolling a page. It ships in the package too, so a tool reading
+`node_modules/ansimax/` finds it without cloning the repository.
+
+### Fixed — the published types lied to ESM TypeScript consumers
+
+`exports` carried one shared `"types"` pointing at `dist/index.d.ts`. A `.d.ts`
+without `"type": "module"` is a *CommonJS* declaration, so TypeScript typed a
+default import from an ESM file as the whole module namespace rather than the
+default export. The consequence type-checked and then failed at run time:
+
+```ts
+import ansimax from 'ansimax';
+
+typeof ansimax.springAt;         // 'undefined' — yet tsc accepted calling it
+typeof ansimax.tween.springAt;   // 'function'  — the real path, which tsc rejected
+```
+
+`dist/index.d.mts` was already being built — byte-identical to `index.d.ts`,
+and never consulted, because nothing in `exports` pointed at it. The fix is to
+give each condition its own `types`, so the ESM entry resolves through the
+`.mts` declaration and gets `export default` semantics:
+
+```json
+"exports": {
+  ".": {
+    "import":  { "types": "./dist/index.d.mts", "default": "./dist/index.mjs" },
+    "require": { "types": "./dist/index.d.ts",  "default": "./dist/index.js" }
+  }
+}
+```
+
+Verified by compiling a consumer under `moduleResolution: "node16"` both ways:
+`ansimax.springAt` is now rejected and names the default object's real shape,
+`ansimax.tween.springDuration` and `ansimax.fuzzy.align` resolve, and the CJS
+side (`import ansimax = require('ansimax')`) is unchanged. No runtime change —
+the same two bundles ship.
+
+### Verification is a command now
+
+The harnesses written across the last releases moved into `.verify/` and run as
+`npm run verify`. Each derived its repo root from a hard-coded absolute path,
+which meant they only ran on the machine that wrote them; they now resolve it
+from their own location, and the deflate harness fetches the published
+reference build from the registry instead of expecting an unpacked copy.
+
+```
+npm run verify:docs    every code block executed, every link and anchor
+                       resolved, every documented number re-derived
+npm run verify:algos   the closed-form spring against RK4, the alignment
+                       against exhaustive enumeration, the compressor
+                       against the previous published build, byte for byte
+```
+
+A documented subpath is checked against `package.json` now too, which is what
+caught a v1.0.x entry advertising `ansimax/markdown/block-parser` — the package
+has only ever published a single entry point.
+
+### Cleanup
+
+- `layoutTree` records each node's own lines, which the inspector needs and
+  which no longer requires calling a view twice to recover.
+- The byte-cost model in `diff` moved into one shared function so the ASCII
+  fast path and the measured path cannot disagree about it.
+- Two unreachable guards removed rather than covered — one in the alignment
+  traceback, one in the stylesheet's selector parser — each replaced by the
+  comment that explains why it cannot fire.
+- `BitWriter`'s three capacity checks became one `ensure`, because three copies
+  of the same arithmetic are three places for it to be subtly different.
+- `.npmignore`'s header documented behaviour it does not have. Packing with it
+  and without it produces the same 49 files: while `"files"` exists in
+  `package.json` every rule in it is inert, inside the whitelisted directories
+  included — `examples/tsconfig.json` ships despite a `tsconfig*.json` rule.
+  The file is kept for the one thing it does do, now written down: its mere
+  existence stops npm falling back to `.gitignore`, which excludes `dist/`.
+- `.gitignore` now covers profiler output (`.prof/`, `*.cpuprofile`,
+  `isolate-*.log`), which every release produces because every release starts
+  by profiling. It no longer ignores `__snapshots__/`: an uncommitted jest
+  snapshot is written on first run and matches forever after, so ignoring that
+  directory would turn any snapshot test added later into one that cannot
+  fail.
+- Measured and rejected: nothing this release. Measured and *kept* against a
+  benchmark that showed no gain: the alignment matrix trim, because the
+  benchmark's pool has the pattern spanning the candidate and the clustered
+  case is 7.8x.
+
 ## [1.10.4] — Scrolling, axes, and the correctness fix that stopped costing anything
 
 Every figure here was measured in one process with the two builds interleaved,
@@ -4310,11 +4602,19 @@ import { markdown, parseMarkdownBlocks, parseMarkdownInline, renderMarkdown }
   from 'ansimax';
 ```
 
-Submodule imports now also work (advanced use):
+The internals are split into their own modules, so a bundler can drop the
+parts a program never touches:
 
 ```js
-import { parseBlocks } from 'ansimax/markdown/block-parser';   // tree-shake friendly
+import { parseMarkdownBlocks } from 'ansimax';   // tree-shake friendly
 ```
+
+> **Corrected in v1.11.0.** This entry originally advertised subpath imports
+> such as `ansimax/markdown/block-parser`. The package publishes a single
+> entry point (`exports` has only `"."`), so that import never resolved for
+> an installed copy. The named import above is the supported form, and the
+> doc example checker now verifies every documented subpath against
+> `package.json`.
 
 ### Improved — Tests
 
@@ -5560,7 +5860,7 @@ exported from the main barrel.
 
 ### Notes
 
-- Phase 3 of the [roadmap](README.md#%EF%B8%8F-roadmap) is now **fully complete**.
+- Phase 3 of the [roadmap](docs/roadmap.md) is now **fully complete**.
 - Image decoding (PNG/JPEG → PixelGrid) is intentionally **not** included;
   users pair ansimax with `sharp`/`jimp`/`pngjs` to keep zero deps.
 - 1914 + 30 new tests pass.
@@ -5846,7 +6146,7 @@ console.log(gradientRect({
 - All 1848 + 30 new tests pass.
 - Backwards-compatible: existing `gradient()` calls work identically.
 - No new runtime dependencies.
-- Phase 2 of the [roadmap](README.md#%EF%B8%8F-roadmap) is now **fully complete**.
+- Phase 2 of the [roadmap](docs/roadmap.md) is now **fully complete**.
 
 ---
 

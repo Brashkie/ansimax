@@ -124,6 +124,8 @@ Then `npm install` and pick an example.
 ## 🔗 More resources
 
 - [Main README](../README.md) — overview, badges, comparison table, roadmap
+- [llms.txt](../llms.txt) — the whole shape in one pass: modules, algorithms, conventions, roadmap state. Written for an AI reading the repository, and a fast way in for a person too
+- [Architecture](architecture.md) · [es](architecture.es.md) — how the package is laid out, and the companion packages planned around it
 - [CHANGELOG](../CHANGELOG.md) — version history
 - [npm package](https://www.npmjs.com/package/ansimax)
 - [GitHub](https://github.com/Brashkie/ansimax)

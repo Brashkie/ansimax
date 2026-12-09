@@ -2,23 +2,28 @@
 
 <img src="media/ansimax.png" alt="Ansimax logo" width="380"/>
 
-### The ultimate CLI rendering library for Node.js
+### Everything a terminal can draw, written from scratch
 
-_Colors • Gradients • Animations • ASCII Art • Pixel Art • Trees • Components • Themes_
+_Colour · gradients · ASCII art · layout · charts · images · prompts · a reactive TUI_
 
-[![npm](https://img.shields.io/npm/v/ansimax.svg?style=flat-square&color=cb3837)](https://www.npmjs.com/package/ansimax)
-[![Downloads](https://img.shields.io/npm/dm/ansimax.svg?style=flat-square&color=cb3837)](https://www.npmjs.com/package/ansimax)
+[![npm](https://img.shields.io/npm/v/ansimax.svg?style=flat-square&color=cb3837&label=npm)](https://www.npmjs.com/package/ansimax)
+[![Downloads](https://img.shields.io/npm/dm/ansimax.svg?style=flat-square&color=cb3837&label=downloads)](https://www.npmjs.com/package/ansimax)
 [![CI](https://img.shields.io/github/actions/workflow/status/Brashkie/ansimax/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Brashkie/ansimax/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg?style=flat-square)](tsconfig.json)
-[![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen.svg?style=flat-square)](#testing)
-[![Tests](https://img.shields.io/badge/tests-4365%20passing-brightgreen.svg?style=flat-square)](#testing)
-[![Zero deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg?style=flat-square)](#)
-[![Node](https://img.shields.io/badge/Node-%3E%3D18-43853d.svg?style=flat-square)](#requirements)
-[![ESM + CJS](https://img.shields.io/badge/ESM%20%2B%20CJS-dual-blueviolet.svg?style=flat-square)](#)
 [![Provenance](https://img.shields.io/badge/npm-provenance%20signed-2ea44f.svg?style=flat-square)](https://docs.npmjs.com/trusted-publishers/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 
-**English** · [Español](README.es.md)
+<table align="center">
+<tr>
+<td align="center"><strong>0</strong><br/><sub>runtime deps</sub></td>
+<td align="center"><strong>432</strong><br/><sub>exports</sub></td>
+<td align="center"><strong>4,767</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
+<td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
+<td align="center"><strong>≥18</strong><br/><sub>Node</sub></td>
+</tr>
+</table>
+
+**English** · [Español](README.es.md) · [for an AI reading this repo](llms.txt)
 
 </div>
 
@@ -117,7 +122,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,585 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,767 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -182,25 +187,128 @@ console.log(themes.primary('cyberpunk primary'));
 
 ## ✨ Features
 
-- 🎨 **Colors** — Truecolor / 256 / basic with adaptive fallback. NO_COLOR / FORCE_COLOR / TTY detection
-- 🌈 **Gradients** — Multi-stop linear, radial, diagonal, arbitrary-angle. Custom presets via `registerPreset`
-- 🔠 **ASCII Art** — Banners (`big`/`small` fonts), boxes (6 styles), dividers, logos. Stream API + custom font registry
-- 🖼️ **Pixel Art** — Sprites, alpha blending, dithered gradients, canvas with dirty-rect rendering, braille mode (2×4 sub-pixel)
-- 🌳 **Trees** — Builder + plain-data API, 4 styles, per-node colors/icons, max-depth, cycle detection, walk/find/map/filter algorithms
-- 🎞️ **Animations** — Typewriter, fade, slide, pulse, wave, glitch, reveal. AbortSignal-aware, reducedMotion mode
-- ⏳ **Loaders** — 11 spinner styles, animated bars, hierarchical/parallel tasks, countdowns, multi-spinner manager
-- 🎬 **Frames** — Sequenced playback with pause/resume/seek, live push-based renderer, drift-corrected timing, morph
-- 🧱 **Components** — Tables (ANSI-aware, multi-line cells), badges, status lines, sections, columns, timelines, interactive menus
-- 🎨 **Themes** — 8 built-ins (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset). Per-instance isolation, `onChange` listeners, `bg*` helpers
-- ⚙️ **Configure** — Centralized config with subscribers, batched updates, `withConfig()` temporary overrides, strict mode
-- 🧾 **Prompts** — Text (fuzzy autocomplete + history), password (strength meter), number, confirm, calendar, file picker, multi-field forms and wizards with back/forward. I/O injected, Ctrl+C never exits the process
-- 📐 **Constraint layout** — `createSolver`: Cassowary's incremental simplex with required / strong / medium / weak strengths. Declare relations between sizes and the solver finds the assignment; `edit` + `suggest` make a resize a few pivots. `solveSizes` is the one-call shortcut for a strip of panels
-- 🧩 **Plugins** — `createRegistry` for namespaced, validated contributions (themes, fonts, animations); `applyPlugin` to load a plain object a package exports and `remove()` to take it back out; `registerCapabilityProvider` to plug a detector in front of terminal detection; `streamRenderer` / `stringRenderer` so output is a parameter
-- 🧬 **TUI framework** — `createApp`: a reactive component tree. `signal` / `computed` / `effect` discover dependencies by watching reads, so a write redraws exactly what it should; a tree of nodes with a rectangle each gives Tab focus order and mouse hit-testing. I/O injected, never calls `process.exit`
-- 📡 **Event bus & router** — `createEventBus` for the messages a tree cannot route (dispatch from a snapshot, a throwing handler isolated, recursion bounded, `waitFor` to `await` an event); `createRouter` for multi-screen apps — `:param` / `*catch-all` patterns ranked by specificity rather than declaration order, history with guards that can refuse a `back()`, and the current route as a signal so navigating redraws only what renders it
-- 📊 **Charts** — bars, lines (Braille, Wu anti-aliased), areas, heatmaps, pies, scatter, box plots, candlesticks, streaming windows — and **axes whose numbers are chosen, not interpolated**: `axisTicks` is Talbot, Lin & Hanrahan's extended Wilkinson algorithm, so a series topping out at 82 is labelled `0 20 40 60 80`
-- 🖥️ **Scroll-aware rendering** — `renderFrame({ scroll: true })` spots that a frame is the last one shifted and has the terminal move the rows instead of rewriting them: **11.6x fewer bytes** on a 40-row log. Priced against the plain rendering every frame, so it is never the more expensive of the two
-- 🛠️ **Utils** — ANSI primitives, cursor control, terminal hyperlinks (OSC 8), `setTitle`, `safeJson`, `onResize`, debounce/throttle/memoize
+Grouped by what you reach for. Everything here is in the one package, with no
+runtime dependencies behind any of it.
+
+<table>
+<tr><td width="33%" valign="top">
+
+**Drawing**
+colour · gradients · ASCII art
+boxes · tables · trees · panels
+markdown · syntax highlighting
+
+</td><td width="33%" valign="top">
+
+**Motion**
+31 easings · springs · tweens
+spinners · progress · tasks
+frame playback · diff rendering
+
+</td><td width="33%" valign="top">
+
+**Data & media**
+charts with axes · images
+PNG/JPEG/Sixel · QR · barcodes
+DEFLATE · Reed–Solomon
+
+</td></tr>
+<tr><td valign="top">
+
+**Interaction**
+text, password, number prompts
+dates · file picker · forms
+wizards · fuzzy autocomplete
+
+</td><td valign="top">
+
+**Applications**
+reactive TUI · signals · router
+event bus · constraint layout
+devtools · scoped styles
+
+</td><td valign="top">
+
+**Underneath**
+capability detection · keymaps
+virtual buffer · scroll detection
+plugins · pipelines
+
+</td></tr>
+</table>
+
+<details>
+<summary><strong>Colour, gradients and ASCII art</strong></summary>
+
+- 🎨 **Colours** — truecolor / 256 / basic with adaptive fallback, `NO_COLOR` / `FORCE_COLOR` / TTY detection, a bounded LRU keyed by packed RGB
+- 🌈 **Gradients** — multi-stop linear, radial, diagonal, conic, arbitrary-angle; 16 named presets; interpolation in `rgb` / `hsl` / `oklab`; Catmull-Rom splines so colour velocity has no jumps at a stop; Bayer 4×4 and 8×8 dithering
+- 🔠 **ASCII art** — block fonts, figlet `.flf` parsing, 6 border styles, dividers, logos, a custom font registry, and a stream API
+- 🖼️ **Pixel art** — sprites, alpha blending, a dirty-rectangle canvas, braille mode at 2×4 sub-pixels
+- 🎨 **Themes** — 8 built-ins (Dracula, Nord, Monokai, Cyberpunk, Pastel, Matrix, Ocean, Sunset), per-instance isolation, `onChange` listeners
+
+</details>
+
+<details>
+<summary><strong>Layout and components</strong></summary>
+
+- 🧱 **Components** — tables with ANSI-aware widths and multi-line cells, badges, status lines, sections, columns, timelines, interactive menus
+- 🌳 **Trees** — builder and plain-data APIs, 4 styles, per-node colours and icons, max-depth, cycle detection, walk/find/map/filter
+- 📐 **Panels and grid** — `hsplit` / `vsplit` with alignment and nesting, CSS-Grid `colSpan` / `rowSpan` / template areas, flexbox-style flow, minimum-raggedness word wrap
+- 📏 **Constraint layout** — `createSolver` is Cassowary's incremental simplex with required / strong / medium / weak strengths; `edit` + `suggest` make a resize a few pivots; `solveSizes` is the one-call shortcut for a strip of panels
+- 📝 **Markdown and JSON** — headings, nested lists, task lists, code blocks, tables, footnotes, reference links, a theme registry; coloured depth-limited circular-safe JSON/YAML
+
+</details>
+
+<details>
+<summary><strong>Charts</strong></summary>
+
+- 📊 **Ten chart types** — bars (grouped, stacked, vertical, horizontal), Braille line charts with Xiaolin Wu anti-aliasing, areas, heatmaps, pies and donuts, scatter on a 2×4 Braille canvas, box plots, candlesticks, rolling streaming windows, and a grid composer
+- 📐 **Axes whose numbers are chosen** — `axisTicks` is Talbot, Lin & Hanrahan's extended Wilkinson algorithm, so a series topping out at 82 is labelled `0 20 40 60 80`; gridlines pass behind the data and keep its colours
+- ⚡ **Sparklines and inline bars** — one-line visuals for a status bar or a log line
+
+</details>
+
+<details>
+<summary><strong>Motion</strong></summary>
+
+- 🎞️ **Animations** — typewriter, fade, slide, pulse, wave, glitch, reveal, frame morph; all `AbortSignal`-aware with a `reducedMotion` mode
+- 🌊 **Springs, solved rather than stepped** — `springAt` is the closed form of the damped oscillator, so motion is exact, frame-rate independent and answerable: `springDuration` says how long before it starts, and `createSpring` retargets mid-flight carrying the velocity across
+- 📈 **Tweens** — 31 easings including cubic-bezier by Newton–Raphson, Catmull-Rom keyframe splines, and a `sequence` / `parallel` / `stagger` / `delay` composition DSL
+- ⏳ **Loaders** — 11 spinner styles, animated bars, hierarchical and parallel task runners, countdowns, throughput meters, ETA by least-squares regression
+
+</details>
+
+<details>
+<summary><strong>Prompts and input</strong></summary>
+
+- 🧾 **Prompts** — text with fuzzy autocomplete and history, password with a strength meter, number, confirm, a calendar with calendar-aware arithmetic, an injectable file picker, multi-field forms and wizards that step backwards correctly
+- 🔎 **Fuzzy matching** — Myers bit-parallel Levenshtein for typo tolerance, plus Gotoh affine-gap alignment for ranking, so `cfg` finds `config.json` rather than tying with everything that contains those letters
+- ⌨️ **Input** — key and mouse parsing, lossless stdin chunk tokenizing, keymaps with canonical deduplication
+- 🛡️ **Never takes over your program** — no `process.exit`, I/O injected, and with no TTY each prompt resolves its default instead of hanging
+
+</details>
+
+<details>
+<summary><strong>Applications</strong></summary>
+
+- 🧬 **Reactive TUI** — `createApp` over a component tree; `signal` / `computed` / `effect` discover dependencies by watching reads, so a write redraws exactly what it should
+- 📡 **Event bus and router** — publish/subscribe for what a tree cannot route, and `:param` / `*catch-all` routing ranked by specificity with history and guards
+- 🔧 **Devtools** — `createInspector` shows which nodes re-rendered and which redrew the same thing, which is where a stray `signal.get()` shows up
+- 🎨 **Scoped styles** — a stylesheet with the browser cascade: `id` over class over type over `*`, state variants, and only the properties that should inherit
+- 🧩 **Plugins** — namespaced validated contribution registries, discovery of installed plugin packages, `applyPlugin` with an `remove()` that unwinds it
+
+</details>
+
+<details>
+<summary><strong>Images, codecs and the terminal itself</strong></summary>
+
+- 🖼️ **Images** — `renderImageAuto` picks half-blocks or ASCII by capability; PNG decode across every non-animated form and JPEG baseline decode, both verified against libjpeg, Pillow and pngjs; PNG encode on a from-scratch DEFLATE
+- 🎨 **Sixel and palettes** — a Sixel encoder verified by decoding 400 images, Heckbert median cut in Oklab, perceptual quantization and dithering across 7 kernels
+- 📦 **DEFLATE from scratch** — LZ77 over a hash chain, fixed *and* dynamic Huffman, block boundaries chosen by measurement; at or better than zlib level 6 across the corpus, validated both ways against `node:zlib` on 2,500 inputs
+- 🔲 **QR and barcodes** — all 40 QR versions and 4 ECC levels, Code 128 with automatic code-set switching, EAN-13, on a GF(2⁸) Reed–Solomon layer
+- 🖥️ **Rendering and capabilities** — a virtual screen buffer, column-level damage diffing under a byte-cost model, scroll detection that has the terminal move rows instead of redrawing them, z-index compositing, and one consolidated terminal capability snapshot
+
+</details>
 
 ---
 
@@ -338,68 +446,6 @@ try {
 
 ---
 
-## 🧩 Ecosystem packages
-
-The **ansimax ecosystem** is structured in two tiers — companion packages that extend the core, and independent evolutions that target different platforms.
-
-### `@ansimax/*` — Companion packages
-
-Scoped packages that extend `ansimax` without breaking its zero-dependency promise. Each is published independently but shares ansimax's philosophy and naming.
-
-| Package | Status | Description |
-|---|:-:|---|
-| `ansimax` | ✅ stable | Terminal-rendering core. Zero dependencies. |
-| `@ansimax/image` | 🟡 planned | Image-to-ASCII loader — PNG/JPEG/WebP from file/buffer/URL |
-| `@ansimax/cli` | 🟡 planned | Standalone binary — `npx @ansimax/cli demo`, font browser, image converter |
-| `@ansimax/fonts` | 🟡 planned | 250+ figlet `.flf` fonts pre-bundled, ready to use |
-| `@ansimax/sprites` | 🔴 future | Curated sprite library (animals, UI icons, technical diagrams) |
-| `@ansimax/video` | 🔴 future | Video frame extraction → ASCII playback |
-| `@ansimax/themes-extra` | 🔴 future | Community-contributed themes pack |
-
-**How they connect:**
-
-```
-                ┌─────────────────────────────┐
-                │   ansimax  (zero deps)      │  ← core, you always install
-                │   • colors, ASCII, panels   │
-                │   • types: PixelGrid, etc.  │
-                └────────────┬────────────────┘
-                             │ peer dependency
-        ┌────────────────────┼────────────────────┐
-        ▼                    ▼                    ▼
-  @ansimax/image      @ansimax/cli         @ansimax/fonts
-  (deps: jimp)        (binary)             (data only)
-```
-
-Each companion declares `"ansimax": "^X.Y.Z"` as `peerDependency` — semver-coordinated, never duplicated, never out of sync.
-
-### `ansimax-*` — Independent evolutions
-
-Standalone projects that build **alongside** ansimax for different platforms. Not companions — these are separate identities with their own scope and release cycle.
-
-| Package | Status | Description |
-|---|:-:|---|
-| `ansimax-native` | 🔴 future | **Rust + TS rewrite** of the rendering hot path. Native performance via napi-rs. Same API surface as `ansimax`. |
-| `ansimax-web` | 🔴 future | **Browser rendering** layer. ANSI → HTML/CSS conversion + canvas rendering. For demos, docs sites, web terminals. |
-
-**Sub-ecosystems**: each of these can have their own scoped sub-packages (`@ansimax-native/image`, `@ansimax-web/canvas`, etc.) over time.
-
-### Why two naming conventions?
-
-Industry convention used by many mature ecosystems (Babel, Vue, Webpack, etc.):
-
-- **`@scope/*`** = "same project family, coordinated release, same team"
-- **`name-*`** = "inspired by / works alongside, independent identity"
-
-By using both, ansimax signals:
-- The **core** (`ansimax`) stays small, zero-dep, focused on terminal rendering
-- The **ecosystem** (`@ansimax/*`) grows around it as opt-in extensions
-- **Evolutions** (`ansimax-native`, `ansimax-web`) explore different platforms without compromising the core
-
-> 💡 **Coming soon**: When `@ansimax/image` or similar packages are released, this section will link to them. Want one of these built sooner? [Open an issue](https://github.com/Brashkie/ansimax/issues) to vote.
-
----
-
 ## 🛣️ Roadmap
 
 Ansimax is being built toward a **full terminal rendering platform** — a Node-native answer to what Python developers get from `rich` + `textual` combined, with Node-specific improvements where it matters.
@@ -413,15 +459,15 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **3** | ASCII engine | 15/15 |
 | ✅ | **4** | Terminal UI primitives | 18/18 |
 | ✅ | **5** | Cursor & screen control | 8/8 |
-| ✅ | **6** | Animation engine | 11/11 |
+| ✅ | **6** | Animation engine | 12/12 |
 | ✅ | **7** | Progress ecosystem | 10/10 |
 | ✅ | **8** | Capability detection | 11/11 |
 | ✅ | **9** | Advanced rendering | 13/13 |
 | ✅ | **10** | Terminal charts | 11/11 |
-| ✅ | **11** | Forms & Input | 9/9 |
-| ✅ | **12** | Image & media | 11/11 |
-| 🟡 | **13** | Plugin system | 7/8 |
-| 🟡 | **14** | Reactivity layer (TUI framework) | 6/8 |
+| ✅ | **11** | Forms & Input | 10/10 |
+| ✅ | **12** | Image & media | 12/12 |
+| ✅ | **13** | Plugin system | 8/8 |
+| ✅ | **14** | Reactivity layer (TUI framework) | 8/8 |
 | 🔵 | **15** | AXSS / AXB styling pipeline (ecosystem) | 0/8 |
 
 Each item, with what it covers and the version it shipped in, is in
@@ -430,12 +476,12 @@ Each item, with what it covers and the version it shipped in, is in
 ## 🧪 Testing
 
 ```bash
-npm test              # Run all 4,585 tests
+npm test              # Run all 4,767 tests
 npm run test:watch    # Watch mode
 npm run test:coverage # Coverage report
 ```
 
-Coverage (as of v1.10.4):
+Coverage (as of v1.11.0):
 
 | Metric | Score |
 |---|:-:|
@@ -443,8 +489,8 @@ Coverage (as of v1.10.4):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Total tests** | **4,585** |
-| **Test suites** | 54 |
+| **Total tests** | **4,767** |
+| **Test suites** | 58 |
 | **CI matrix** | Node 18, 20, 22 |
 | **Platforms tested** | Linux, macOS, Windows |
 
@@ -529,48 +575,15 @@ no secret, no expiry. See the comments at the top of `release.yml`.
 
 ---
 
-## 🏗️ Project Structure
+## 🏗️ Architecture
 
-```
-ansimax/
-├── src/
-│   ├── animations/     Typewriter, fade, slide, pulse, wave, glitch, reveal
-│   ├── ascii/          Banners, boxes, figlet fonts
-│   ├── barcode/        Code 128 and EAN-13
-│   ├── buffer/         Virtual screen buffer + z-index layer compositing
-│   ├── charts/         Sparklines, bars, braille lines, and the Phase 10 set
-│   ├── colors/         Color rendering + gradient engine + Oklab
-│   ├── components/     Tables, badges, status, timelines, menus
-│   ├── dag/            Topological sort (Kahn) + cycle diagnostics
-│   ├── deflate/        DEFLATE, zlib, CRC-32 and Adler-32, from scratch
-│   ├── diff/           Line and intra-row damage diffing
-│   ├── ecc/            Reed-Solomon over GF(2^8)
-│   ├── frames/         Sequenced playback + live renderer + morph
-│   ├── fuzzy/          Myers bit-parallel Levenshtein + adaptive prefilter
-│   ├── images/         Sprites, canvas, dithering, PNG, JPEG, protocols
-│   ├── input/          Key/mouse sequence parsing + keymap dispatch
-│   ├── json/           Pretty-printer with cycle handling
-│   ├── loaders/        Spinners, progress, tasks, meters, ETA
-│   ├── logger/         Levelled logger with themed output
-│   ├── markdown/       Terminal markdown + syntax highlighting
-│   ├── panels/         Split layouts
-│   ├── pipeline/       Plugin stages run in dependency order
-│   ├── plugins/        Contribution registries + capability providers + renderers
-│   ├── prompts/        Text, password, number, confirm, date, file, forms
-│   ├── qr/             QR encoder (all 40 versions, 4 ECC levels, 8 masks)
-│   ├── screen/         Cursor and screen control
-│   ├── solver/         Cassowary constraint solver + panel sizing
-│   ├── sixel/          Sixel encoder (the open DEC inline-image format)
-│   ├── themes/         Theme system + 8 built-ins
-│   ├── trees/          Tree builder + algorithms
-│   ├── tui/            Reactive signals + component tree + app loop
-│   ├── tween/          Easings, springs, timelines
-│   ├── utils/          ANSI primitives, width machinery, math toolkit
-│   └── configure.ts    Global config + subscribers
-├── bench/              Zero-dependency benchmark harness + baseline
-├── examples/           24 examples (TS) + 2 (JS — ESM & CJS)
-└── src/__tests__/      54 test suites, 4,585 tests
-```
+32 modules under `src/`, each a folder with its own `index.ts`, re-exported
+from the barrel both as named exports and as a namespace on the default
+export. The layout, and the `@ansimax/*` companion packages planned around it,
+are in **[docs/architecture.md](https://github.com/Brashkie/ansimax/blob/main/docs/architecture.md)**.
+
+For the whole shape at once — modules, algorithms, conventions, roadmap state —
+see **[llms.txt](llms.txt)**, which is written to be read in one pass.
 
 ---
 
@@ -580,166 +593,196 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.10.4 — Scrolling, axes, and a correctness fix that stopped costing anything
+### v1.11.0 — Phases 13 and 14 closed, springs solved instead of stepped
 
-- 🖥️ **Phase 9: let the terminal do the scrolling** — a damage-tracked redraw
-  emits the rows that changed, which is right for a dashboard and wrong for a
-  log: scroll a 40-row list by one line and *every* row differs, so the diff
-  rewrites all forty while thirty-nine are already on screen one row up.
-  `renderFrame(prev, next, { scroll: true })` recognizes that and has the
-  terminal move them — **228,922 → 19,800 bytes over 200 frames of an 80x40
-  log, 11.6x fewer**. Recognition is a vote: every row of `next` that also
-  occurs in `prev` nominates the shift that would carry it there, and rows too
-  common to be evidence abstain. The decision is a byte count, not an
-  argument — both renderings are priced and the shorter one is returned, so a
-  frame that did not scroll is never made larger. Verified by replaying the
-  emitted bytes through a VT that models `DECSTBM` and `SU`/`SD`: 4,320 frame
-  transitions, with and without CJK and emoji, every screen equal to the frame
-  asked for
+> The full entry, with every measurement, is in
+> **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**.
+
+<details open>
+<summary><strong>🌊 The spring was running 22% fast — and nobody could have seen it</strong></summary>
+
+A spring is one differential equation, and this library used to integrate it
+at a fixed 1/240 s step, advanced by however many steps fit each frame. The
+frame interval never divides the timestep, so the accumulator always over-ran —
+by a different amount at each frame rate:
+
+```
+fps   frame   steps   simulated   real    speed
+30     33ms       8     33.33ms   33ms   1.010x
+60     17ms       5     20.83ms   17ms   1.225x   ← the default
+120     8ms       2      8.33ms    8ms   1.042x
+```
+
+The error was not monotone in the frame rate, so no amount of tuning the
+config would have found it. `springAt` is the closed form instead — three
+regimes by damping ratio, each exact — checked against RK4 integration of the
+same equation at `dt = 1e-5` and agreeing to **2.8e-13 relative**.
 
 ```js
-import { renderFrame } from 'ansimax';
+import { springAt, springDuration, createSpring, springTerms } from 'ansimax';
 
-const prev = Array.from({ length: 6 }, (_, i) => `line ${i} — something different ${i * 31}`);
-const next = prev.slice(1).concat(['line 6 — something different 186']);
+const motion = { from: 0, to: 100, config: { stiffness: 170, damping: 26 } };
 
-renderFrame(prev, next).length;                   // 97 bytes — six rows rewritten
-renderFrame(prev, next, { scroll: true }).length; // 51 bytes — one row and a scroll
-// \x1b[1;6r\x1b[1S\x1b[r … the band, the slide, the margins back
+springAt(0.1, motion).position;   // 37.513   — the exact state at 100 ms
+springDuration(motion);           // 1278     — known before it starts
+springTerms(motion.config);       // { regime: 'under', zeta: 0.9971, ... }
+
+// A value chasing a target that keeps moving, in one continuous curve
+const offset = createSpring({ from: 0, to: 0, config: { stiffness: 210, damping: 20 } });
+offset.target(40, 0);
+offset.value(120);                // 25.3675  — velocity carried across a retarget
 ```
 
-- ⚡ **Phase 9: the v1.10.3 width fix now costs less than nothing** — v1.10.3
-  fixed a real bug (a run after a wide glyph landed a column out) and the fix
-  measured display width, which cost 1.75x. It does not have to: in a row of
-  plain ASCII no glyph is two columns wide and none is zero, so an index
-  already *is* a column — and that is the common case, not a rare one. Both
-  `diffRow` and `renderFrame` now test for it in one pass. **18.9 µs against
-  51.1 µs in v1.10.3, and 29.1 µs in the v1.10.2 that was wrong** — faster
-  than the broken version, and byte-identical to v1.10.3 over 90,000 random
-  rows and 48,000 frames
-- 🧮 **Phase 9: the greedy run merge was already optimal** — brute force over
-  all 2ⁿ merge choices on 24,000 random rows in four cost models found not one
-  case where the greedy answer cost a byte more than the best one, so the code
-  did not change. The cost model moved into one shared function, which is what
-  keeps the fast and measured paths from disagreeing, and the proof is recorded
-  beside it
-- 📊 **Phase 10: an axis, and the algorithm that chooses its numbers** — every
-  chart drew its data and left the reader to guess the scale. The interesting
-  half of closing that is choosing the numbers: "round numbers near the data"
-  is four rules in competition, because `0 25 50 75 100` is simpler than
-  `0 20 40 60 80 100` and worse if the data stops at 82. `axisTicks` is
-  **Talbot, Lin & Hanrahan's extended Wilkinson algorithm** (2010) — the
-  labelling R's `pretty`, ggplot and d3 all reach for. Each candidate is scored
-  `w·(simplicity, coverage, density, legibility)`; the candidate space is
-  infinite, so the search is ordered so each component's maximum is known
-  before descending and a branch that cannot win is cut. 2.7 µs, and validated
-  against an exhaustive walk of the whole candidate box in all three modes
+A frame that arrives 3 ms late is now drawn 3 ms along the real curve instead
+of two extra ticks along an approximate one. That is the difference between a
+stutter and a lurch.
+
+</details>
+
+<details>
+<summary><strong>🔎 Ranking that can see an abbreviation</strong></summary>
+
+`cfg` is edit distance 0 from `config.json`, from `.eslintrc.cfg` **and** from
+`scaffolding.ts`, so the order was whatever the array happened to be. What
+separates them is where the letters land — consecutively, at a word start,
+after a separator, at a camelCase hump — which is an alignment problem, solved
+by Gotoh's affine-gap dynamic program.
 
 ```js
-import { axisTicks, lineChart } from 'ansimax';
+import { fuzzySearch, alignScore, alignPositions } from 'ansimax';
 
-axisTicks(0, 82).ticks;                            // [ 0, 20, 40, 60, 80 ]
-axisTicks(0, 82, { bounds: 'contain' }).ticks;     // [ 0, 30, 60, 90 ]
-axisTicks(1000, 9412, { bounds: 'inside' }).ticks; // [ 1000, 3000, 5000, 7000, 9000 ]
+const files = ['scaffolding.ts', '.eslintrc.cfg', 'config.json', 'src/configure.ts'];
 
-const data = Array.from({ length: 30 }, (_, i) => 50 + 40 * Math.sin(i / 4));
-console.log(lineChart(data, { width: 30, height: 6, axis: true }));
+fuzzySearch('cfg', files).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'scaffolding.ts', 'src/configure.ts']
+
+fuzzySearch('cfg', files, { rank: true }).map((r) => r.value);
+// ['.eslintrc.cfg', 'config.json', 'src/configure.ts', 'scaffolding.ts']
+
+alignScore('cfg', 'config.json').score;      // 51
+alignScore('cfg', 'scaffolding.ts').score;   // 39
+alignPositions('cfg', 'config.json');        // [0, 3, 5]  — for highlighting
 ```
 
-```
-   │⠀⠀⠀⢀⠤⠒⠉⠉⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠
-80 ┤⠀⢀⠔⠁⠀⠀⠀⠀⠀⠈⠢⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠊⠀
-60 ┤⡠⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀
-40 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢢⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠀⠀⠀⠀
-20 ┤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠢⡀⠀⠀⠀⠀⠀⠀⡔⠁⠀⠀⠀⠀⠀
-   │⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠢⢄⣀⣀⠔⠊⠀⠀⠀⠀⠀⠀⠀
-   └──────────────────────────────
-```
+Filtering is unchanged: a candidate is kept on edit distance, so typo
+tolerance is not traded for this. Validated against exhaustive enumeration of
+every possible landing — **4,010 cases, every score exact and every position
+optimal** — which found a consecutive bonus that never fired and a traceback
+that returned a valid alignment instead of the best one.
 
-  `withAxes` frames any plot body, with an x rule and optional gridlines that
-  fill only blank cells — a space, or the empty Braille cell above — so they
-  pass *behind* the data, stepping over escape sequences so a coloured chart
-  keeps its colours. `axis: true` is wired into `lineChart`, `areaChart` and
-  `scatterPlot`, which already know the bounds they drew to
+</details>
 
-- 📡 **Phase 14: the event bus** — keys and mouse reports bubble through the
-  tree, which is right for input because input has a place it came from, and
-  wrong for everything else: a status bar that wants to know when a save
-  finished is not an ancestor of the thing that saved. `createEventBus`
-  dispatches **from a snapshot**, so a handler that unsubscribes during an
-  `emit` does not make the loop skip the next one; **isolates a throwing
-  handler**, so one broken listener does not cost another its event; and
-  **bounds recursion**, so two handlers emitting each other's event name the
-  chain instead of overflowing the stack. Plus `once`, `any` and `waitFor` —
-  the bridge to `await`, with an `AbortSignal`, a timeout and a filter. 0.06 µs
-  an emit
+<details>
+<summary><strong>🔧 Devtools: which nodes redrew for nothing</strong></summary>
+
+"A write redraws exactly what it should" is a claim about something invisible.
+`createInspector` compares successive layouts and counts, per node, renders
+against *changes* — the gap between them is the waste.
 
 ```js
-import { createEventBus } from 'ansimax';
+import { createInspector, layoutTree, signal } from 'ansimax';
 
-const bus = createEventBus();
-const off = bus.on('saved', ({ file }) => console.log('wrote', file));
+const count = signal(0);
+const root = {
+  layout: 'rows',
+  children: [
+    { id: 'header', view: () => 'Dashboard' },
+    { id: 'counter', view: () => `count: ${count.get()}` },
+  ],
+};
 
-bus.emit('saved', { file: 'notes.md' });   // → wrote notes.md ; returns 1
-off();
-bus.emit('saved', { file: 'notes.md' });   // → returns 0
+const devtools = createInspector();
+devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
+count.set(1);
+const report = devtools.record(layoutTree(root, { width: 40, height: 10 }, null));
 
-setTimeout(() => bus.emit('ready', 7), 10);
-await bus.waitFor('ready');                // 7
+report.changedNodes.map((n) => n.path);   // ['counter']
+report.wasted.map((n) => n.path);         // ['root', 'header']
+console.log(devtools.render());
 ```
 
-- 🧭 **Phase 14: the router** — a current match, a history stack and guards,
-  with the current route as a **signal**, so a view that reads it is subscribed
-  and navigating redraws only what renders the route. Routes are ranked by
-  **specificity rather than declaration order**, so `/users/new` beats
-  `/users/:id` whichever came first — order-dependent matching lets a route be
-  shadowed by one above it, and the symptom is a screen that never appears. A
-  guard may refuse or redirect, and a `back()` is a navigation like any other,
-  so an unsaved form can refuse it. 0.45 µs a resolve
+```
+frame 2 · 3 nodes · 1 changed · 2 redrew the same
+  root  0/2
+    header  0/2
+●   counter  1/2
+```
+
+It observes rather than instruments: no hooks into `signal`, nothing that
+changes what it measures. "Changed" means the node's own text changed, not its
+size — `count: 0` and `count: 1` are the same width, and a size-only check
+would have missed every digit.
+
+</details>
+
+<details>
+<summary><strong>🎨 Scoped styles with the browser cascade</strong></summary>
 
 ```js
-import { createRouter } from 'ansimax';
+import { createStyleSheet } from 'ansimax';
 
-const router = createRouter([
-  { path: '/', name: 'home' },
-  { path: '/users/:id', name: 'user' },
-  { path: '/users/new', name: 'new-user' },
-]);
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },       // every node
+  heading: { bold: true },          // a type
+  '.muted': { dim: true },          // a class
+  '#total': { color: '#a6e3a1' },   // one node
+  'row:focus': { inverse: true },   // a state
+});
 
-router.current.get().route.name;     // 'home'
-router.push('/users/new');
-router.current.get().route.name;     // 'new-user'  — not 'user'
+sheet.resolve({ type: 'heading' });
+// { color: '#cdd6f4', bold: true }
 
-router.push('/users/42?tab=logs');
-router.current.get().params;         // { id: '42' }
-router.current.get().query;          // { tab: 'logs' }
+sheet.resolve({ type: 'heading', id: 'total', classes: ['muted'] });
+// { color: '#a6e3a1', bold: true, dim: true }   — the id wins the colour
 
-router.back();
-router.current.get().pathname;       // '/users/new'
+sheet.explain({ type: 'heading', id: 'total' });
+// ['*', 'heading', '#total']   — for when the cascade surprises you
 ```
 
-- 🐛 **Fixed: the extended Wilkinson search scored a labelling that passes
-  through zero as one that does not** — the zero bonus is a quarter of the whole
-  score and it was decided with a floating-point modulo, so `-0.25 % 0.05` came
-  out as `-0.049999999999999996`. Found by checking the pruned search against
-  an exhaustive walk of the same candidate box
-- 🐛 **Fixed: axis labels rounded to the step's precision** — a skip of `j`
-  lets a sequence start at `step / j`, so a first label of `-0.825` needs three
-  decimals and got one: duplicate labels with uneven gaps. And the precision
-  test used an absolute tolerance, so a step of `5e-10` looked like an integer
-  at *no* decimal places and every label on a 1e-9 span printed the same number
-- 🐛 **Fixed: a router's default initial path was the first route *as ranked***
-  — and ranking puts the narrowest pattern first, so a router declared with
-  `/` at the top started on `/users/new`
-- 🧹 **Cleanup** — two unreachable guards removed from `scrollPlan` rather than
-  covered, with the comment now saying why instead of the code pretending
-  otherwise; a tick landing a row past the end of a plot clamped to the nearest
-  row rather than dropped; `withAxes` walking its ticks top-down, since
-  ascending-with-first-wins put the lowest label on the top row of a one-row
-  chart; an x rule that was a column short of the plot above it; and
-  `isAsciiText` shared from `utils/helpers` rather than written twice
+`id` over class over type over `*`, ties to the rule declared last. `color`,
+`bg` and `dim` inherit; `bold`, `italic` and `underline` do not, because a bold
+panel should not make every label inside it bold.
 
-4,585 tests green across 54 suites, 100% of statements, functions and lines,
+</details>
+
+<details>
+<summary><strong>🧩 Plugin discovery, and ⚡ a 2x faster compressor</strong></summary>
+
+`discoverPlugins` finds installed packages that declare themselves, reads what
+they contribute, and says which are unusable and why. **Discovery reads; it
+does not execute** — `loadPlugin` is a separate, deliberate call, because a
+function that scanned `node_modules` and ran what it found would be a
+supply-chain hazard dressed as a convenience. The filesystem is injected, so it
+works over anything that can list names and return text.
+
+The compressor's bottleneck turned out not to be where the notes said. A
+profile put LZ77 at 11% and the block planner at 13%, while `bytes.push` and
+the final `new Uint8Array(array)` conversion came to about **29% with the
+collector included**. The sink is a growable typed array now, and Huffman codes
+are stored bit-reversed so a nine-bit code is one call instead of nine:
+
+```
+deflate/scanlines-48k   1321 → 744 µs   1.78x
+deflate/text-18k         550 → 255 µs   2.16x
+deflate/level-9         1561 → 685 µs   2.28x
+```
+
+**Byte-identical over 6,419 streams** against the published 1.10.4, every one
+accepted by `node:zlib`.
+
+</details>
+
+<details>
+<summary><strong>📄 Context for a reader that is not a person</strong></summary>
+
+A new **[`llms.txt`](llms.txt)** at the repository root: what the library is,
+how it is arranged, what it believes, the algorithms it is built on, and where
+to look — the whole shape at once, for an AI reading the repository rather than
+a person scrolling a page.
+
+</details>
+
+4,767 tests across 58 suites, 100% of statements, functions and lines,
 `biome ci` at zero warnings.
 
 ## 🤝 Contributing

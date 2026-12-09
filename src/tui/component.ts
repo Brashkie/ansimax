@@ -103,6 +103,18 @@ export interface LaidOutNode {
   children: LaidOutNode[];
   /** Depth from the root, 0 for the root itself. */
   depth: number;
+  /**
+   * What this node's own view drew, excluding everything its children drew.
+   *
+   * Already computed during the layout, and recorded because the alternative
+   * is calling `view` a second time to find out — which doubles every side
+   * effect in it. {@link createInspector} compares these between frames, and
+   * that is the only way to tell a node that re-rendered because its content
+   * changed from one that re-rendered for nothing.
+   *
+   * @since 1.11.0
+   */
+  own: string[];
 }
 
 /** The result of laying out a tree. */
@@ -167,6 +179,7 @@ export const layoutTree = (
       parent,
       children: [],
       depth,
+      own,
     };
     nodes.push(node);
     if (spec.focusable === true) focusable.push(node);

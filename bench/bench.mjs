@@ -109,6 +109,15 @@ const axisBody = lib.lineChart(
   { width: 80, height: 20 },
 ).split('\n');
 
+// v1.11.0 — the closed-form spring, sampled the way a renderer samples it.
+const springMotion = { from: 0, to: 100, config: { stiffness: 170, damping: 26 } };
+const springTimes = vary((i) => (i % 120) / 60);
+
+// v1.11.0 — alignment ranking over a realistic candidate pool.
+const alignPool = [];
+for (let i = 0; i < 20000; i++) alignPool.push(`src/modules/handler-${i.toString(36)}.ts`);
+const alignQueries = vary((i) => ['cfg', 'hdlr', 'srcts', 'mod'][i % 4]);
+
 // v1.10.4 — the event bus and the router.
 const benchBus = lib.createEventBus();
 for (let i = 0; i < 4; i++) benchBus.on('tick', () => undefined);
@@ -301,6 +310,21 @@ const cases = [
   ['passwordStrength/6-32-chars', (p) => lib.passwordStrength(p).bits, passwords, 50_000],
   ['formatISODate', (d) => lib.formatISODate(d).length, promptDates, 200_000],
   ['formatTime', (d) => lib.formatTime(d).length, promptDates, 200_000],
+
+  // Phase 6 — the spring (v1.11.0). Sampled per frame, so the number that
+  // matters is the per-sample cost, not the whole animation's.
+  ['spring/sample', (t) => lib.springAt(t, springMotion).position, springTimes, 200_000],
+  ['spring/duration', () => lib.springDuration(springMotion), scalars, 20_000],
+
+  // Phase 11 — ranking by alignment (v1.11.0). The dynamic program runs per
+  // candidate that survived the edit-distance filter, so this is the cost of
+  // ordering a result set rather than of finding it.
+  ['align/score', (q) => lib.alignScore(q, 'src/modules/handler-3f9.ts').score,
+    alignQueries, 100_000],
+  ['fuzzySearch/20k-ranked',
+    (q) => lib.fuzzySearch(q, alignPool, { limit: 10, rank: true }).length, alignQueries, 20],
+  ['fuzzySearch/20k-unranked',
+    (q) => lib.fuzzySearch(q, alignPool, { limit: 10 }).length, alignQueries, 20],
 
   // Phase 14 — the event bus and the router (v1.10.4). Both sit on paths an
   // application crosses many times per frame.

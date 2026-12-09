@@ -13,6 +13,11 @@ import { clamp, lerp } from '../utils/helpers.js';
 import { catmullRom } from '../utils/math.js';
 import { sleep } from '../utils/ansi.js';
 import { resolveEasingByName } from '../utils/easing.js';
+import { springAt } from './spring.js';
+import {
+  springAt as _springAt, springDuration as _springDuration,
+  springTerms as _springTerms, createSpring as _createSpring,
+} from './spring.js';
 import type {
   Tweenable, TweenOptions, SpringOptions, AnimationStep, KeyframesOptions,
 } from './types.js';
@@ -21,6 +26,11 @@ export type {
   Tweenable, TweenOptions, TweenOnUpdate,
   SpringConfig, SpringOptions, AnimationStep, KeyframesOptions,
 } from './types.js';
+
+// v1.11.0 — the damped oscillator solved in closed form, which is what makes
+// `spring()` below frame-rate independent and `createSpring` retargetable.
+export { springAt, springDuration, springTerms, createSpring } from './spring.js';
+export type { Spring, SpringMotion, SpringStart, SpringTerms } from './spring.js';
 
 // ─────────────────────────────────────────────
 //  Shape-aware interpolation
@@ -359,53 +369,41 @@ export const spring = async (opts: SpringOptions): Promise<void> => {
     return;
   }
 
-  const stiffness = config.stiffness ?? 170;
-  const damping = config.damping ?? 26;
-  const mass = Math.max(0.0001, config.mass ?? 1);
-  const restThreshold = config.restThreshold ?? 0.001;
-
-  let position = from;
-  let vel = velocity;
-
+  const motion = { from, to, velocity, config };
   const frameMs = Math.max(1, Math.round(1000 / clamp(fps, 1, 240)));
-  // Fixed physics timestep (seconds) — decoupled from frame rate for a
-  // stable simulation. We advance the sim by however many steps fit each
-  // real frame.
-  const dt = 1 / 240;
   const start = Date.now();
 
   onStart?.();
-  onUpdate(position, vel);
+  onUpdate(from, velocity);
 
   for (;;) {
     if (signal?.aborted) return; // aborted → no onComplete
 
-    // Advance the simulation by one frame's worth of fixed steps.
-    for (let acc = 0; acc < frameMs / 1000; acc += dt) {
-      // Hooke's law + damping: F = -k·x - c·v, a = F / m
-      const springForce = -stiffness * (position - to);
-      const dampingForce = -damping * vel;
-      const accel = (springForce + dampingForce) / mass;
-      vel += accel * dt;
-      position += vel * dt;
-    }
+    await sleep(frameMs, { signal });
+    if (signal?.aborted) return;
 
-    const settled = Math.abs(position - to) < restThreshold && Math.abs(vel) < restThreshold;
-    if (settled) {
-      onUpdate(to, 0); // snap exactly to target
+    // Sampled against the wall clock rather than advanced by a step count.
+    // The difference shows up the moment a frame is late: the old loop ran
+    // extra fixed steps to catch up, so a stutter became a lurch, while this
+    // reads the exact curve at the time the frame actually happened. It is
+    // also why the values no longer depend on `fps` at all — a 30 fps spring
+    // and a 120 fps spring trace the same motion, sampled differently.
+    const elapsed = Date.now() - start;
+    const next = springAt(elapsed / 1000, motion);
+
+    if (next.settled) {
+      onUpdate(to, 0);
       onComplete?.();
       return;
     }
 
-    onUpdate(position, vel);
+    onUpdate(next.position, next.velocity);
 
-    if (Date.now() - start > maxDuration) {
+    if (elapsed > maxDuration) {
       onUpdate(to, 0); // safety: force-settle a mis-tuned spring
       onComplete?.();
       return;
     }
-
-    await sleep(frameMs, { signal });
   }
 };
 
@@ -547,6 +545,11 @@ export const keyframeStep = <T extends Tweenable>(
 export const tweenEngine = {
   tween,
   spring,
+  // v1.11.0 — the closed form behind `spring`, usable on its own.
+  springAt: _springAt,
+  springDuration: _springDuration,
+  springTerms: _springTerms,
+  createSpring: _createSpring,
   keyframes,
   interpolate,
   interpolateSpline,
