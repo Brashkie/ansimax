@@ -187,3 +187,5 @@ docs-site/.cache/
 *.zip
 
 COMMIT_MSG.txt
+
+llms.txt
