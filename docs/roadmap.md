@@ -11,6 +11,8 @@ Ansimax is being built toward a **full terminal rendering platform** — a Node-
 
 The roadmap intentionally targets — and aims to surpass — gaps that even mature Python TUI libraries haven't fully solved: live-diff renderers, animated gradients, terminal image protocols, and a true reactive layer.
 
+It is worth naming where the comparison currently cuts the other way, because that is what Phase 15 is for. Textual's widget gallery — a sortable `DataTable` with virtual scroll, a multi-line editor with selection, tabs, modals, a command palette — is ahead of anything here, as is its mouse fidelity (hover, drag, double click) and its ability to serve the same app to a browser. Phases 1 to 14 built the engine those need; Phase 15 is the furniture.
+
 ### ✅ Phase 1 — Core foundation
 - [x] Styling engine — ANSI 16 / 256 / truecolor with adaptive fallback
 - [x] Hex + RGB helpers with clamping and validation
@@ -223,17 +225,59 @@ router followed in v1.10.4, and the last two in v1.11.0.
 - [x] **Event bus** (component communication) — `createEventBus`: typed publish/subscribe for the messages a tree cannot route, since a status bar that wants to know when a save finished is not an ancestor of the thing that saved. Dispatch works from a snapshot, so a handler that unsubscribes mid-`emit` does not make the loop skip the next one; a throwing handler is isolated and its failure reported rather than swallowed; recursion is bounded and the bound names the chain. `once`, `any`, and `waitFor` with an `AbortSignal`, a timeout and a filter (v1.10.4)
 - [x] **Routing** (multi-screen apps with history) — `createRouter`: `:param` and `*catch-all` patterns ranked by **specificity rather than declaration order**, so `/users/new` cannot be shadowed by `/users/:id`; query parsing, named routes with `href`, a history that drops its forward entries when you navigate from the middle, and guards that may refuse or redirect — including refusing a `back()`, which is what an unsaved form needs. The current route is a signal, so navigating redraws the components that render it and nothing else (v1.10.4)
 - [x] **DevTools integration** (inspect component tree, mark changed nodes) — `createInspector` makes the reactive layer's promise checkable. It keeps, per node, what the node drew and how often that changed, so a node whose render count climbs while its change count does not is re-rendering for nothing — which is almost always one `signal.get()` in the wrong place. It observes rather than instruments: no hooks into `signal`, no proxy around the views, nothing that changes what it measures. "Changed" means the node's own *lines* changed rather than its rectangle, which needed `layoutTree` to record what each view returned — `count: 0` and `count: 1` are the same width, and a size-only check would have missed every digit (v1.11.0)
-- [x] **CSS-in-TS styling** (scoped styles per component) — `createStyleSheet` with the browser's own cascade: `#id` over `.class` over `type` over `*`, a state qualifier adding to whichever it attaches to, and a tie going to the rule declared last. `color`, `bg` and `dim` inherit; `bold`, `italic` and `underline` do not, because a bold panel should not make every label inside it bold. `resolve` hands back one flattened object so a view asks what it looks like and gets an answer; `explain` lists the selectors that matched, for when a cascade is not doing what it appears to. Deliberately the same vocabulary as Phase 15's AXSS design, so this is the layer that will consume it (v1.11.0)
+- [x] **CSS-in-TS styling** (scoped styles per component) — `createStyleSheet` with the browser's own cascade: `#id` over `.class` over `type` over `*`, a state qualifier adding to whichever it attaches to, and a tie going to the rule declared last. `color`, `bg` and `dim` inherit; `bold`, `italic` and `underline` do not, because a bold panel should not make every label inside it bold. `resolve` hands back one flattened object so a view asks what it looks like and gets an answer; `explain` lists the selectors that matched, for when a cascade is not doing what it appears to. Deliberately the same vocabulary as Phase 16's AXSS design, so this is the layer that will consume it (v1.11.0)
 
 - [x] **The cascade stopped being a list** — `resolve` tested every rule against every node, so a node paid for rules naming types it is not and ids it does not have, and the cost grew with the sheet. Rules are indexed by their most selective part the way a browser does it: a rule naming `#total` can only match the node with that id, so a node with another id never looks at it, and what is left universal is short. Each rule's properties are flattened at compile time too, which removes an `Object.entries` allocation per rule per node. The curve went flat rather than shifting — 2.63x at 12 rules, 23.58x at 804 — and `explain` reports the same selectors in the same order (v1.11.2)
 
-### 🔵 Phase 15 — AXSS / AXB styling pipeline (ecosystem)
+### 🔴 Phase 15 — Interaction & widget library
+
+Phases 1 to 14 built the engine: a component tree, signals, constraint
+layout, hit testing, windowing over long lists, a cascade. What is missing is
+the furniture that sits on it, and the input fidelity a widget needs to feel
+finished. This is the phase where ansimax stops being a rendering library you
+can build an app with and becomes one you can build an app *in*.
+
+The order matters, because the first three items unlock the rest. A table
+nobody can drag, hover or select from is a picture of a table.
+
+- [ ] **Full mouse reporting** — `?1002h` (button-event tracking, so a drag is reported) and `?1003h` (any-event tracking, so hover is), opt-in per mode because any-event floods a slow link. Today `createApp({ mouse: true })` enables `?1000h` + SGR, which reports press, release and wheel but no motion
+- [ ] **Gesture semantics over raw reports** — double click as two presses on the same cell inside a window, drag as press-move-release with pointer capture on the originating node so leaving its rect does not end the gesture, hover enter/leave as a diff of `nodeAt` between reports
+- [ ] **A selection model in the buffer** — a region of cells as a first-class thing, so it can be drawn by inversion, participate in damage tracking, survive a reflow, and be read back as text. Copy needs OSC 52 for the clipboard, with the fallback of saying plainly when the terminal refuses it
+- [ ] **A stateful scrollable container** — the primitive `DataTable` and `TextArea` both need: focus, an internal cursor, two-axis scrolling, key navigation, and a defined answer for what happens when the content changes underneath. `viewport` already supplies the windowing arithmetic; this is the state around it
+- [ ] **`DataTable`** — sortable columns, virtual scroll over the viewport primitive, row and cell selection, column resize by drag
+- [ ] **`TextArea`** — multi-line editing with a cursor, selection, word motions, and undo; the editing half of `prompts` lifted into a component
+- [ ] **`Tabs` and `Modal`** — both are mostly already possible: the router switches panes and `compositeLayers` gives z-order. What is missing is focus trapping, a defined escape path, and the layering being declarative rather than assembled by hand
+- [ ] **Command palette** — fuzzy search over registered commands, which is `fuzzySearch({ rank: true })` plus a component; the matching half shipped in 1.11.0
+- [ ] **A widget contract** — what every widget agrees to: how it takes focus, which keys it claims, how it reports a change, how a stylesheet addresses it. Written before the gallery grows, not after, because retrofitting one is how a widget set becomes inconsistent
+
+> **On the web target.** `textual serve` runs the same app in a browser, and
+> ansimax can get there: an app is already a pure function from state to
+> frame, and `renderFrame` emits ANSI with damage tracking, which is exactly
+> what a browser-side emulator consumes. The obstacle is not architectural,
+> it is the zero-dependency rule — the obvious route is xterm.js. So this
+> belongs in an ecosystem package (`ansimax-web`) that may either take that
+> dependency or render to canvas directly, and not in the core.
+
+---
+
+### 🔵 Phase 16 — AXSS / AXB styling pipeline (separate project)
 
 A dedicated stylesheet language for terminal UIs (**AXSS** — *Ansi eXtended
 Style Sheets*) that compiles to a portable binary format (**AXB** — *Ansi
 Binary*) consumed by `ansimax-native`. The design is **frozen**;
 implementation waits on `ansimax-native` (there is no engine to consume AXB
 yet, so this is deliberately not rushed).
+
+**This is a separate project, not a release of this package.** AXB is a
+compiled binary artifact — compact, compressed and not meant to be read by a
+person — and the compiler that emits it has no reason to be TypeScript. The
+implementation language is open: assembly, C, OCaml and Zig are all on the
+table, and the choice will be made when there is an engine to measure it
+against rather than now. What belongs *here* is the specification: the
+format, the ID tables and the guarantees, so that whatever writes AXB and
+whatever reads it agree without sharing a line of code. That is also why the
+phase is listed last — nothing in the npm package blocks on it, and it does
+not block on anything in the npm package either.
 
 - [ ] **AXSS language** — high-level terminal stylesheets (`Button { color: yellow; padding: 1 2; }`) with type / id / multi-class / state selectors
 - [ ] **AXB binary format** — portable, versioned, little-endian bytecode; magic + format version + minimum engine version + CRC; extensible sections

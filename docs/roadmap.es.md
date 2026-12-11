@@ -11,6 +11,8 @@ Ansimax se está construyendo hacia una **plataforma completa de renderizado de 
 
 El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera librerías TUI maduras de Python han resuelto completamente: renderers live-diff, gradientes animados, protocolos de imágenes en terminal, y una verdadera capa reactiva.
 
+Vale nombrar dónde la comparación corta para el otro lado, porque eso es para lo que existe la Fase 15. La galería de widgets de Textual —un `DataTable` ordenable con scroll virtual, un editor multilínea con selección, pestañas, modales, una paleta de comandos— está por delante de cualquier cosa de acá, igual que su fidelidad de ratón (hover, arrastre, doble clic) y su capacidad de servir la misma app a un navegador. Las fases 1 a 14 construyeron el motor que todo eso necesita; la Fase 15 son los muebles.
+
 ### ✅ Fase 1 — Fundamento core
 - [x] Motor de estilos — ANSI 16 / 256 / truecolor con fallback adaptativo
 - [x] Helpers Hex + RGB con clamping y validación
@@ -223,17 +225,62 @@ cayó. El bus y el router siguieron en v1.10.4, y los dos últimos en v1.11.0.
 - [x] **Event bus** (comunicación entre componentes) — `createEventBus`: publish/subscribe tipado para los mensajes que un árbol no puede rutear, ya que una barra de estado que quiere saber cuándo terminó un guardado no es ancestro de lo que guardó. El despacho trabaja desde un snapshot, así que un handler que se desuscribe en medio de un `emit` no hace que el loop se saltee al siguiente; un handler que lanza queda aislado y su falla se reporta en vez de tragarse; la recursión está acotada y la cota nombra la cadena. `once`, `any` y `waitFor` con `AbortSignal`, timeout y filtro (v1.10.4)
 - [x] **Routing** (apps multi-pantalla con historial) — `createRouter`: patrones `:param` y `*catch-all` ordenados por **especificidad y no por orden de declaración**, así que `/users/new` no puede quedar tapada por `/users/:id`; parseo de query, rutas con nombre vía `href`, un historial que descarta sus entradas hacia adelante cuando navegás desde el medio, y guards que pueden rechazar o redirigir — incluido rechazar un `back()`, que es lo que necesita un formulario sin guardar. La ruta actual es una señal, así que navegar redibuja los componentes que la renderizan y nada más (v1.10.4)
 - [x] **Integración con DevTools** (inspeccionar el árbol, marcar nodos cambiados) — `createInspector` hace comprobable la promesa de la capa reactiva. Guarda, por nodo, qué dibujó y cuántas veces eso cambió, así que un nodo cuyo contador de renders sube mientras el de cambios no, está re-renderizando para nada — que casi siempre es un `signal.get()` en el lugar equivocado. Observa en vez de instrumentar: sin hooks en `signal`, sin proxy alrededor de las vistas, nada que cambie lo que mide. "Cambió" significa que cambiaron las *líneas propias* del nodo y no su rectángulo, lo que requirió que `layoutTree` registre lo que devolvió cada vista — `count: 0` y `count: 1` miden lo mismo, y un chequeo solo de tamaño se habría perdido cada dígito (v1.11.0)
-- [x] **Estilos CSS-in-TS** (estilos con scope por componente) — `createStyleSheet` con la cascada propia del navegador: `#id` sobre `.clase` sobre `tipo` sobre `*`, un calificador de estado sumando a aquello a lo que se pega, y un empate yendo a la regla declarada última. `color`, `bg` y `dim` heredan; `bold`, `italic` y `underline` no, porque un panel en negrita no debería poner en negrita cada etiqueta adentro. `resolve` devuelve un objeto plano, así que una vista pregunta cómo se ve y recibe una respuesta; `explain` lista los selectores que matchearon, para cuando una cascada no hace lo que parece. Deliberadamente el mismo vocabulario que el diseño de AXSS en la Fase 15, así que esta es la capa que lo va a consumir (v1.11.0)
+- [x] **Estilos CSS-in-TS** (estilos con scope por componente) — `createStyleSheet` con la cascada propia del navegador: `#id` sobre `.clase` sobre `tipo` sobre `*`, un calificador de estado sumando a aquello a lo que se pega, y un empate yendo a la regla declarada última. `color`, `bg` y `dim` heredan; `bold`, `italic` y `underline` no, porque un panel en negrita no debería poner en negrita cada etiqueta adentro. `resolve` devuelve un objeto plano, así que una vista pregunta cómo se ve y recibe una respuesta; `explain` lista los selectores que matchearon, para cuando una cascada no hace lo que parece. Deliberadamente el mismo vocabulario que el diseño de AXSS en la Fase 16, así que esta es la capa que lo va a consumir (v1.11.0)
 
 - [x] **La cascada dejó de ser una lista** — `resolve` probaba cada regla contra cada nodo, así que un nodo pagaba por reglas que nombran tipos que no es e ids que no tiene, y el costo crecía con la hoja. Las reglas se indexan por su parte más selectiva como lo hace un navegador: una regla que nombra `#total` sólo puede matchear al nodo con ese id, así que un nodo con otro id nunca la mira, y lo que queda universal es corto. Las propiedades de cada regla además se aplanan en compilación, lo que quita una asignación de `Object.entries` por regla y por nodo. La curva se aplanó en vez de desplazarse — 2,63x con 12 reglas, 23,58x con 804 — y `explain` reporta los mismos selectores en el mismo orden (v1.11.2)
 
-### 🔵 Fase 15 — Pipeline de estilos AXSS / AXB (ecosistema)
+### 🔴 Fase 15 — Interacción y librería de widgets
+
+Las fases 1 a 14 construyeron el motor: árbol de componentes, señales, layout
+por restricciones, hit-testing, ventanas sobre listas largas, una cascada. Lo
+que falta son los muebles que van encima, y la fidelidad de entrada que un
+widget necesita para sentirse terminado. Esta es la fase donde ansimax deja
+de ser una librería de renderizado con la que podés construir una app y pasa
+a ser una en la que la construís.
+
+El orden importa, porque los tres primeros ítems habilitan el resto. Una
+tabla que nadie puede arrastrar, sobrevolar ni seleccionar es un dibujo de
+una tabla.
+
+- [ ] **Reporte de ratón completo** — `?1002h` (seguimiento por botón, para que un arrastre se reporte) y `?1003h` (seguimiento de cualquier evento, para que el hover se reporte), opt-in por modo porque el de cualquier evento inunda un enlace lento. Hoy `createApp({ mouse: true })` habilita `?1000h` + SGR, que reporta presión, suelta y rueda pero no movimiento
+- [ ] **Semántica de gestos sobre los reportes crudos** — doble clic como dos presiones en la misma celda dentro de una ventana de tiempo, arrastre como presión-movimiento-suelta con captura del puntero en el nodo de origen para que salir de su rectángulo no termine el gesto, hover enter/leave como diff de `nodeAt` entre reportes
+- [ ] **Un modelo de selección en el buffer** — una región de celdas como cosa de primera clase, para que pueda dibujarse por inversión, participar del damage tracking, sobrevivir a un reflow y leerse de vuelta como texto. Copiar necesita OSC 52 para el portapapeles, con el respaldo de decir claramente cuando la terminal lo rechaza
+- [ ] **Un contenedor scrolleable con estado** — el primitivo que `DataTable` y `TextArea` necesitan los dos: foco, un cursor interno, scroll en dos ejes, navegación por teclado, y una respuesta definida para qué pasa cuando el contenido cambia debajo. `viewport` ya aporta la aritmética de la ventana; esto es el estado alrededor
+- [ ] **`DataTable`** — columnas ordenables, scroll virtual sobre el primitivo de viewport, selección por fila y por celda, redimensionar columnas arrastrando
+- [ ] **`TextArea`** — edición multilínea con cursor, selección, movimientos por palabra y deshacer; la mitad de edición de `prompts` levantada a componente
+- [ ] **`Tabs` y `Modal`** — los dos ya son casi posibles: el router cambia paneles y `compositeLayers` da orden z. Lo que falta es atrapar el foco, un camino de escape definido, y que la superposición sea declarativa en vez de ensamblada a mano
+- [ ] **Paleta de comandos** — búsqueda difusa sobre comandos registrados, que es `fuzzySearch({ rank: true })` más un componente; la mitad del matching salió en la 1.11.0
+- [ ] **Un contrato de widget** — a qué se compromete cada widget: cómo toma el foco, qué teclas reclama, cómo reporta un cambio, cómo lo direcciona una hoja de estilos. Escrito antes de que la galería crezca, no después, porque adaptarlo a posteriori es como un conjunto de widgets se vuelve inconsistente
+
+> **Sobre el objetivo web.** `textual serve` corre la misma app en un
+> navegador, y ansimax puede llegar ahí: una app ya es una función pura de
+> estado a frame, y `renderFrame` emite ANSI con damage tracking, que es
+> exactamente lo que consume un emulador del lado del navegador. El obstáculo
+> no es arquitectónico, es la regla de cero dependencias — la ruta obvia es
+> xterm.js. Así que esto pertenece a un paquete del ecosistema
+> (`ansimax-web`) que puede tomar esa dependencia o renderizar a canvas
+> directamente, y no al core.
+
+---
+
+### 🔵 Fase 16 — Pipeline de estilos AXSS / AXB (proyecto aparte)
 
 Un lenguaje de hojas de estilo dedicado para interfaces de terminal
 (**AXSS** — *Ansi eXtended Style Sheets*) que compila a un formato binario
 portable (**AXB** — *Ansi Binary*) consumido por `ansimax-native`. El diseño
 está **congelado**; la implementación espera a `ansimax-native` (todavía no
 hay motor que consuma AXB, así que deliberadamente no se apresura).
+
+**Esto es un proyecto aparte, no una release de este paquete.** AXB es un
+artefacto binario compilado —compacto, comprimido y no pensado para que lo
+lea una persona— y el compilador que lo emite no tiene por qué ser
+TypeScript. El lenguaje de implementación está abierto: ensamblador, C, OCaml
+y Zig están todos sobre la mesa, y la elección se hará cuando haya un motor
+contra el cual medirla, no ahora. Lo que corresponde *acá* es la
+especificación: el formato, las tablas de IDs y las garantías, para que lo
+que escriba AXB y lo que lo lea coincidan sin compartir una línea de código.
+Por eso también la fase va última: nada del paquete npm depende de ella, y
+ella tampoco depende de nada del paquete npm.
 
 - [ ] **Lenguaje AXSS** — hojas de estilo de terminal de alto nivel (`Button { color: yellow; padding: 1 2; }`) con selectores de tipo / id / multi-clase / estado
 - [ ] **Formato binario AXB** — bytecode portable, versionado, little-endian; magic + versión de formato + versión mínima de motor + CRC; secciones extensibles

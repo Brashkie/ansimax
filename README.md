@@ -468,7 +468,8 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **12** | Image & media | 12/12 |
 | ✅ | **13** | Plugin system | 8/8 |
 | ✅ | **14** | Reactivity layer (TUI framework) | 8/8 |
-| 🔵 | **15** | AXSS / AXB styling pipeline (ecosystem) | 0/8 |
+| 🔴 | **15** | Interaction & widget library | 0/9 |
+| 🔵 | **16** | AXSS / AXB styling pipeline (separate project) | 0/8 |
 
 Each item, with what it covers and the version it shipped in, is in
 **[the full roadmap](https://github.com/Brashkie/ansimax/blob/main/docs/roadmap.md)**.
