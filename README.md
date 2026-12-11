@@ -23,7 +23,7 @@ _Colour · gradients · ASCII art · layout · charts · images · prompts · a 
 </tr>
 </table>
 
-**English** · [Español](README.es.md) · [for an AI reading this repo](llms.txt)
+**English** · [Español](README.es.md)
 
 </div>
 
@@ -471,6 +471,21 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | 🔴 | **15** | Interaction & widget library | 0/9 |
 | 🔵 | **16** | AXSS / AXB styling pipeline (separate project) | 0/8 |
 
+**Phase 15** is where the honest gap is. The engine an interactive widget set
+needs already exists — hit testing, windowing over long lists, a cascade, a
+component tree — but the widgets do not, mouse reporting stops at press and
+wheel, and there is no selection model. Textual leads here, and the first
+three items of that phase are what unlock the rest.
+
+**Phase 16 is a separate project, not a release of this package.** AXB is a
+compiled binary artifact — compact, compressed and not meant to be read by a
+person — so the compiler that emits it has no reason to be TypeScript.
+Assembly, C, OCaml and Zig are all on the table, and the choice waits for an
+engine to measure it against. What lives in this repository is the
+*specification*: the format, the ID tables and the guarantees, so that
+whatever writes AXB and whatever reads it agree without sharing a line of
+code.
+
 Each item, with what it covers and the version it shipped in, is in
 **[the full roadmap](https://github.com/Brashkie/ansimax/blob/main/docs/roadmap.md)**.
 
@@ -582,11 +597,6 @@ no secret, no expiry. See the comments at the top of `release.yml`.
 from the barrel both as named exports and as a namespace on the default
 export. The layout, and the `@ansimax/*` companion packages planned around it,
 are in **[docs/architecture.md](https://github.com/Brashkie/ansimax/blob/main/docs/architecture.md)**.
-
-For the whole shape at once — modules, algorithms, conventions, roadmap state —
-see **[llms.txt](llms.txt)**, which is written to be read in one pass.
-
----
 
 ## 📝 Changelog
 
@@ -908,16 +918,6 @@ deflate/level-9         1561 → 685 µs   2.28x
 
 **Byte-identical over 6,419 streams** against the published 1.10.4, every one
 accepted by `node:zlib`.
-
-</details>
-
-<details>
-<summary><strong>📄 Context for a reader that is not a person</strong></summary>
-
-A new **[`llms.txt`](llms.txt)** at the repository root: what the library is,
-how it is arranged, what it believes, the algorithms it is built on, and where
-to look — the whole shape at once, for an AI reading the repository rather than
-a person scrolling a page.
 
 </details>
 

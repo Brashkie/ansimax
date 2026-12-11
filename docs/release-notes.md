@@ -186,9 +186,9 @@ external decoder. It stays open, with that standard attached.
   could run. They derive the repository root from their own location now, and
   the deflate harness fetches its reference build from the registry instead
   of expecting an unpacked copy. `npm run verify` runs all of them.
-- `llms.txt` is listed in `package.json`'s `files` but was never committed,
-  so it reached neither the repository nor the 1.11.1 tarball — the release
-  it was published for. It is in both now.
+- `llms.txt` was listed in `package.json`'s `files` but never committed, so
+  it reached neither the repository nor the 1.11.1 tarball — the release it
+  was published for. It has since been dropped from the project entirely.
 - A `.d.ts` subpath entry in a v1.0.x changelog entry advertised an import
   the package has never supported; the documentation checker verifies
   documented subpaths against `package.json` now, which is what found it.
@@ -386,7 +386,7 @@ accepted by `node:zlib`.
 <details>
 <summary><strong>📄 Context for a reader that is not a person</strong></summary>
 
-A new **[`llms.txt`](../llms.txt)** at the repository root: what the library is,
+A new **`llms.txt`** at the repository root (removed in December 2026): what the library is,
 how it is arranged, what it believes, the algorithms it is built on, and where
 to look — the whole shape at once, for an AI reading the repository rather than
 a person scrolling a page.

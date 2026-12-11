@@ -188,9 +188,9 @@ adjunto.
   más podía correr. Ahora derivan la raíz del repo de su propia ubicación, y el
   de deflate baja su build de referencia del registry en vez de esperar una
   copia desempaquetada. `npm run verify` los corre todos.
-- `llms.txt` está listado en el `files` de `package.json` pero nunca se
+- `llms.txt` estaba listado en el `files` de `package.json` pero nunca se
   commiteó, así que no llegó ni al repositorio ni al tarball de la 1.11.1 — la
-  release que se publicó por él. Ahora está en los dos.
+  release que se publicó por él. Desde entonces se retiró del proyecto.
 
 #### Tests
 
@@ -388,7 +388,7 @@ aceptado por `node:zlib`.
 <details>
 <summary><strong>📄 Contexto para un lector que no es una persona</strong></summary>
 
-Un **[`llms.txt`](../llms.txt)** nuevo en la raíz del repo: qué es la librería,
+Un **`llms.txt`** nuevo en la raíz del repo (retirado en diciembre de 2026): qué es la librería,
 cómo está armada, qué cree, los algoritmos sobre los que está construida, y
 dónde mirar — la forma completa de una sola pasada, para una IA leyendo el
 repositorio en vez de una persona scrolleando una página.

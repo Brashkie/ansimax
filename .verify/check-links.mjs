@@ -2,7 +2,8 @@
 // against the files and headings that actually exist. Restructuring a README
 // moves a heading, and the links that pointed at it fail silently — which is
 // exactly what this found when the roadmap left README.md.
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve, relative, sep } from 'node:path';
 
@@ -12,7 +13,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(ROOT);
 
 const files = [
-  'README.md', 'README.es.md', 'CHANGELOG.md', 'llms.txt',
+  'README.md', 'README.es.md', 'CHANGELOG.md',
   ...readdirSync('docs').filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`),
 ];
 
@@ -31,8 +32,30 @@ for (const file of files) {
 // as a link to anywhere. A placeholder is not a broken link.
 const PLACEHOLDERS = new Set(['url', 'href', 'link', 'path']);
 
+// What the repository contains, which is not the same question as what this
+// disk contains.
+//
+// A file that exists locally and was never committed passes every check here
+// and 404s for everyone who clones the repository. `llms.txt` did exactly
+// that twice: listed in `package.json`'s `files`, linked from the docs index,
+// present on the machine, and absent from both GitHub and the npm tarball.
+// Existence was never the property worth checking.
+//
+// Not a git checkout — an extracted tarball, a CI step without history — and
+// the question cannot be asked, so it is skipped rather than guessed at.
+let tracked = null;
+try {
+  const listed = execFileSync('git', ['ls-files', '-z'], {
+    cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  tracked = new Set(listed.split('\0').filter((entry) => entry.length > 0));
+} catch {
+  tracked = null;
+}
+
 let checked = 0;
 const broken = [];
+const untracked = new Set();
 
 for (const file of files) {
   const text = readFileSync(file, 'utf8');
@@ -53,6 +76,11 @@ for (const file of files) {
       broken.push(`${file} → ${link}`);
       continue;
     }
+    const repoPath = relative(ROOT, target).split(sep).join('/');
+    if (tracked !== null && !repoPath.startsWith('..')
+      && statSync(target).isFile() && !tracked.has(repoPath)) {
+      untracked.add(`${repoPath}   (linked from ${file})`);
+    }
     if (anchor === undefined) continue;
     // The map is keyed by repo-relative path with forward slashes, which is
     // not what `resolve` produces on Windows. Without normalising, every
@@ -63,6 +91,8 @@ for (const file of files) {
   }
 }
 
-console.log(`links: ${checked} checked, ${broken.length} broken`);
-for (const entry of broken) console.log(`  ${entry}`);
-process.exitCode = broken.length > 0 ? 1 : 0;
+console.log(`links: ${checked} checked, ${broken.length} broken, ${untracked.size} present but not committed`);
+for (const entry of broken) console.log(`  broken      ${entry}`);
+for (const entry of untracked) console.log(`  uncommitted ${entry}`);
+if (tracked === null) console.log('  (not a git checkout — the committed/not check was skipped)');
+process.exitCode = broken.length > 0 || untracked.size > 0 ? 1 : 0;

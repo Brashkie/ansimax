@@ -23,7 +23,7 @@ _Color · gradientes · ASCII art · layout · charts · imágenes · prompts ·
 </tr>
 </table>
 
-[English](README.md) · **Español** · [para una IA leyendo este repo](llms.txt)
+[English](README.md) · **Español**
 
 </div>
 
@@ -472,6 +472,22 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | 🔴 | **15** | Interacción y librería de widgets | 0/9 |
 | 🔵 | **16** | Pipeline de estilos AXSS / AXB (proyecto aparte) | 0/8 |
 
+La **fase 15** es donde está el hueco honesto. El motor que necesita un
+conjunto de widgets interactivos ya existe —hit-testing, ventanas sobre
+listas largas, una cascada, un árbol de componentes— pero los widgets no, el
+reporte de ratón se queda en presión y rueda, y no hay modelo de selección.
+Textual va adelante acá, y los tres primeros ítems de esa fase son los que
+habilitan el resto.
+
+**La fase 16 es un proyecto aparte, no una release de este paquete.** AXB es
+un artefacto binario compilado —compacto, comprimido y no pensado para que lo
+lea una persona— así que el compilador que lo emite no tiene por qué ser
+TypeScript. Ensamblador, C, OCaml y Zig están todos sobre la mesa, y la
+elección espera a que haya un motor contra el cual medirla. Lo que vive en
+este repositorio es la *especificación*: el formato, las tablas de IDs y las
+garantías, para que lo que escriba AXB y lo que lo lea coincidan sin
+compartir una línea de código.
+
 Cada ítem, con lo que abarca y la versión en que salió, está en
 **[el roadmap completo](https://github.com/Brashkie/ansimax/blob/main/docs/roadmap.es.md)**.
 
@@ -584,12 +600,6 @@ re-exportados desde el barrel tanto como named exports como namespace en el
 default export. La disposición, y los paquetes compañeros `@ansimax/*`
 planeados a su alrededor, están en
 **[docs/architecture.es.md](https://github.com/Brashkie/ansimax/blob/main/docs/architecture.es.md)**.
-
-Para la forma completa de una sola pasada — módulos, algoritmos, convenciones,
-estado del roadmap — está **[llms.txt](llms.txt)**, escrito para leerse de
-corrido.
-
----
 
 ## 📝 Changelog
 
@@ -914,16 +924,6 @@ deflate/level-9         1561 → 685 µs   2.28x
 
 **Byte-idéntico en 6.419 streams** contra el 1.10.4 publicado, y cada uno
 aceptado por `node:zlib`.
-
-</details>
-
-<details>
-<summary><strong>📄 Contexto para un lector que no es una persona</strong></summary>
-
-Un **[`llms.txt`](llms.txt)** nuevo en la raíz del repo: qué es la librería,
-cómo está armada, qué cree, los algoritmos sobre los que está construida, y
-dónde mirar — la forma completa de una sola pasada, para una IA leyendo el
-repositorio en vez de una persona scrolleando una página.
 
 </details>
 
