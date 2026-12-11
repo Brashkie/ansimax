@@ -1977,6 +1977,10 @@ describe('barrel coverage — v1.11.0', () => {
     const ns = (main.default as { fuzzy: Record<string, unknown> }).fuzzy;
     expect(ns.align).toBe(main.alignScore);
     expect(ns.alignPositions).toBe(main.alignPositions);
+    // v1.11.2 — the weights, on the named export and on the namespace
+    expect(main.ALIGN_DEFAULTS.match).toBe(16);
+    expect(Object.isFrozen(main.ALIGN_DEFAULTS)).toBe(true);
+    expect(ns.alignDefaults).toBe(main.ALIGN_DEFAULTS);
   });
 
   it('exports the Phase 14 devtools and stylesheet', async () => {

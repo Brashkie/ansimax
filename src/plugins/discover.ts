@@ -38,6 +38,9 @@
  * @since 1.11.0
  */
 
+import type { CycleError, DagEdge } from '../dag/index.js';
+import { topoSort } from '../dag/index.js';
+
 /** The marker a package uses to say it is an ansimax plugin. @since 1.11.0 */
 export const PLUGIN_KEYWORD = 'ansimax-plugin';
 
@@ -55,6 +58,23 @@ export interface PluginManifest {
   dir: string;
   /** What it says it contributes — `themes`, `fonts`, `animations`. */
   contributes: readonly string[];
+  /**
+   * The plugins it declares it must be applied after, from `ansimax.after`.
+   *
+   * A plugin that extends another's theme, or that refines a capability the
+   * other registers, has to go second — and the order a scan happens to find
+   * packages in is alphabetical, which says nothing about that.
+   */
+  after: readonly string[];
+  /**
+   * The names in {@link PluginManifest.after} that are not installed.
+   *
+   * Not a reason to reject the plugin: a dependency may be optional, and a
+   * plugin that works better alongside another still works alone. It is
+   * reported because "I installed it and nothing happened" usually has its
+   * answer here.
+   */
+  missing: readonly string[];
 }
 
 /** A package that declared itself but could not be accepted. @since 1.11.0 */
@@ -206,6 +226,14 @@ const readManifest = (
     }
   }
 
+  const declaredAfter = (config as Record<string, unknown>).after;
+  const after: string[] = [];
+  if (Array.isArray(declaredAfter)) {
+    for (const dep of declaredAfter) {
+      if (typeof dep === 'string' && dep.length > 0 && dep !== name) after.push(dep);
+    }
+  }
+
   return {
     name,
     version: typeof pkg.version === 'string' ? pkg.version : null,
@@ -213,7 +241,68 @@ const readManifest = (
     entry: typeof entry === 'string' ? entry : null,
     dir,
     contributes,
+    after,
+    missing: [],
   };
+};
+
+/**
+ * Put the plugins in dependency order, in place.
+ *
+ * The sort itself is Phase 13's own `topoSort` — the machinery for exactly
+ * this was built in v1.7.6 for pipeline stages and had nothing to order but
+ * stages. Ties keep the alphabetical order they arrive in, so the result is
+ * the same from one run to the next.
+ *
+ * A declared dependency that is not installed is recorded on the manifest and
+ * otherwise ignored, because `topoSort` ignores an edge naming a node it does
+ * not have and an optional dependency is a real thing.
+ *
+ * A CYCLE IS REPORTED, NOT THROWN. Discovery's whole contract is that it
+ * tells you what it found and what is wrong with it; throwing from a scan
+ * would mean one bad package in `node_modules` takes down a program that
+ * never asked for it. The plugins in the loop stay in alphabetical order and
+ * each gets a problem naming the loop, which is the actionable error this
+ * phase promised.
+ */
+const orderByDependencies = (
+  plugins: PluginManifest[],
+  problems: PluginProblem[],
+): void => {
+  const names = new Set(plugins.map((plugin) => plugin.name));
+  const edges: DagEdge[] = [];
+  for (const plugin of plugins) {
+    const missing: string[] = [];
+    for (const dep of plugin.after) {
+      if (names.has(dep)) edges.push({ before: dep, after: plugin.name });
+      else missing.push(dep);
+    }
+    (plugin as { missing: readonly string[] }).missing = missing;
+  }
+  if (edges.length === 0) return;
+
+  let order: string[];
+  try {
+    order = topoSort(plugins.map((plugin) => plugin.name), edges);
+  } catch (error) {
+    // `topoSort` throws `CycleError` and nothing else — its own non-throwing
+    // companion documents that and rethrows anything else, so a guard here
+    // would be a branch that cannot be taken.
+    const { cycle } = error as CycleError;
+    const inCycle = new Set(cycle);
+    for (const plugin of plugins) {
+      if (!inCycle.has(plugin.name)) continue;
+      problems.push({
+        dir: plugin.dir,
+        name: plugin.name,
+        reason: `its "ansimax.after" is part of a dependency cycle: ${cycle.join(' -> ')}`,
+      });
+    }
+    return;
+  }
+
+  const rank = new Map(order.map((name, index) => [name, index]));
+  plugins.sort((a, b) => (rank.get(a.name) as number) - (rank.get(b.name) as number));
 };
 
 const isProblem = (
@@ -303,7 +392,10 @@ export const discoverPlugins = (opts: DiscoverOptions = {}): Discovery => {
     }
   }
 
+  // Alphabetical first, so the dependency sort has a deterministic input and
+  // two plugins with no relation between them always come out the same way.
   plugins.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  orderByDependencies(plugins, problems);
   problems.sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   return { plugins, problems, scanned };
 };

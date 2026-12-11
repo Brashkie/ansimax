@@ -8,7 +8,7 @@ import { join, dirname, basename, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import ts from 'typescript';
 
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The repo root, from this script's own location: a harness that hard-codes an
 // absolute path only runs on the machine it was written on.
@@ -20,7 +20,12 @@ const files = [
 
 const FENCE = /```(js|ts|javascript|typescript)\n([\s\S]*?)```/g;
 
-const lib = await import(`${ROOT}/dist/index.mjs`);
+// A file:// URL, not a path. `F:\\project\\dist\\index.mjs` is not an import
+// specifier — the ESM loader reads `F:` as a protocol it does not know, and
+// the backslashes would be escapes inside the generated string literal.
+const DIST = pathToFileURL(join(ROOT, 'dist/index.mjs')).href;
+
+const lib = await import(DIST);
 // Valid identifiers only — `default` cannot be destructured under that name.
 const EXPORTS = Object.keys(lib).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== 'default');
 const EXPORT_SET = new Set(EXPORTS);
@@ -76,7 +81,7 @@ for (const rel of files) {
     // Only for a block that imports nothing: one that writes its own import
     // would collide with the destructuring.
     const selfContained = /\b(import|require)\b/.test(code);
-    const shim = selfContained ? '' : `import * as __ax from '${ROOT}/dist/index.mjs';\n`
+    const shim = selfContained ? '' : `import * as __ax from '${DIST}';\n`
       + `const { ${EXPORTS.join(', ')} } = __ax;\n`
       + `void [${EXPORTS.join(', ')}];\n`;
     // Rewrite the library import to the built bundle.
@@ -90,8 +95,8 @@ for (const rel of files) {
     }
     // Dynamic imports count too: a block that says `import('ansimax')` is as
     // much an example as one that says `from`.
-    code = code.replace(/(['"])ansimax(?:\/[\w./-]+)?\1/g, `'${ROOT}/dist/index.mjs'`)
-      .replace(/require\(['"][^'"]*dist\/index\.mjs['"]\)/g, `(await import('${ROOT}/dist/index.mjs'))`);
+    code = code.replace(/(['"])ansimax(?:\/[\w./-]+)?\1/g, `'${DIST}'`)
+      .replace(/require\(['"][^'"]*dist\/index\.mjs['"]\)/g, `(await import('${DIST}'))`);
     // A type-only specifier has no runtime meaning, so a TypeScript block that
     // imports one is still runnable as the JavaScript it compiles to. Dropping
     // it here checks the block instead of skipping it.

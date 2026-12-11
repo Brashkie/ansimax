@@ -19,7 +19,7 @@
 //  returns the identical distance — just without the bit-parallel speedup.
 // ─────────────────────────────────────────────
 
-import { alignScore } from './align.js';
+import { ALIGN_DEFAULTS, alignScore } from './align.js';
 import type { AlignWeights } from './align.js';
 
 /** The JS bitwise register width — the longest pattern the fast path packs. */
@@ -470,8 +470,11 @@ export const fuzzySearch = <T>(
   const matcher = _pickMatcher(p);
   // `null` when ranking is off, so the hot loop tests one reference rather
   // than re-deciding the option's shape per candidate.
+  // `ALIGN_DEFAULTS` rather than `{}`: `alignScore` merges any other object
+  // into the defaults, which would allocate one merged object per candidate —
+  // twenty thousand of them for a search this size.
   const ranking: AlignWeights | null = opts.rank === true
-    ? {}
+    ? ALIGN_DEFAULTS
     : (opts.rank !== undefined && opts.rank !== false ? opts.rank : null);
 
   // v1.10.0 prefilter. It is pure overhead when every candidate shares the
@@ -552,5 +555,5 @@ export const fuzzySearch = <T>(
 // ─────────────────────────────────────────────
 //  v1.11.0 — Phase 11: ranking by alignment (see ./align.ts)
 // ─────────────────────────────────────────────
-export { alignScore, alignPositions } from './align.js';
+export { ALIGN_DEFAULTS, alignScore, alignPositions } from './align.js';
 export type { AlignWeights, AlignResult } from './align.js';

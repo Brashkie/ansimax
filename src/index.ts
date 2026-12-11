@@ -112,6 +112,8 @@ export {
   fuzzyDistance, fuzzyMatch, fuzzyScore, fuzzySearch,
   // v1.11.0 — ranking by alignment, so an abbreviation beats a coincidence
   alignScore, alignPositions,
+  // v1.11.2 — the weights themselves, to read or to spread from
+  ALIGN_DEFAULTS,
 } from './fuzzy/index.js';
 export type {
   AlignWeights, AlignResult,
@@ -516,12 +518,12 @@ const chartNs = {
 // v1.7.2 — Phase 11 fuzzy namespace
 import {
   fuzzyDistance as _fd, fuzzyMatch as _fm, fuzzyScore as _fs, fuzzySearch as _fsearch,
-  alignScore as _align, alignPositions as _alignPos,
+  alignScore as _align, alignPositions as _alignPos, ALIGN_DEFAULTS as _alignDefaults,
 } from './fuzzy/index.js';
 const fuzzyNs = {
   distance: _fd, match: _fm, score: _fs, search: _fsearch,
   // v1.11.0
-  align: _align, alignPositions: _alignPos,
+  align: _align, alignPositions: _alignPos, alignDefaults: _alignDefaults,
 };
 
 // v1.7.5 — Phase 12 error-correction namespace

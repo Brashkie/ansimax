@@ -1679,3 +1679,185 @@ paquetes que traen un tema `dracula` colisionen.
 
 ---
 
+## Ajustar cuánto vale un match (v1.11.2)
+
+`fuzzySearch({ rank: true })` ordena por cómo se alinea el patrón, y ese orden
+es una suma de bonificaciones con nombre. Esos números ahora se pueden leer:
+
+```js
+import { ALIGN_DEFAULTS } from 'ansimax';
+
+ALIGN_DEFAULTS;
+// {
+//   match: 16, consecutive: 8, start: 8, boundary: 8,
+//   camel: 7, caseMatch: 2, gapOpen: -5, gapExtend: -1
+// }
+```
+
+Que importa porque el ranking por defecto toma una decisión de criterio, y
+puede no ser la tuya. `un` contra tres escrituras del mismo nombre:
+
+```js
+import { ALIGN_DEFAULTS, fuzzySearch } from 'ansimax';
+
+const names = ['userName', 'user_name', 'username'];
+
+fuzzySearch('un', names, { rank: true }).map((r) => r.value);
+// [ 'user_name', 'userName', 'username' ]
+
+fuzzySearch('un', names, { rank: { ...ALIGN_DEFAULTS, camel: 40 } }).map((r) => r.value);
+// [ 'userName', 'user_name', 'username' ]
+```
+
+Un borde de separador puntúa 8 y una joroba camelCase puntúa 7, así que
+`user_name` gana por un punto. Subí la joroba por encima del separador y el
+orden se invierte. Ninguno es correcto en general; lo que los defaults pueden
+hacer es ser visibles.
+
+El objeto está congelado, y a propósito:
+
+```js
+Object.isFrozen(ALIGN_DEFAULTS);   // true
+```
+
+Un solo `ALIGN_DEFAULTS.camel = 40` re-ordenaría todas las búsquedas del
+proceso, desde cualquier parte de él, sin nada en el stack trace que apunte de
+vuelta. Hacer spread es la manera de cambiar un peso, y no cuesta nada: un
+conjunto ajustado es un objeto nuevo y el compartido sigue siendo lo que dice.
+
+Congelarlo tuvo un costo que nadie adivinaría, y vale conocerlo: **hacer
+spread de un objeto congelado es 4,5x más lento** que de uno normal (85 ns
+contra 19 ns). Fusionar los ocho campos leyéndolos explícitamente es la manera
+de conservar el congelado y la velocidad, y es lo que hace `alignScore` ahora
+—más un chequeo de identidad, así que pasar `ALIGN_DEFAULTS` mismo no hace
+trabajo alguno. Ese chequeo es además cómo una búsqueda rankeada evita asignar
+un objeto fusionado por candidato: veinte mil por búsqueda, para nada.
+
+---
+
+## Plugins que van en orden (v1.11.2)
+
+Dos plugins, uno extendiendo el tema del otro. Alfabéticamente la extensión va
+segunda, lo cual es suerte y no especificación — renombrá cualquiera de los dos
+paquetes y carga primero y no encuentra nada que extender.
+
+```json
+{
+  "name": "ansimax-plugin-neon-dark",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./plugin.js", "after": ["ansimax-plugin-neon"] }
+}
+```
+
+```js
+import { discoverPlugins } from 'ansimax';
+
+const found = discoverPlugins();
+
+found.plugins.map((p) => p.name);
+// [ 'ansimax-plugin-neon', 'ansimax-plugin-solo', 'ansimax-plugin-neon-dark' ]
+```
+
+`neon-dark` queda último a pesar de su nombre, porque dijo que sigue a `neon`.
+`solo` no declara nada relevante y conserva su lugar alfabético — los empates
+no se revuelven, así que un escaneo sigue dando la misma respuesta siempre.
+
+El ordenamiento es el `topoSort` de la propia fase 13, construido en la v1.7.6
+para etapas de pipeline. Tenía la maquinaria exacta para esto y nada a lo que
+apuntarla.
+
+Dos cosas que un escaneo tiene que decidir, y las respuestas no son simétricas:
+
+```js
+// Una dependencia que no está instalada: registrada, no fatal.
+found.plugins.find((p) => p.name.endsWith('solo')).missing;
+// [ 'ansimax-plugin-absent' ]
+found.problems.length;   // 0
+```
+
+Una dependencia opcional es algo real, y un plugin que funciona mejor al lado
+de otro igual funciona solo — así que esto se reporta en vez de rechazarse. Se
+reporta porque "lo instalé y no pasó nada" normalmente tiene su respuesta justo
+ahí.
+
+Un ciclo es al revés:
+
+```js
+// Dos plugins declarando cada uno que sigue al otro.
+scan.problems[0].reason;
+// 'its "ansimax.after" is part of a dependency cycle: x -> y'
+```
+
+Reportado, no lanzado. Todo el contrato del descubrimiento es que te dice qué
+encontró y qué está mal con eso; lanzar desde un escaneo dejaría que un paquete
+malo en `node_modules` tumbe un programa que nunca lo pidió. Los plugins del
+bucle conservan su orden alfabético y cada uno recibe un problema que nombra el
+bucle, que es el error accionable que esta fase prometió.
+
+---
+
+## Una cascada que no crece con la hoja (v1.11.2)
+
+`createStyleSheet` resuelve un nodo fusionando cada regla que aplica, de la
+menos específica a la más. La pregunta es cuánto cuesta averiguar cuáles
+aplican.
+
+```js
+import { createStyleSheet } from 'ansimax';
+
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },
+  heading: { bold: true },
+  '.muted': { dim: true },
+  '#total': { color: '#a6e3a1' },
+  'row:focus': { bg: '#45475a' },
+  'button.primary': { bold: true },
+});
+
+sheet.explain({ type: 'heading', id: 'total', classes: ['muted'] });
+// [ '*', 'heading', '.muted', '#total' ]
+```
+
+Hasta esta versión, responder eso significaba probar las seis reglas contra el
+nodo — y las seiscientas, en una hoja que había crecido. Un nodo pagaba por
+reglas que nombran tipos que no es e ids que no tiene.
+
+Un navegador no hace eso, y la razón es barata de copiar. Una regla que nombra
+`#total` sólo puede matchear al nodo con ese id, así que se archiva bajo el id
+y un nodo con otro id nunca la mira. Clases y tipos, igual. Lo que queda es
+genuinamente universal, y corto.
+
+El resultado no es una constante más chica, es una línea plana:
+
+| reglas en la hoja | antes | después | ratio |
+|:-:|--:|--:|--:|
+| 12 | 0,301 µs | 0,115 µs | 2,63x |
+| 44 | 0,465 µs | 0,115 µs | 4,06x |
+| 204 | 1,164 µs | 0,129 µs | 9,02x |
+| 804 | 3,343 µs | 0,142 µs | 23,58x |
+
+Una hoja puede crecer con la app ahora sin que cada nodo lo pague.
+
+Dos detalles que el índice tiene que acertar, y los dos son una forma de perder
+una regla:
+
+```js
+// Una regla que nombra varias clases se archiva bajo la PRIMERA, porque el
+// nodo debe tenerlas todas — así que no tener esa alcanza para descartarla.
+// Se encuentra igual si el nodo lista sus clases en otro orden:
+sheet.explain({ type: 'button', classes: ['primary'] });
+// [ '*', 'button.primary' ]
+
+// Y una regla archivada bajo una clase puede nombrar además un tipo, así que
+// un nodo con la clase y otro tipo hay que rechazarlo:
+sheet.explain({ type: 'link', classes: ['primary'] });
+// [ '*' ]
+```
+
+`explain` es la misma respuesta que siempre: los selectores que matchearon, el
+más específico al final. Verificado contra resolver con un barrido liso sobre
+todas las reglas, para cada forma de nodo que una hoja con ids, clases, tipos,
+estados y reglas multi-clase pueda recibir.
+
+---
+

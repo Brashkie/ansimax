@@ -462,8 +462,41 @@ const writeFormat = (canvas: Canvas, level: QRErrorLevel, mask: number): void =>
  * the previous version passed each line to the scanner as a `get(i)`
  * callback, which cost an indirect call for every module of every mask.
  */
-const penaltyScore = (grid: Uint8Array, size: number): number => {
+/**
+ * The standard's four penalty rules, summed.
+ *
+ * `limit` is a branch-and-bound cut, and it is exact rather than an
+ * approximation. Only the LOWEST-scoring mask is kept, every rule adds a
+ * non-negative amount, and nothing here ever subtracts — so a partial score
+ * that has already reached the best complete score cannot come down again,
+ * and the mask it belongs to cannot win. Returning early then returns a lower
+ * bound, which is all the caller compares. Seven of the eight masks lose, and
+ * most of them lose early.
+ *
+ * The cut is `>=`, not `>`, so a tie still goes to the mask tried first —
+ * which is what scoring them all and keeping `score < bestScore` did.
+ */
+const penaltyScore = (grid: Uint8Array, size: number, limit = Number.POSITIVE_INFINITY): number => {
   let score = 0;
+
+  // ── Rule 2: same-colour 2x2 blocks ──
+  // First, though the standard numbers it second: the rules are a SUM, so
+  // their order does not change a complete score — and this one is the
+  // largest contributor on most symbols, which makes it the one that puts a
+  // losing mask over the bound soonest.
+  for (let y = 0; y < size - 1; y++) {
+    const row = y * size;
+    const below = row + size;
+    for (let x = 0; x < size - 1; x++) {
+      const c = grid[row + x] as number;
+      if (
+        c === grid[row + x + 1]
+        && c === grid[below + x]
+        && c === grid[below + x + 1]
+      ) score += PENALTY_N2;
+    }
+    if (score >= limit) return score;
+  }
 
   // ── Rules 1 and 3: long runs, and finder-like patterns ──
   // `dir` 0 walks rows, `dir` 1 walks columns; the only difference is the
@@ -526,20 +559,9 @@ const penaltyScore = (grid: Uint8Array, size: number): number => {
       }
       push(runLength + size);
       score += finders() * PENALTY_N3;
-    }
-  }
-
-  // ── Rule 2: same-colour 2x2 blocks ──
-  for (let y = 0; y < size - 1; y++) {
-    const row = y * size;
-    const below = row + size;
-    for (let x = 0; x < size - 1; x++) {
-      const c = grid[row + x] as number;
-      if (
-        c === grid[row + x + 1]
-        && c === grid[below + x]
-        && c === grid[below + x + 1]
-      ) score += PENALTY_N2;
+      // Once per line, not once per cell: the test has to be cheap against
+      // the work it guards, and a line is the natural unit here.
+      if (score >= limit) return score;
     }
   }
 
@@ -634,7 +656,7 @@ export const encodeQR = (text: string, opts: QROptions = {}): QRCode => {
     trial.grid.set(canvas.grid);
     applyMask(trial, mask);
     writeFormat(trial, level, mask);
-    const score = penaltyScore(trial.grid, trial.size);
+    const score = penaltyScore(trial.grid, trial.size, bestScore);
     if (score < bestScore) {
       bestScore = score;
       bestMask = mask;

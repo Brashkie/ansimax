@@ -4,7 +4,7 @@
 // exactly what this found when the roadmap left README.md.
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, relative, sep } from 'node:path';
 
 // The repo root, from this script's own location: a harness that hard-codes an
 // absolute path only runs on the machine it was written on.
@@ -54,7 +54,10 @@ for (const file of files) {
       continue;
     }
     if (anchor === undefined) continue;
-    const known = anchors.get(target.replace(`${ROOT}/`, ''));
+    // The map is keyed by repo-relative path with forward slashes, which is
+    // not what `resolve` produces on Windows. Without normalising, every
+    // cross-file anchor was silently skipped there instead of checked.
+    const known = anchors.get(relative(ROOT, target).split(sep).join('/'));
     // An anchor into a file the docs do not own cannot be checked here.
     if (known !== undefined && !known.has(anchor)) broken.push(`${file} → ${link} (anchor)`);
   }

@@ -94,15 +94,24 @@ export interface StyleQuery {
 /** Properties that flow down to descendants unless overridden. @since 1.11.0 */
 export const INHERITED: readonly (keyof StyleProps)[] = ['color', 'bg', 'dim'];
 
-interface Parsed {
+/** One selector, taken apart. */
+interface Selector {
   type: string | null;
   id: string | null;
   classes: string[];
   states: string[];
   /** `id`, `class`, `type`, `*` — in that order of weight, plus state count. */
   specificity: number;
+}
+
+interface Parsed extends Selector {
   order: number;
   props: StyleProps;
+  /** Position in the cascade once sorted — what a candidate set re-sorts by. */
+  rank: number;
+  /** `props` flattened at compile time, so applying it allocates nothing. */
+  keys: string[];
+  values: unknown[];
 }
 
 /**
@@ -114,7 +123,7 @@ interface Parsed {
  * it adds to the weight rather than replacing it — `button:focus` is more
  * specific than `button`, and less than `#save`.
  */
-const weigh = (parsed: Omit<Parsed, 'specificity' | 'order' | 'props'>): number => (
+const weigh = (parsed: Omit<Selector, 'specificity'>): number => (
   (parsed.id !== null ? 1_000_000 : 0)
   + parsed.classes.length * 10_000
   + parsed.states.length * 100
@@ -122,7 +131,7 @@ const weigh = (parsed: Omit<Parsed, 'specificity' | 'order' | 'props'>): number 
 );
 
 /** Split one selector into its parts. */
-const parseSelector = (selector: string): Omit<Parsed, 'order' | 'props'> | null => {
+const parseSelector = (selector: string): Selector | null => {
   // Always a string: these come from `Object.keys`.
   const text = selector.trim();
   if (text.length === 0) return null;
@@ -161,12 +170,17 @@ const parseSelector = (selector: string): Omit<Parsed, 'order' | 'props'> | null
 };
 
 /** Whether a parsed selector applies to a node. */
+// Called only with candidates the index already narrowed, which is why there
+// is no id test: a rule naming an id is filed under that id and reaches this
+// only for the node that has it. A type still has to be checked — a rule can
+// name a class AND a type, and it is filed under the class.
 const applies = (rule: Parsed, query: StyleQuery): boolean => {
   if (rule.type !== null && rule.type !== query.type) return false;
-  if (rule.id !== null && rule.id !== query.id) return false;
   if (rule.classes.length > 0) {
-    const have = query.classes;
-    if (!Array.isArray(have)) return false;
+    // No array check: a rule naming classes lives in the class index, and the
+    // index is only consulted for a query whose `classes` IS an array. The
+    // states below are not indexed, so that one keeps its check.
+    const have = query.classes as readonly string[];
     for (const needed of rule.classes) if (!have.includes(needed)) return false;
   }
   if (rule.states.length > 0) {
@@ -231,16 +245,79 @@ export const createStyleSheet = (rules: StyleRules): StyleSheet => {
     const [selector, props] = entries[i] as [string, StyleProps];
     const parsed = parseSelector(selector);
     if (parsed === null || props === null || typeof props !== 'object') continue;
-    compiled.push({ ...parsed, order: i, props });
+    const keys: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined) continue;
+      keys.push(key);
+      values.push(value);
+    }
+    compiled.push({ ...parsed, order: i, props, rank: 0, keys, values });
   }
   // Least specific first, so a later merge simply overwrites. Declaration
   // order breaks a tie, which is the rule a browser uses.
   compiled.sort((a, b) => a.specificity - b.specificity || a.order - b.order);
+  for (let i = 0; i < compiled.length; i++) (compiled[i] as Parsed).rank = i;
 
-  const matching = (query: StyleQuery): Parsed[] => {
-    const out: Parsed[] = [];
-    for (const rule of compiled) if (applies(rule, query)) out.push(rule);
-    return out;
+  // Rules indexed by the part of them that is hardest to satisfy.
+  //
+  // Testing every rule against every node is what a stylesheet costs when it
+  // is a list, and it grows with the sheet: a node pays for rules that name a
+  // type it is not and ids it does not have. A browser does not do that, and
+  // the reason it does not is cheap to copy — a rule naming `#total` can only
+  // ever match the node with that id, so file it under the id and a node with
+  // another id never looks at it. Classes and types the same; what is left is
+  // genuinely universal and short. A rule naming several classes is filed
+  // under the first, because the node must have them ALL, so lacking that one
+  // is enough to rule it out.
+  const byId = new Map<string, Parsed[]>();
+  const byClass = new Map<string, Parsed[]>();
+  const byType = new Map<string, Parsed[]>();
+  const universal: Parsed[] = [];
+  const fileUnder = (index: Map<string, Parsed[]>, key: string, rule: Parsed): void => {
+    const bucket = index.get(key);
+    if (bucket === undefined) index.set(key, [rule]);
+    else bucket.push(rule);
+  };
+  for (const rule of compiled) {
+    if (rule.id !== null) fileUnder(byId, rule.id, rule);
+    else if (rule.classes.length > 0) fileUnder(byClass, rule.classes[0] as string, rule);
+    else if (rule.type !== null) fileUnder(byType, rule.type, rule);
+    else universal.push(rule);
+  }
+
+  // One scratch array for the candidates, refilled per query. `matching` is
+  // only ever read before the next call — `resolve` and `explain` consume it
+  // synchronously — so a fresh array per node would be an allocation per node
+  // for nothing.
+  const scratch: Parsed[] = [];
+
+  const consider = (bucket: Parsed[] | undefined, query: StyleQuery, count: number): number => {
+    if (bucket === undefined) return count;
+    let n = count;
+    for (const rule of bucket) {
+      if (!applies(rule, query)) continue;
+      // Insertion by rank: a node matches a handful of rules, and keeping
+      // them ordered as they arrive beats sorting with a comparator.
+      let k = n;
+      while (k > 0 && (scratch[k - 1] as Parsed).rank > rule.rank) {
+        scratch[k] = scratch[k - 1] as Parsed;
+        k--;
+      }
+      scratch[k] = rule;
+      n++;
+    }
+    return n;
+  };
+
+  const matching = (query: StyleQuery): number => {
+    let count = consider(universal, query, 0);
+    if (typeof query.type === 'string') count = consider(byType.get(query.type), query, count);
+    if (Array.isArray(query.classes)) {
+      for (const cls of query.classes) count = consider(byClass.get(cls), query, count);
+    }
+    if (typeof query.id === 'string') count = consider(byId.get(query.id), query, count);
+    return count;
   };
 
   const resolve = (query: StyleQuery): ResolvedStyle => {
@@ -253,9 +330,12 @@ export const createStyleSheet = (rules: StyleRules): StyleSheet => {
         if (value !== undefined) (out as Record<string, unknown>)[key] = value;
       }
     }
-    for (const rule of matching(query)) {
-      for (const [key, value] of Object.entries(rule.props)) {
-        if (value !== undefined) (out as Record<string, unknown>)[key] = value;
+    const count = matching(query);
+    for (let i = 0; i < count; i++) {
+      const rule = scratch[i] as Parsed;
+      const { keys, values } = rule;
+      for (let k = 0; k < keys.length; k++) {
+        (out as Record<string, unknown>)[keys[k] as string] = values[k];
       }
     }
     return out;
@@ -269,7 +349,12 @@ export const createStyleSheet = (rules: StyleRules): StyleSheet => {
   return {
     resolve,
     apply: (text, query) => applyStyle(text, resolve(query)),
-    explain: (query) => matching(query).map(selectorOf),
+    explain: (query) => {
+      const count = matching(query);
+      const out: string[] = [];
+      for (let i = 0; i < count; i++) out.push(selectorOf(scratch[i] as Parsed));
+      return out;
+    },
     get size() {
       return compiled.length;
     },

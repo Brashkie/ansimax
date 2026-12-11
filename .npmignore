@@ -43,7 +43,6 @@ examples/node_modules/
 .vscode/
 .idea/
 .husky/
-.verify/
 bench/
 bench-result.*
 *.config.js
@@ -129,3 +128,5 @@ Desktop.ini
 *.tgz
 __snapshots__/
 .test-output/
+
+llms.txt

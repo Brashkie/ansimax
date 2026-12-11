@@ -118,6 +118,24 @@ const alignPool = [];
 for (let i = 0; i < 20000; i++) alignPool.push(`src/modules/handler-${i.toString(36)}.ts`);
 const alignQueries = vary((i) => ['cfg', 'hdlr', 'srcts', 'mod'][i % 4]);
 
+// v1.11.2 — two sheets of the same shape and very different size.
+const styleSheetOf = (widgets) => {
+  const rules = { '*': { color: '#cdd6f4' } };
+  for (let i = 0; i < widgets; i++) {
+    rules[`w${i}`] = { dim: false };
+    rules[`w${i}:focus`] = { bg: '#45475a' };
+  }
+  for (const c of ['muted', 'primary', 'danger']) rules[`.${c}`] = { bold: true };
+  return lib.createStyleSheet(rules);
+};
+const styleSmall = styleSheetOf(4);
+const styleLarge = styleSheetOf(98);
+const styleQueries = vary((i) => ({
+  type: `w${i % 4}`,
+  classes: i % 3 === 0 ? ['muted'] : [],
+  state: i % 4 === 0 ? ['focus'] : [],
+}));
+
 // v1.10.4 — the event bus and the router.
 const benchBus = lib.createEventBus();
 for (let i = 0; i < 4; i++) benchBus.on('tick', () => undefined);
@@ -325,6 +343,18 @@ const cases = [
     (q) => lib.fuzzySearch(q, alignPool, { limit: 10, rank: true }).length, alignQueries, 20],
   ['fuzzySearch/20k-unranked',
     (q) => lib.fuzzySearch(q, alignPool, { limit: 10 }).length, alignQueries, 20],
+  // v1.11.2 — the traceback allocates four matrices, so a candidate the
+  // pattern does not occur in has to be turned away before it starts.
+  ['alignPositions/matched',
+    (q) => (lib.alignPositions(q, 'src/configure.ts') ?? []).length, alignQueries, 100_000],
+  ['alignPositions/rejected',
+    (q) => (lib.alignPositions(q, 'nothing of the sort here') ?? []).length, alignQueries, 100_000],
+
+  // Phase 14 — the stylesheet (v1.11.0). `resolve` runs once per node per
+  // redraw, so what matters is that it does not grow with the SHEET: these
+  // two differ only in how many rules are declared.
+  ['styles/resolve-12-rules', (q) => (styleSmall.resolve(q).bold === true ? 1 : 0), styleQueries, 200_000],
+  ['styles/resolve-200-rules', (q) => (styleLarge.resolve(q).bold === true ? 1 : 0), styleQueries, 200_000],
 
   // Phase 14 — the event bus and the router (v1.10.4). Both sit on paths an
   // application crosses many times per frame.

@@ -63,7 +63,25 @@ export interface AlignWeights {
   gapExtend?: number;
 }
 
-const DEFAULTS: Required<AlignWeights> = {
+/**
+ * The default alignment weights, frozen.
+ *
+ * Exported for two reasons: a caller tuning one weight can see what the others
+ * are and spread from here, and passing this object itself lets
+ * {@link alignScore} skip merging — which is what `fuzzySearch({ rank: true })`
+ * does rather than allocating a merged object per candidate.
+ *
+ * @example
+ * ```js
+ * import { ALIGN_DEFAULTS, alignScore } from 'ansimax';
+ *
+ * ALIGN_DEFAULTS.camel;   // 7
+ * alignScore('un', 'userName', { ...ALIGN_DEFAULTS, camel: 40 }).score;   // 75
+ * ```
+ *
+ * @since 1.11.2
+ */
+export const ALIGN_DEFAULTS: Required<AlignWeights> = Object.freeze({
   match: 16,
   consecutive: 8,
   start: 8,
@@ -72,6 +90,31 @@ const DEFAULTS: Required<AlignWeights> = {
   caseMatch: 2,
   gapOpen: -5,
   gapExtend: -1,
+});
+
+/**
+ * Fill in the weights a caller left out.
+ *
+ * Not `{ ...ALIGN_DEFAULTS, ...weights }`, for a reason that was measured
+ * rather than guessed: spreading a FROZEN object costs 85 ns against 19 ns
+ * for an ordinary one, and the defaults are frozen because a public mutable
+ * constant is one careless `ALIGN_DEFAULTS.camel = 40` away from changing
+ * every ranking in the process. Reading the eight fields explicitly keeps the
+ * freeze and skips the slow path — and the identity check above it means a
+ * call that passes no weights at all does neither.
+ */
+const mergeWeights = (weights: AlignWeights): Required<AlignWeights> => {
+  if (weights === ALIGN_DEFAULTS) return ALIGN_DEFAULTS;
+  return {
+    match: weights.match ?? ALIGN_DEFAULTS.match,
+    consecutive: weights.consecutive ?? ALIGN_DEFAULTS.consecutive,
+    start: weights.start ?? ALIGN_DEFAULTS.start,
+    boundary: weights.boundary ?? ALIGN_DEFAULTS.boundary,
+    camel: weights.camel ?? ALIGN_DEFAULTS.camel,
+    caseMatch: weights.caseMatch ?? ALIGN_DEFAULTS.caseMatch,
+    gapOpen: weights.gapOpen ?? ALIGN_DEFAULTS.gapOpen,
+    gapExtend: weights.gapExtend ?? ALIGN_DEFAULTS.gapExtend,
+  };
 };
 
 /** The result of aligning a pattern against a candidate. @since 1.11.0 */
@@ -86,9 +129,16 @@ export interface AlignResult {
 
 const SEPARATORS = new Set([' ', '-', '_', '/', '.', ':', '\\', ',', '\t', '(', '[', '{']);
 
+// Every separator is ASCII, so membership is a table lookup on the code rather
+// than a `Set.has` on a freshly allocated one-character string. Derived from
+// the set above so there is still one list, not two.
+const SEPARATOR_CODES = new Uint8Array(128);
+for (const sep of SEPARATORS) SEPARATOR_CODES[sep.charCodeAt(0)] = 1;
+
 const isUpper = (code: number): boolean => code >= 65 && code <= 90;
 const isLower = (code: number): boolean => code >= 97 && code <= 122;
 const isDigit = (code: number): boolean => code >= 48 && code <= 57;
+const isSeparator = (code: number): boolean => code < 128 && SEPARATOR_CODES[code] === 1;
 
 /**
  * The bonus a candidate position carries regardless of what matches there.
@@ -98,22 +148,52 @@ const isDigit = (code: number): boolean => code >= 48 && code <= 57;
  * digit following a letter counts as a boundary too, because `utf8` and `v2`
  * are read as two parts.
  */
-const positionBonus = (text: string, i: number, w: Required<AlignWeights>): number => {
-  if (i === 0) return w.start;
-  const prev = text.charCodeAt(i - 1);
-  const here = text.charCodeAt(i);
-  if (SEPARATORS.has(text[i - 1] as string)) return w.boundary;
+const positionBonus = (
+  prev: number,
+  here: number,
+  w: Required<AlignWeights>,
+): number => {
+  // Position 0 is not handled here: it has no preceding character to read,
+  // and `prepareBonus` answers it directly. One place decides it.
+  if (isSeparator(prev)) return w.boundary;
   if (isLower(prev) && isUpper(here)) return w.camel;
   if (!isDigit(prev) && isDigit(here)) return w.boundary;
   return 0;
 };
 
-/** Fold to lowercase by code, for ASCII; other characters fall back. */
-const fold = (ch: string): string => {
-  const code = ch.charCodeAt(0);
-  if (isUpper(code)) return String.fromCharCode(code + 32);
-  if (code < 128) return ch;
-  return ch.toLowerCase();
+// Case folding, as a NUMBER rather than a string.
+//
+// Comparing two characters used to mean folding both to lowercase strings and
+// comparing those, which allocates two one-character strings per comparison —
+// and the comparison happens once per cell of the matrix. The same allocation
+// per inner-loop step that cost `fuzzySearch` 1.65x in v1.10.1, in a different
+// function.
+//
+// A number can stand in for the folded string only if two characters get the
+// same number exactly when their folded strings are equal. ASCII is easy. The
+// case that makes it subtle is the handful of characters whose lowercase is
+// *longer* than one unit — U+0130 LATIN CAPITAL I WITH DOT folds to `i` plus a
+// combining dot — and the one that would break a naive version is U+212A
+// KELVIN SIGN, which folds to plain ASCII `k` and must therefore collide with
+// `k` on purpose. So: a fold that is one unit long is represented by that
+// unit's code, which makes the Kelvin sign and `k` agree as they should, and a
+// fold that is longer is interned to an id above the code-point range, where
+// it can collide with nothing else. The map holds only multi-unit folds, of
+// which Unicode has a few dozen.
+const MULTI_FOLD = new Map<string, number>();
+let nextFoldId = 0x110000;
+
+const foldCode = (code: number): number => {
+  if (isUpper(code)) return code + 32;
+  if (code < 128) return code;
+  const folded = String.fromCharCode(code).toLowerCase();
+  if (folded.length === 1) return folded.charCodeAt(0);
+  let id = MULTI_FOLD.get(folded);
+  if (id === undefined) {
+    id = nextFoldId++;
+    MULTI_FOLD.set(folded, id);
+  }
+  return id;
 };
 
 // Gotoh's formulation needs two matrices, not one: `M` is the best alignment
@@ -139,6 +219,125 @@ const ensureRows = (size: number): void => {
   M_PREV = new Float64Array(capacity);
   G_ROW = new Float64Array(capacity);
   G_PREV = new Float64Array(capacity);
+};
+
+// What a candidate contributes to the recurrence depends only on the
+// CANDIDATE — the folded code at each position, the raw code for the
+// case-match bonus, and the position bonus, which reads the character before
+// it and nothing about the pattern. Computed inside the matrix they are
+// recomputed `m` times each; computed once they are `O(n)` work ahead of
+// `O(n·m)`. On the benchmark's pool that is three string allocations per cell
+// turned into three typed-array reads.
+let TEXT_FOLD = new Int32Array(256);
+let TEXT_RAW = new Int32Array(256);
+let TEXT_BONUS = new Float64Array(256);
+
+let PAT_FOLD = new Int32Array(64);
+let PAT_RAW = new Int32Array(64);
+
+const ensureText = (size: number): void => {
+  if (TEXT_FOLD.length >= size) return;
+  let capacity = TEXT_FOLD.length;
+  while (capacity < size) capacity *= 2;
+  TEXT_FOLD = new Int32Array(capacity);
+  TEXT_RAW = new Int32Array(capacity);
+  TEXT_BONUS = new Float64Array(capacity);
+};
+
+const ensurePattern = (size: number): void => {
+  if (PAT_FOLD.length >= size) return;
+  let capacity = PAT_FOLD.length;
+  while (capacity < size) capacity *= 2;
+  PAT_FOLD = new Int32Array(capacity);
+  PAT_RAW = new Int32Array(capacity);
+};
+
+/**
+ * Fill `TEXT_FOLD` and `TEXT_RAW` for one candidate.
+ *
+ * Separate from the bonus because the codes are needed for the whole
+ * candidate — the scan that rejects a candidate outright reads every position
+ * — while the bonus is only ever read inside the trimmed window. Computing
+ * both together made a *rejected* candidate pay for a bonus nothing would
+ * look at, which measured slower than the version this replaced.
+ */
+/**
+ * How many of the pattern's characters occur in order, and where the first one
+ * landed. Stores nothing.
+ *
+ * Most candidates a search looks at do not contain the pattern at all, and for
+ * those this is the entire cost of the call — so it writes no arrays, which a
+ * version that folded and stored in one pass was measurably slower for. It
+ * returns the first match position as well, because that is `lo`, and finding
+ * it again afterwards would be a third walk.
+ */
+let scanStart = 0;
+
+const scanInOrder = (text: string, pattern: string, n: number, m: number): number => {
+  let p = 0;
+  scanStart = 0;
+  // The pattern character is folded when it ADVANCES, not per position of the
+  // candidate — at most `m` folds for the whole scan instead of `n`. It also
+  // means a rejected candidate never touches the prepared pattern arrays, so
+  // nothing is set up for a call that is about to return.
+  let pc = foldCode(pattern.charCodeAt(0));
+  for (let i = 0; i < n; i++) {
+    if (foldCode(text.charCodeAt(i)) === pc) {
+      if (p === 0) scanStart = i;
+      p++;
+      if (p === m) return p;
+      pc = foldCode(pattern.charCodeAt(p));
+    }
+  }
+  return p;
+};
+
+/**
+ * Fill `TEXT_FOLD` and `TEXT_RAW` over `[from, n)`.
+ *
+ * `from` is the first position the pattern's first character occurs at, and
+ * nothing left of it can be part of an alignment — not the trim, which only
+ * ever looks right of it, and not the matrix, whose window starts there.
+ */
+const prepareCodes = (text: string, n: number, from: number): void => {
+  ensureText(n);
+  // One position of left context, because the position bonus at `from` asks
+  // what precedes it. Leaving it out read whichever candidate filled that
+  // slot last, which scored an interior match as though it began the string
+  // — caught by the equivalence run, not by the suite.
+  const start = from > 0 ? from - 1 : 0;
+  for (let i = start; i < n; i++) {
+    const code = text.charCodeAt(i);
+    TEXT_RAW[i] = code;
+    TEXT_FOLD[i] = foldCode(code);
+  }
+};
+
+/** Fill `TEXT_BONUS` over `[from, to]`, which is the window the matrix reads. */
+const prepareBonus = (from: number, to: number, w: Required<AlignWeights>): void => {
+  for (let i = from; i <= to; i++) {
+    TEXT_BONUS[i] = i === 0
+      ? w.start
+      : positionBonus(TEXT_RAW[i - 1] as number, TEXT_RAW[i] as number, w);
+  }
+};
+
+// A search ranks twenty thousand candidates against ONE pattern, so folding
+// the pattern per candidate is twenty thousand times the work it needs to be.
+// Strings compare by value, so this hits whether or not the caller reuses the
+// same reference.
+let LAST_PATTERN: string | null = null;
+
+/** Fill `PAT_FOLD` and `PAT_RAW` for one pattern, unless it is the last one. */
+const preparePattern = (pattern: string, m: number): void => {
+  if (pattern === LAST_PATTERN) return;
+  ensurePattern(m);
+  for (let i = 0; i < m; i++) {
+    const code = pattern.charCodeAt(i);
+    PAT_RAW[i] = code;
+    PAT_FOLD[i] = foldCode(code);
+  }
+  LAST_PATTERN = pattern;
 };
 
 const NEG = Number.NEGATIVE_INFINITY;
@@ -169,12 +368,12 @@ const NEG = Number.NEGATIVE_INFINITY;
 export const alignScore = (
   pattern: string,
   text: string,
-  weights: AlignWeights = {},
+  weights: AlignWeights = ALIGN_DEFAULTS,
 ): AlignResult => {
   if (typeof pattern !== 'string' || typeof text !== 'string') {
     return { score: 0, normalized: 0, matched: false };
   }
-  const w = weights === DEFAULTS ? DEFAULTS : { ...DEFAULTS, ...weights };
+  const w = mergeWeights(weights);
   const m = pattern.length;
   const n = text.length;
   if (m === 0) return { score: 0, normalized: 1, matched: true };
@@ -183,29 +382,28 @@ export const alignScore = (
   // A pattern whose characters are not all present, in order, has no
   // alignment — and checking that first is what keeps the matrix off the
   // common case of a query that simply does not apply.
-  let p = 0;
-  for (let i = 0; i < n && p < m; i++) {
-    if (fold(text[i] as string) === fold(pattern[p] as string)) p++;
+  if (scanInOrder(text, pattern, n, m) < m) {
+    return { score: 0, normalized: 0, matched: false };
   }
-  if (p < m) return { score: 0, normalized: 0, matched: false };
+  preparePattern(pattern, m);
+  prepareCodes(text, n, scanStart);
 
   // Trim the matrix to the only region that can hold the alignment: it cannot
   // start before the first occurrence of the pattern's first character, and
   // it cannot end after the last occurrence of its last. On a long candidate
   // with the match clustered — a path, a module name — that is most of the
   // columns, and the cost of finding out is two linear scans.
-  const firstChar = fold(pattern[0] as string);
-  const lastChar = fold(pattern[m - 1] as string);
-  let lo = 0;
-  while (lo < n && fold(text[lo] as string) !== firstChar) lo++;
+  const lastChar = PAT_FOLD[m - 1] as number;
+  const lo = scanStart;
   let hi = n - 1;
-  while (hi > lo && fold(text[hi] as string) !== lastChar) hi--;
+  while (hi > lo && TEXT_FOLD[hi] !== lastChar) hi--;
   // The position bonus reads the character *before* a match, so the window
   // keeps one column of context on its left — and `lo` is passed along rather
   // than slicing, because a slice would allocate and would renumber the
   // positions the bonus depends on.
   const span = hi - lo + 1;
 
+  prepareBonus(lo, hi, w);
   ensureRows(span + 1);
   let mRow = M_ROW;
   let mPrev = M_PREV;
@@ -220,19 +418,18 @@ export const alignScore = (
 
   let highest = NEG;
   for (let i = 1; i <= m; i++) {
-    const pc = fold(pattern[i - 1] as string);
-    const pRaw = pattern[i - 1] as string;
+    const pc = PAT_FOLD[i - 1] as number;
+    const pRaw = PAT_RAW[i - 1] as number;
     mRow[0] = NEG;
     gRow[0] = NEG;
     for (let j = 1; j <= span; j++) {
       // `j` indexes the window; `at` is the position in the whole candidate,
-      // which is what the position bonus has to be asked about.
+      // which is what the position bonus was computed against.
       const at = lo + j - 1;
-      const tRaw = text[at] as string;
       let matchHere = NEG;
-      if (fold(tRaw) === pc) {
-        let points = w.match + positionBonus(text, at, w);
-        if (tRaw === pRaw) points += w.caseMatch;
+      if (TEXT_FOLD[at] === pc) {
+        let points = w.match + (TEXT_BONUS[at] as number);
+        if (TEXT_RAW[at] === pRaw) points += w.caseMatch;
         // Coming from a match on the diagonal means these two characters are
         // adjacent in both strings, which is what earns the bonus. Coming
         // from a gap means they are not.
@@ -295,10 +492,10 @@ export const alignScore = (
 export const alignPositions = (
   pattern: string,
   text: string,
-  weights: AlignWeights = {},
+  weights: AlignWeights = ALIGN_DEFAULTS,
 ): number[] | null => {
   if (typeof pattern !== 'string' || typeof text !== 'string') return null;
-  const w = { ...DEFAULTS, ...weights };
+  const w = mergeWeights(weights);
   const m = pattern.length;
   const n = text.length;
   if (m === 0) return [];
@@ -307,6 +504,15 @@ export const alignPositions = (
   // The same recurrence as `alignScore`, kept whole rather than in two rows,
   // because recovering *where* the characters landed needs each cell's
   // predecessor and two rows only carry the value.
+  // The same rejection the scorer does, and for the same reason: without it a
+  // candidate the pattern does not occur in allocated four matrices and ran
+  // the whole recurrence to discover that every cell of the last row was
+  // unreachable. Measured at 7.4 µs to return `null`.
+  if (scanInOrder(text, pattern, n, m) < m) return null;
+  preparePattern(pattern, m);
+  prepareCodes(text, n, 0);
+  prepareBonus(0, n - 1, w);
+
   const width = n + 1;
   const mat = new Float64Array((m + 1) * width).fill(NEG);
   const gap = new Float64Array((m + 1) * width).fill(NEG);
@@ -319,14 +525,13 @@ export const alignPositions = (
   for (let j = 0; j <= n; j++) gap[j] = 0;
 
   for (let i = 1; i <= m; i++) {
-    const pc = fold(pattern[i - 1] as string);
-    const pRaw = pattern[i - 1] as string;
+    const pc = PAT_FOLD[i - 1] as number;
+    const pRaw = PAT_RAW[i - 1] as number;
     for (let j = 1; j <= n; j++) {
       const here = i * width + j;
-      const tRaw = text[j - 1] as string;
-      if (fold(tRaw) === pc) {
-        let points = w.match + positionBonus(text, j - 1, w);
-        if (tRaw === pRaw) points += w.caseMatch;
+      if (TEXT_FOLD[j - 1] === pc) {
+        let points = w.match + (TEXT_BONUS[j - 1] as number);
+        if (TEXT_RAW[j - 1] === pRaw) points += w.caseMatch;
         const fromMatch = mat[(i - 1) * width + (j - 1)] as number;
         const fromGap = gap[(i - 1) * width + (j - 1)] as number;
         const viaMatch = fromMatch > NEG ? fromMatch + points + w.consecutive : NEG;

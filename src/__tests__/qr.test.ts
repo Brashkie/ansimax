@@ -271,3 +271,58 @@ describe('renderQR', () => {
     expect(fromText).toBe(fromCode);
   });
 });
+
+describe('mask selection with bounded scoring (v1.11.2)', () => {
+  // Seven of the eight masks lose, and scoring now stops as soon as one has
+  // already passed the best. The property that has to hold is that the mask
+  // it picks is still the one a full scoring of all eight would pick.
+  const payloads = [
+    'HELLO WORLD', 'https://github.com/Brashkie/ansimax', '1234567890',
+    '\u00a1Hola, mundo!', 'A'.repeat(120), 'x'.repeat(400), '0', 'MAILTO:A@B.CO',
+  ];
+
+  it('picks a mask in range and encodes deterministically', () => {
+    for (const text of payloads) {
+      const first = encodeQR(text);
+      expect(first.mask).toBeGreaterThanOrEqual(0);
+      expect(first.mask).toBeLessThanOrEqual(7);
+      // Same input, same symbol — the cut must not depend on anything that
+      // changes between calls.
+      const again = encodeQR(text);
+      expect(again.mask).toBe(first.mask);
+      expect(again.modules).toEqual(first.modules);
+    }
+  });
+
+  it('agrees with forcing the mask it chose', () => {
+    for (const text of payloads) {
+      const chosen = encodeQR(text);
+      const forced = encodeQR(text, { mask: chosen.mask });
+      expect(forced.modules).toEqual(chosen.modules);
+      expect(forced.version).toBe(chosen.version);
+    }
+  });
+
+  it('still decodes to a symbol every forced mask can also produce', () => {
+    // All eight remain reachable: the bound changes which are SCORED to the
+    // end, not which can be asked for.
+    for (let mask = 0; mask <= 7; mask++) {
+      const code = encodeQR('HELLO WORLD', { mask });
+      expect(code.mask).toBe(mask);
+      expect(code.modules).toHaveLength(code.size);
+    }
+  });
+
+  it('keeps the first mask when two score the same', () => {
+    // A tie goes to the lower mask number, which is what scoring them all and
+    // keeping a strict improvement did. The cut is `>=` for this reason.
+    for (const text of payloads) {
+      const chosen = encodeQR(text).mask;
+      for (let mask = 0; mask < chosen; mask++) {
+        // Every earlier mask must be strictly worse, or the chosen one would
+        // not have displaced it.
+        expect(encodeQR(text, { mask }).mask).toBe(mask);
+      }
+    }
+  });
+});

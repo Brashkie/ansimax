@@ -1,6 +1,6 @@
 {
   "name": "ansimax",
-  "version": "1.11.1",
+  "version": "1.11.2",
   "description": "Zero-dependency CLI rendering library: colors, gradients, animations, ASCII art, pixel art, components, and themes — all in TypeScript.",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -34,7 +34,7 @@
     "typecheck": "tsc --noEmit",
     "verify": "npm run verify:docs && npm run verify:algos",
     "verify:docs": "node .verify/check-examples.mjs && node .verify/check-links.mjs && node .verify/check-claims.mjs README.md README.es.md CHANGELOG.md llms.txt docs/README.md docs/architecture.md docs/architecture.es.md docs/gallery.md docs/gallery.es.md docs/roadmap.md docs/roadmap.es.md docs/release-notes.md docs/release-notes.es.md docs/examples-ts.md docs/examples-mjs.md docs/examples-cjs.md docs/showcase.md",
-    "verify:algos": "node .verify/spring-exact.mjs && node .verify/align-optimal.mjs && node .verify/deflate-identical.mjs",
+    "verify:algos": "node .verify/spring-exact.mjs && node .verify/align-optimal.mjs && node .verify/deflate-identical.mjs && node .verify/identical-to-published.mjs",
     "prepublishOnly": "npm run build && npm run test",
     "release": "npm version patch && git push --follow-tags",
     "release:minor": "npm version minor && git push --follow-tags",

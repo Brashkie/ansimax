@@ -3,6 +3,202 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.11.2] — Phases 11 to 14 improved, and three plans the profile refused
+
+Every figure was measured in one process with the two builds interleaved,
+best of five, against the **published 1.11.1**. Nothing here changes an
+answer: `npm run verify:algos` compares the two builds over **149,425**
+inputs — alignment scores and positions, palettes, Sixel streams, palette
+mappings, QR symbols module by module, and every shape of styled node — and
+reports zero differing.
+
+### Phase 11 — the ranking was doing the candidate's work once per pattern character
+
+`alignScore` folded characters to lowercase STRINGS and asked
+`positionBonus` for a position's bonus inside the matrix. Both depend only on
+the candidate, and the matrix has `m` rows, so both ran `m` times for every
+position. The fold is now a number and the bonus is computed once per
+position, which leaves the inner loop reading typed arrays and doing
+arithmetic.
+
+```
+fuzzySearch/20k-ranked      21,503 -> 14,706 µs     1.46x
+align/score                  0.144 ->   0.080 µs    1.80x
+alignPositions/rejected      7,391 ->      78 ns    95.34x
+```
+
+That last one is not a speedup, it is a missing check: `alignPositions`
+allocated four `(m+1)·(n+1)` matrices and ran the whole recurrence before
+discovering that the pattern did not occur in the candidate at all. It now
+answers that first, the same way the scorer does.
+
+Representing a folded character as a number is only sound if two characters
+get the same number exactly when their folded strings match, and two
+characters make that subtle. U+212A KELVIN SIGN lowercases to plain ASCII
+`k`, so it has to collide with `k` deliberately; U+0130 LATIN CAPITAL I WITH
+DOT lowercases to `i` plus a combining dot, two units, so it must NOT collide
+with `i`. A fold one unit long is that unit's code and a longer one is
+interned above the code-point range, which gets both right.
+
+**`ALIGN_DEFAULTS` is now exported** — frozen, so no caller can re-rank the
+whole process with one assignment, and readable, so tuning one weight does
+not mean guessing the other seven.
+
+```js
+import { ALIGN_DEFAULTS, alignScore } from 'ansimax';
+
+ALIGN_DEFAULTS.camel;                                                   // 7
+alignScore('un', 'userName', { ...ALIGN_DEFAULTS, camel: 40 }).score;   // 75
+```
+
+It is also the sentinel `fuzzySearch({ rank: true })` passes, and that
+mattered more than it looks. The weights were merged with
+`{ ...DEFAULTS, ...weights }`, which allocated a merged object per candidate
+— twenty thousand per search. Worse, freezing the defaults made that spread
+**4.5x slower**: 85 ns against 19 ns for an ordinary object. Reading the eight
+fields explicitly keeps the freeze and skips the slow path, and an identity
+check means a call that passes no weights does neither.
+
+### Phase 12 — the eight QR masks are a search, so it can be bounded
+
+Only the lowest-scoring mask is kept, every penalty rule adds a non-negative
+amount, and nothing ever subtracts — so a partial score that has already
+reached the best complete score cannot come down, and the mask it belongs to
+cannot win. Scoring stops there. The cut is `>=`, which keeps a tie going to
+the mask tried first, exactly as scoring all eight and keeping a strict
+improvement did.
+
+Rule 2 also moved to the front. The rules are a sum, so their order cannot
+change a complete score, and the 2x2-block rule is the largest contributor on
+most symbols — which makes it the one that puts a losing mask over the bound
+soonest. That reordering alone took v10 from 1.07x to 1.23x.
+
+```
+qr/encode-url                  229 ->    208 µs      1.10x
+qr/encode-v10                  909 ->    738 µs      1.23x
+qr/encode-large (1.2 kB)     4,480 ->  3,334 µs      1.34x
+```
+
+1,076 symbols compared module by module against the published build, across
+all four error-correction levels: identical.
+
+### Phase 13 — plugins can say which order they go in
+
+Phase 13 built `topoSort` in v1.7.6 and gave it pipeline stages to order.
+Plugins had no way to use it, so a plugin that extends another's theme, or
+refines a capability the other registers, depended on the alphabetical order
+a scan happened to produce.
+
+```json
+{
+  "name": "ansimax-plugin-neon-dark",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./plugin.js", "after": ["ansimax-plugin-neon"] }
+}
+```
+
+`discoverPlugins` returns them in dependency order now, ties keeping the
+alphabetical order so a scan is still the same from one run to the next. Two
+decisions are worth stating:
+
+- **A missing dependency is reported, not fatal.** It lands in the manifest's
+  new `missing` field, because an optional dependency is a real thing and a
+  plugin that works better alongside another still works alone — and
+  "I installed it and nothing happened" usually has its answer there.
+- **A cycle is reported, not thrown.** Discovery's contract is that it tells
+  you what it found and what is wrong with it. Throwing from a scan would let
+  one bad package in `node_modules` take down a program that never asked for
+  it. The plugins in the loop stay in alphabetical order and each gets a
+  problem naming the loop.
+
+### Phase 14 — a stylesheet stopped being a list
+
+`resolve` tested every rule against every node, so a node paid for rules
+naming types it is not and ids it does not have, and the cost grew with the
+sheet. A browser does not do that, and the reason is cheap to copy: a rule
+naming `#total` can only match the node with that id, so file it under the
+id and a node with another id never looks at it. Classes and types the same;
+what is left is genuinely universal and short. A rule naming several classes
+is filed under the first, since the node must have them all.
+
+The point is not the constant factor, it is that the curve went flat:
+
+```
+rules in sheet      1.11.1        1.11.2     ratio
+    12              0.301 µs      0.115 µs    2.63x
+    44              0.465 µs      0.115 µs    4.06x
+   204              1.164 µs      0.129 µs    9.02x
+   804              3.343 µs      0.142 µs   23.58x
+```
+
+Each rule's properties are also flattened at compile time, which removes an
+`Object.entries` allocation per rule per node. `explain` reports the same
+selectors in the same order, verified over every shape of node a sheet with
+ids, classes, types, states and multi-class rules can be asked about.
+
+### Measured and REJECTED — do not retry these
+
+Three plans, two of them mine from this release and one from the notes. The
+rule that caught all three is the same one: profile, then measure the change
+against the published build.
+
+- **Carrying the partition key beside the index in `medianCutPalette`.** The
+  quickselect reads `arr[order[k]]`, an indirect load per element, and
+  gathering the range once to partition both arrays in lockstep should have
+  turned every level after the first into a sequential read. It measured
+  0.96x–0.99x. `order` is 48 KB and sits in L2, so the gather was never a
+  cache miss — one extra load, against extra stores on every swap.
+- **Bounding the palette mapper's nearest-entry search on the first
+  coordinate.** Sort the entries by lightness, start at the nearest and stop
+  when its square exceeds the best distance: exact, and asymptotically
+  better. The crossover is at about 192 entries and a Sixel palette tops out
+  at 256, so the whole useful range sits at or below it — 0.59x–0.80x from 8
+  to 96 entries. The reasoning is recorded in the source so the next reader
+  does not re-plan it.
+- **`adler32`.** A profile put it at **31.6%** of a deflate, the largest item
+  in it. Timed on its own it runs at 1,200 MB/s and is **2.2%**. V8's
+  sampling profiler misattributes a tight numeric loop badly, and the check
+  is to time the function alone before believing its share. It was already
+  blocked at NMAX and already carries a note that zlib's DO16 unrolling
+  measured slower here. Nothing to fix.
+
+A fourth plan was dropped rather than rejected: optimal mixed-mode
+segmentation for QR, which would shrink some payloads by a version. It is a
+dynamic program whose cost model has to agree with the bit counter exactly,
+and this project's standard for codec work is verification against an
+external decoder. It stays open, with that standard attached.
+
+### Fixed
+
+- A profile of `encodeSixel` reported `partition3` at **78.5%**, which sent
+  the first hour of this release at the wrong function. The harness was
+  calling `medianCutPalette(img, 64)` — the second argument is an *options
+  object*, so it silently ran 256 colours and 255 splits. At the real 64 it
+  is 5.9%. Three ad-hoc harnesses had the same mistake, and the tell was
+  three "different" cases reporting identical times.
+- `.verify/`'s harnesses each hard-coded an absolute path to the machine they
+  were written on, so committing them would have shipped scripts nobody else
+  could run. They derive the repository root from their own location now, and
+  the deflate harness fetches its reference build from the registry instead
+  of expecting an unpacked copy. `npm run verify` runs all of them.
+- `llms.txt` is listed in `package.json`'s `files` but was never committed,
+  so it reached neither the repository nor the 1.11.1 tarball — the release
+  it was published for. It is in both now.
+- A `.d.ts` subpath entry in a v1.0.x changelog entry advertised an import
+  the package has never supported; the documentation checker verifies
+  documented subpaths against `package.json` now, which is what found it.
+
+### Tests
+
+4,806 tests across 58 suites, 100% of statements, functions and lines.
+Three guards were deleted rather than covered, each because this release made
+it unreachable and each replaced by the comment saying why: the position
+bonus no longer needs its own check for position zero, and the cascade no
+longer needs to re-test an id or a class list that the index already
+guaranteed.
+
+---
+
 ## [1.11.0] — Phases 13 and 14 closed, springs solved instead of stepped
 
 Every figure here was measured in one process with the two builds interleaved,

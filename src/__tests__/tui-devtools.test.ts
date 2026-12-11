@@ -378,3 +378,120 @@ describe('applyStyle (v1.11.0)', () => {
     expect(stripAnsi(applyStyle('x', { color: 196, bg: 21 }))).toBe('x');
   });
 });
+
+describe('rule indexing (v1.11.2)', () => {
+  // The resolver files rules by their most selective part instead of testing
+  // every rule against every node. These are the ways that filing can lose a
+  // rule it should have kept.
+  const sheet = createStyleSheet({
+    '*': { color: '#aaa' },
+    heading: { bold: true },
+    '.muted': { dim: true },
+    '.a.b': { italic: true },
+    '#total': { color: '#0f0' },
+    'row:focus': { bg: '#333' },
+    'button.primary': { underline: true },
+    'button.primary:focus': { bg: '#555' },
+  });
+
+  it('finds a rule filed under a class the node lists second', () => {
+    expect(sheet.resolve({ type: 'x', classes: ['b', 'a'] }).italic).toBe(true);
+    expect(sheet.resolve({ type: 'x', classes: ['b'] }).italic).toBeUndefined();
+  });
+
+  it('keeps a rule out when only part of a multi-class selector is present', () => {
+    expect(sheet.resolve({ type: 'x', classes: ['a'] }).italic).toBeUndefined();
+  });
+
+  it('reaches id, class, type and universal rules in one resolve', () => {
+    const out = sheet.resolve({ type: 'heading', id: 'total', classes: ['muted'] });
+    expect(out).toEqual({ color: '#0f0', bold: true, dim: true });
+  });
+
+  it('still applies the cascade least-specific first', () => {
+    expect(sheet.explain({ type: 'heading', id: 'total', classes: ['muted'] }))
+      .toEqual(['*', 'heading', '.muted', '#total']);
+  });
+
+  it('rejects a class rule that also names another type', () => {
+    // `button.primary` is filed under the class, so a node with that class
+    // but a different type reaches the rule and has to be turned away.
+    expect(sheet.resolve({ type: 'link', classes: ['primary'] }).underline).toBeUndefined();
+    expect(sheet.resolve({ type: 'button', classes: ['primary'] }).underline).toBe(true);
+  });
+
+  it('matches a state rule only with the state', () => {
+    expect(sheet.resolve({ type: 'row' }).bg).toBeUndefined();
+    expect(sheet.resolve({ type: 'row', state: ['focus'] }).bg).toBe('#333');
+    expect(sheet.resolve({ type: 'button', classes: ['primary'], state: ['focus'] }).bg).toBe('#555');
+  });
+
+  it('does not leak one query into the next', () => {
+    const first = sheet.resolve({ type: 'heading', id: 'total' });
+    sheet.resolve({ type: 'row', classes: ['muted'], state: ['focus'] });
+    sheet.explain({ type: 'button', classes: ['primary'] });
+    expect(sheet.resolve({ type: 'heading', id: 'total' })).toEqual(first);
+  });
+
+  it('answers a node that matches nothing but the universal rule', () => {
+    expect(sheet.resolve({ type: 'nothing' })).toEqual({ color: '#aaa' });
+    expect(sheet.explain({ type: 'nothing' })).toEqual(['*']);
+    expect(sheet.resolve({})).toEqual({ color: '#aaa' });
+  });
+
+  it('ignores a class list that is not an array', () => {
+    expect(sheet.resolve({ type: 'x', classes: 'muted' as unknown as string[] }).dim)
+      .toBeUndefined();
+  });
+
+  it('resolves the same answers as a plain scan over every rule', () => {
+    // The property the indexing has to preserve, stated directly: for every
+    // node, the same rules in the same order.
+    const rules: Record<string, { color?: string }> = {};
+    const types = ['a', 'b', 'c'];
+    for (const t of types) { rules[t] = { color: `#${t}${t}${t}` }; rules[`${t}:on`] = { color: '#111' }; }
+    for (const c of ['p', 'q']) rules[`.${c}`] = { color: '#222' };
+    rules['#only'] = { color: '#333' };
+    rules['*'] = { color: '#444' };
+    const indexed = createStyleSheet(rules);
+    const compiled = Object.entries(rules);
+    for (const type of [...types, 'z']) {
+      for (const classes of [[], ['p'], ['q'], ['p', 'q']]) {
+        for (const id of [undefined, 'only', 'other']) {
+          for (const state of [[], ['on']]) {
+            const query = { type, classes, id, state };
+            const got = indexed.explain(query);
+            // Every selector that genuinely applies, in declaration order.
+            const want = compiled
+              .filter(([selector]) => {
+                if (selector === '*') return true;
+                const [head, ...tail] = selector.split(':');
+                if (tail.length > 0 && !state.includes(tail[0] as string)) return false;
+                if ((head as string).startsWith('#')) return id === (head as string).slice(1);
+                if ((head as string).startsWith('.')) return classes.includes((head as string).slice(1));
+                return head === type;
+              })
+              .map(([selector]) => selector);
+            expect(new Set(got)).toEqual(new Set(want));
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('candidates arriving out of cascade order (v1.11.2)', () => {
+  it('orders two class rules by declaration, not by the node class order', () => {
+    // The node lists `a` before `b`, so the `.a` bucket is visited first —
+    // but `.b` was declared first and has the lower rank, so the candidate
+    // list has to be put back in order rather than taken as it arrives.
+    const sheet = createStyleSheet({ '.b': { color: '#b' }, '.a': { color: '#a' } });
+    expect(sheet.explain({ classes: ['a', 'b'] })).toEqual(['.b', '.a']);
+    expect(sheet.resolve({ classes: ['a', 'b' ] }).color).toBe('#a');
+  });
+
+  it('is the same answer whichever order the node lists its classes', () => {
+    const sheet = createStyleSheet({ '.b': { color: '#b' }, '.a': { color: '#a' } });
+    expect(sheet.resolve({ classes: ['a', 'b'] })).toEqual(sheet.resolve({ classes: ['b', 'a'] }));
+  });
+});

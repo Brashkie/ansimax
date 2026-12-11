@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve, join } from 'node:path';
 
 // The repo root, from this script's own location: a harness that hard-codes an
@@ -21,7 +21,11 @@ if (files.length === 0) {
 }
 
 const FENCE = /```(js|ts|javascript|typescript)\n([\s\S]*?)```/g;
-const lib = await import(`${ROOT}/dist/index.mjs`);
+// A file:// URL, not a path — see check-examples.mjs for why a Windows drive
+// letter breaks the ESM loader.
+const DIST = pathToFileURL(join(ROOT, 'dist/index.mjs')).href;
+
+const lib = await import(DIST);
 const EXPORTS = Object.keys(lib).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== 'default');
 
 // A claim worth checking: `something;  // → 7` or `something;   // 97 bytes`.
@@ -66,7 +70,7 @@ for (const rel of files) {
     if (claims.length === 0) continue;
 
     const selfContained = /\b(import|require)\b/.test(block);
-    const prelude = `import * as __ax from '${ROOT}/dist/index.mjs';\n`
+    const prelude = `import * as __ax from '${DIST}';\n`
       + (selfContained ? '' : `const { ${EXPORTS.join(', ')} } = __ax;\nvoid [${EXPORTS.join(', ')}];\n`)
       + `const __out = [];\n`
       + `const __same = (a, b) => {\n`
@@ -105,7 +109,7 @@ for (const rel of files) {
       + `process.on('exit', () => process.stdout.write('\\u0000' + JSON.stringify(__out)));\n`;
 
     const file = join(work, `claim-${index}.mjs`);
-    writeFileSync(file, prelude + body.replace(/from ['"]ansimax['"]/g, `from '${ROOT}/dist/index.mjs'`));
+    writeFileSync(file, prelude + body.replace(/from ['"]ansimax['"]/g, `from '${DIST}'`));
     let out = '';
     try {
       out = execFileSync(process.execPath, [file], { stdio: 'pipe', timeout: 20000 }).toString();

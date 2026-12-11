@@ -8,6 +8,202 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.11.2 — Fases 11 a 14 mejoradas, y tres planes que el perfil rechazó
+
+Cada cifra se midió en un proceso con las dos builds intercaladas, mejor de
+cinco, contra la **1.11.1 publicada**. Nada acá cambia una respuesta:
+`npm run verify:algos` compara las dos builds sobre **149.425** entradas
+—puntajes y posiciones de alineación, paletas, streams Sixel, mapeos de
+paleta, símbolos QR módulo por módulo, y cada forma de nodo con estilo— y
+reporta cero diferencias.
+
+#### Fase 11 — el ranking hacía el trabajo del candidato una vez por carácter del patrón
+
+`alignScore` plegaba caracteres a **strings** en minúscula y le pedía a
+`positionBonus` el bonus de una posición dentro de la matriz. Las dos cosas
+dependen sólo del candidato, y la matriz tiene `m` filas, así que las dos
+corrían `m` veces por cada posición. El plegado ahora es un número y el bonus
+se calcula una vez por posición, lo que deja el bucle interno leyendo arrays
+tipados y haciendo aritmética.
+
+```
+fuzzySearch/20k-ranked      21.503 -> 14.706 µs     1,46x
+align/score                  0,144 ->   0,080 µs    1,80x
+alignPositions/rejected      7.391 ->      78 ns   95,34x
+```
+
+El último no es una optimización, es un chequeo que faltaba: `alignPositions`
+asignaba cuatro matrices de `(m+1)·(n+1)` y corría la recurrencia completa
+antes de descubrir que el patrón no aparecía en el candidato. Ahora responde
+eso primero, igual que el scorer.
+
+Representar un carácter plegado como número sólo es correcto si dos caracteres
+obtienen el mismo número exactamente cuando sus strings plegados coinciden, y
+dos caracteres hacen eso sutil. U+212A SIGNO KELVIN baja a la `k` ASCII, así
+que tiene que colisionar con `k` deliberadamente; U+0130 I LATINA MAYÚSCULA
+CON PUNTO baja a `i` más un punto combinante, dos unidades, así que NO debe
+colisionar con `i`. Un plegado de una unidad es el código de esa unidad y uno
+más largo se internaliza por encima del rango de code points, lo que acierta
+los dos.
+
+**`ALIGN_DEFAULTS` ahora se exporta** — congelado, para que ningún caller
+re-ordene todo el proceso con una asignación, y legible, para que ajustar un
+peso no signifique adivinar los otros siete.
+
+```js
+import { ALIGN_DEFAULTS, alignScore } from 'ansimax';
+
+ALIGN_DEFAULTS.camel;                                                   // 7
+alignScore('un', 'userName', { ...ALIGN_DEFAULTS, camel: 40 }).score;   // 75
+```
+
+Es además el centinela que pasa `fuzzySearch({ rank: true })`, y eso importó
+más de lo que parece. Los pesos se fusionaban con `{ ...DEFAULTS, ...weights }`,
+que asignaba un objeto por candidato — veinte mil por búsqueda. Peor: congelar
+los defaults hizo ese spread **4,5x más lento**, 85 ns contra 19 ns de un
+objeto normal. Leer los ocho campos explícitamente conserva el congelado y
+evita el camino lento, y un chequeo de identidad hace que una llamada sin
+pesos no haga ninguna de las dos cosas.
+
+#### Fase 12 — las ocho máscaras del QR son una búsqueda, así que se puede acotar
+
+Sólo se conserva la máscara de menor puntaje, cada regla de penalización suma
+una cantidad no negativa, y nada resta nunca — así que un puntaje parcial que
+ya alcanzó al mejor completo no puede bajar, y la máscara a la que pertenece
+no puede ganar. La puntuación se corta ahí. El corte es `>=`, que mantiene el
+empate a favor de la máscara probada primero, exactamente como hacía puntuar
+las ocho y quedarse con una mejora estricta.
+
+La regla 2 también pasó al frente. Las reglas son una suma, así que su orden no
+puede cambiar un puntaje completo, y la de bloques 2x2 es la que más aporta en
+la mayoría de los símbolos — la que empuja a una máscara perdedora sobre la
+cota antes. Ese reordenamiento solo llevó la v10 de 1,07x a 1,23x.
+
+```
+qr/encode-url                  229 ->    208 µs      1,10x
+qr/encode-v10                  909 ->    738 µs      1,23x
+qr/encode-large (1,2 kB)     4.480 ->  3.334 µs      1,34x
+```
+
+1.076 símbolos comparados módulo por módulo contra la build publicada, en los
+cuatro niveles de corrección de errores: idénticos.
+
+#### Fase 13 — los plugins pueden decir en qué orden van
+
+La fase 13 construyó `topoSort` en la v1.7.6 y le dio etapas de pipeline para
+ordenar. Los plugins no tenían manera de usarlo, así que un plugin que extiende
+el tema de otro, o que refina una capacidad que el otro registra, dependía del
+orden alfabético que un escaneo produjera.
+
+```json
+{
+  "name": "ansimax-plugin-neon-dark",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./plugin.js", "after": ["ansimax-plugin-neon"] }
+}
+```
+
+`discoverPlugins` ahora los devuelve en orden de dependencia, con los empates
+conservando el orden alfabético para que un escaneo siga siendo el mismo de una
+corrida a otra. Dos decisiones vale enunciarlas:
+
+- **Una dependencia ausente se reporta, no es fatal.** Cae en el nuevo campo
+  `missing` del manifiesto, porque una dependencia opcional es algo real y un
+  plugin que funciona mejor al lado de otro igual funciona solo — y "lo instalé
+  y no pasó nada" normalmente tiene su respuesta ahí.
+- **Un ciclo se reporta, no se lanza.** El contrato del descubrimiento es que
+  te dice qué encontró y qué está mal con eso. Lanzar desde un escaneo dejaría
+  que un paquete malo en `node_modules` tumbe un programa que nunca lo pidió.
+  Los plugins del bucle conservan su orden alfabético y cada uno recibe un
+  problema que nombra el bucle.
+
+#### Fase 14 — una hoja de estilos dejó de ser una lista
+
+`resolve` probaba cada regla contra cada nodo, así que un nodo pagaba por
+reglas que nombran tipos que no es e ids que no tiene, y el costo crecía con la
+hoja. Un navegador no hace eso, y la razón es barata de copiar: una regla que
+nombra `#total` sólo puede matchear al nodo con ese id, así que se archiva bajo
+el id y un nodo con otro id nunca la mira. Clases y tipos, igual; lo que queda
+es genuinamente universal y corto. Una regla que nombra varias clases se
+archiva bajo la primera, ya que el nodo debe tenerlas todas.
+
+Lo importante no es el factor constante, es que la curva se aplanó:
+
+```
+reglas en la hoja    1.11.1        1.11.2     ratio
+    12              0,301 µs      0,115 µs    2,63x
+    44              0,465 µs      0,115 µs    4,06x
+   204              1,164 µs      0,129 µs    9,02x
+   804              3,343 µs      0,142 µs   23,58x
+```
+
+Las propiedades de cada regla además se aplanan en compilación, lo que quita
+una asignación de `Object.entries` por regla y por nodo. `explain` reporta los
+mismos selectores en el mismo orden, verificado sobre cada forma de nodo que
+una hoja con ids, clases, tipos, estados y reglas multi-clase pueda recibir.
+
+#### Medido y RECHAZADO — no reintentar esto
+
+Tres planes, dos míos de esta versión y uno de las notas. La regla que cazó a
+los tres es la misma: perfilar, y después medir el cambio contra la build
+publicada.
+
+- **Llevar la clave de partición al lado del índice en `medianCutPalette`.** El
+  quickselect lee `arr[order[k]]`, una carga indirecta por elemento, y juntar
+  el rango una vez para particionar los dos arrays en paralelo debería haber
+  vuelto secuencial cada nivel después del primero. Midió 0,96x–0,99x. `order`
+  son 48 KB y vive en L2, así que la indirección nunca fue un fallo de caché:
+  una carga extra, contra stores extra en cada swap.
+- **Acotar la búsqueda del vecino más cercano del mapeador de paleta sobre la
+  primera coordenada.** Ordenar las entradas por luminosidad, arrancar en la
+  más cercana y detenerse cuando su cuadrado supera la mejor distancia: exacto,
+  y asintóticamente mejor. El cruce está cerca de 192 entradas y una paleta
+  Sixel tope en 256, así que todo el rango útil queda en el cruce o por debajo
+  — 0,59x–0,80x de 8 a 96 entradas. El razonamiento quedó en el código para que
+  el próximo lector no lo replanifique.
+- **`adler32`.** Un perfil lo puso en el **31,6%** de un deflate, el ítem más
+  grande. Medido solo corre a 1.200 MB/s y es el **2,2%**. El profiler de
+  muestreo de V8 atribuye muy mal un bucle numérico apretado, y el chequeo es
+  medir la función sola antes de creerle su porcentaje. Ya estaba bloqueado a
+  NMAX y ya trae una nota de que el desenrollado DO16 de zlib midió más lento
+  acá. Nada que arreglar.
+
+Un cuarto plan se descartó en vez de rechazarse: la segmentación óptima de
+modos mixtos para QR, que encogería algunos payloads una versión. Es un
+programa dinámico cuyo modelo de costo tiene que coincidir exactamente con el
+contador de bits, y el estándar de este proyecto para trabajo de códecs es
+verificar contra un decodificador externo. Queda abierto, con ese estándar
+adjunto.
+
+#### Corregido
+
+- Un perfil de `encodeSixel` reportó `partition3` en el **78,5%**, lo que mandó
+  la primera hora de esta versión a la función equivocada. El harness llamaba
+  `medianCutPalette(img, 64)` — el segundo argumento es un *objeto de
+  opciones*, así que corría 256 colores y 255 cortes en silencio. A los 64
+  reales es el 5,9%. Tres harnesses ad-hoc tenían el mismo error, y la señal
+  fueron tres casos "distintos" reportando tiempos idénticos.
+- Los harnesses de `.verify/` tenían cada uno una ruta absoluta de la máquina
+  donde se escribieron, así que commitearlos habría enviado scripts que nadie
+  más podía correr. Ahora derivan la raíz del repo de su propia ubicación, y el
+  de deflate baja su build de referencia del registry en vez de esperar una
+  copia desempaquetada. `npm run verify` los corre todos.
+- `llms.txt` está listado en el `files` de `package.json` pero nunca se
+  commiteó, así que no llegó ni al repositorio ni al tarball de la 1.11.1 — la
+  release que se publicó por él. Ahora está en los dos.
+
+#### Tests
+
+4.806 tests en 58 suites, 100% de statements, functions y lines. Tres guardas
+se borraron en vez de cubrirse, cada una porque esta versión la volvió
+inalcanzable y cada una reemplazada por el comentario que dice por qué: el
+bonus de posición ya no necesita su propio chequeo de la posición cero, y la
+cascada ya no necesita re-probar un id ni una lista de clases que el índice ya
+garantizó.
+
+
+---
+
 ### v1.11.0 — Fases 13 y 14 cerradas, y springs resueltos en vez de integrados
 
 > La entrada completa, con cada medición, está en

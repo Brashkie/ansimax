@@ -871,8 +871,16 @@ export const createPaletteMapper = (
       t0 = r; t1 = g; t2 = b;
     }
 
+    // One pass over the palette. A bound on the first coordinate — sort the
+    // entries by it, start at the nearest and stop when its square exceeds
+    // the best distance so far — is exact and asymptotically better, and it
+    // was measured and rejected in v1.11.2: the binary search and the
+    // outward walk cost more than they save until about 192 entries, and a
+    // Sixel palette tops out at 256. It lost 20-40% over the sizes anyone
+    // actually uses. Do not re-plan it without a palette far larger than
+    // this function is for.
     let best = 0;
-    let bestDist = Infinity;
+    let bestDist = Number.POSITIVE_INFINITY;
     for (let i = 0; i < n; i++) {
       const d0 = t0 - (p0[i] as number);
       const d1 = t1 - (p1[i] as number);

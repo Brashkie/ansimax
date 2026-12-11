@@ -1863,3 +1863,181 @@ which is what keeps two packages shipping a `dracula` theme from colliding.
 
 ---
 
+## Tuning what a match is worth (v1.11.2)
+
+`fuzzySearch({ rank: true })` orders by how the pattern lines up, and the
+ordering is a sum of named bonuses. Those numbers are now readable:
+
+```js
+import { ALIGN_DEFAULTS } from 'ansimax';
+
+ALIGN_DEFAULTS;
+// {
+//   match: 16, consecutive: 8, start: 8, boundary: 8,
+//   camel: 7, caseMatch: 2, gapOpen: -5, gapExtend: -1
+// }
+```
+
+Which matters because the default ranking makes a judgement call, and it is
+one you may disagree with. `un` against three spellings of the same name:
+
+```js
+import { ALIGN_DEFAULTS, fuzzySearch } from 'ansimax';
+
+const names = ['userName', 'user_name', 'username'];
+
+fuzzySearch('un', names, { rank: true }).map((r) => r.value);
+// [ 'user_name', 'userName', 'username' ]
+
+fuzzySearch('un', names, { rank: { ...ALIGN_DEFAULTS, camel: 40 } }).map((r) => r.value);
+// [ 'userName', 'user_name', 'username' ]
+```
+
+A separator boundary scores 8 and a camelCase hump scores 7, so `user_name`
+wins by one point. Raise the hump above the separator and the order flips.
+Neither is right in general; what the defaults can do is be visible.
+
+The object is frozen, and deliberately:
+
+```js
+Object.isFrozen(ALIGN_DEFAULTS);   // true
+```
+
+One `ALIGN_DEFAULTS.camel = 40` would re-rank every search in the process,
+from anywhere in it, with nothing in the stack trace pointing back. Spreading
+is the way to change a weight, and it costs nothing — a tuned set is a new
+object, and the shared one stays what it says it is.
+
+Freezing it had a cost nobody would guess, which is worth knowing about:
+**spreading a frozen object is 4.5x slower** than spreading an ordinary one
+(85 ns against 19 ns). Merging eight fields by reading them explicitly is the
+way to keep both the freeze and the speed, and it is what `alignScore` does
+now — plus an identity check, so passing `ALIGN_DEFAULTS` itself does no work
+at all. That identity check is also how a ranked search avoids allocating a
+merged object per candidate: twenty thousand per search, for nothing.
+
+---
+
+## Plugins that go in order (v1.11.2)
+
+Two plugins, one extending the other's theme. Alphabetically the extension
+comes second, which is lucky rather than specified — rename either package and
+it loads first and finds nothing to extend.
+
+```json
+{
+  "name": "ansimax-plugin-neon-dark",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./plugin.js", "after": ["ansimax-plugin-neon"] }
+}
+```
+
+```js
+import { discoverPlugins } from 'ansimax';
+
+const found = discoverPlugins();
+
+found.plugins.map((p) => p.name);
+// [ 'ansimax-plugin-neon', 'ansimax-plugin-solo', 'ansimax-plugin-neon-dark' ]
+```
+
+`neon-dark` sorts last despite its name, because it said it follows `neon`.
+`solo` declares nothing relevant and keeps its alphabetical place — ties are
+not reshuffled, so a scan still gives the same answer every time.
+
+The ordering is Phase 13's own `topoSort`, built in v1.7.6 for pipeline
+stages. It had the machinery for exactly this and nothing to point it at.
+
+Two things a scan has to decide, and the answers are not symmetric:
+
+```js
+// A dependency that is not installed: recorded, not fatal.
+found.plugins.find((p) => p.name.endsWith('solo')).missing;
+// [ 'ansimax-plugin-absent' ]
+found.problems.length;   // 0
+```
+
+An optional dependency is a real thing, and a plugin that works better
+alongside another still works alone — so this is reported rather than
+rejected. It is reported because "I installed it and nothing happened"
+usually has its answer right there.
+
+A cycle is the other way around:
+
+```js
+// Two plugins each declaring they follow the other.
+scan.problems[0].reason;
+// 'its "ansimax.after" is part of a dependency cycle: x -> y'
+```
+
+Reported, not thrown. Discovery's whole contract is that it tells you what it
+found and what is wrong with it; throwing from a scan would let one bad
+package in `node_modules` take down a program that never asked for it. The
+plugins in the loop keep their alphabetical order and each gets a problem
+naming the loop, which is the actionable error this phase promised.
+
+---
+
+## A cascade that does not grow with the sheet (v1.11.2)
+
+`createStyleSheet` resolves a node by merging every rule that applies, least
+specific first. The question is what it costs to find out which ones apply.
+
+```js
+import { createStyleSheet } from 'ansimax';
+
+const sheet = createStyleSheet({
+  '*': { color: '#cdd6f4' },
+  heading: { bold: true },
+  '.muted': { dim: true },
+  '#total': { color: '#a6e3a1' },
+  'row:focus': { bg: '#45475a' },
+  'button.primary': { bold: true },
+});
+
+sheet.explain({ type: 'heading', id: 'total', classes: ['muted'] });
+// [ '*', 'heading', '.muted', '#total' ]
+```
+
+Until this release, answering that meant testing all six rules against the
+node — and all six hundred, in a sheet that had grown. A node was paying for
+rules naming types it is not and ids it does not have.
+
+A browser does not do that, and the reason is cheap to copy. A rule naming
+`#total` can only ever match the node with that id, so file it under the id
+and a node with another id never looks at it. Classes and types the same.
+What is left is genuinely universal, and short.
+
+The result is not a smaller constant, it is a flat line:
+
+| rules in the sheet | before | after | ratio |
+|:-:|--:|--:|--:|
+| 12 | 0.301 µs | 0.115 µs | 2.63x |
+| 44 | 0.465 µs | 0.115 µs | 4.06x |
+| 204 | 1.164 µs | 0.129 µs | 9.02x |
+| 804 | 3.343 µs | 0.142 µs | 23.58x |
+
+A sheet can grow with the app now without every node paying for it.
+
+Two details the index has to get right, and both are a way to lose a rule:
+
+```js
+// A rule naming several classes is filed under the FIRST, because the node
+// must have them all — so lacking that one is enough to rule it out.
+// It is still found when the node lists its classes in another order:
+sheet.explain({ type: 'button', classes: ['primary'] });
+// [ '*', 'button.primary' ]
+
+// And a rule filed under a class can still name a type, so a node with the
+// class and a different type has to be turned away:
+sheet.explain({ type: 'link', classes: ['primary'] });
+// [ '*' ]
+```
+
+`explain` is the same answer it always was — the selectors that matched, most
+specific last. Verified against resolving with a plain scan over every rule,
+for every shape of node a sheet with ids, classes, types, states and
+multi-class rules can be asked about.
+
+---
+

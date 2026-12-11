@@ -16,7 +16,7 @@ _Color · gradientes · ASCII art · layout · charts · imágenes · prompts ·
 <tr>
 <td align="center"><strong>0</strong><br/><sub>deps en runtime</sub></td>
 <td align="center"><strong>432</strong><br/><sub>exports</sub></td>
-<td align="center"><strong>4.767</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>4.806</strong><br/><sub>tests</sub></td>
 <td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
 <td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
 <td align="center"><strong>≥18</strong><br/><sub>Node</sub></td>
@@ -122,7 +122,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.767 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (4.806 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -477,12 +477,12 @@ Cada ítem, con lo que abarca y la versión en que salió, está en
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 4.767 tests
+npm test              # Correr los 4.806 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.11.0):
+Cobertura (a v1.11.2):
 
 | Métrica | Score |
 |---|:-:|
@@ -490,7 +490,7 @@ Cobertura (a v1.11.0):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Tests totales** | **4.767** |
+| **Tests totales** | **4.806** |
 | **Test suites** | 58 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
@@ -596,12 +596,151 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.11.0 — Fases 13 y 14 cerradas, y springs resueltos en vez de integrados
+### v1.11.2 — Fases 11 a 14 mejoradas, y tres planes que el perfil rechazó
 
 > La entrada completa, con cada medición, está en
 > **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
 
 <details open>
+<summary><strong>🎯 El ranking hacía el trabajo del candidato una vez por carácter del patrón</strong></summary>
+
+`alignScore` plegaba caracteres a **strings** en minúscula y pedía el bonus de
+una posición dentro de la matriz. Las dos cosas dependen sólo del candidato, y
+la matriz tiene `m` filas — así que las dos corrían `m` veces por posición. El
+plegado ahora es un número y el bonus se calcula una vez por posición, lo que
+deja el bucle interno leyendo arrays tipados y haciendo aritmética.
+
+```
+fuzzySearch/20k-ranked      21.503 -> 14.706 µs     1,46x
+align/score                  0,144 ->   0,080 µs    1,80x
+alignPositions/rejected      7.391 ->      78 ns   95,34x
+```
+
+El último no es una optimización, es un chequeo que faltaba: `alignPositions`
+asignaba cuatro matrices de `(m+1)·(n+1)` y corría la recurrencia completa
+antes de descubrir que el patrón no estaba en el candidato.
+
+Representar un carácter plegado como número sólo es correcto si dos caracteres
+obtienen el mismo número exactamente cuando sus strings plegados coinciden, y
+dos caracteres hacen eso sutil. **U+212A SIGNO KELVIN** baja a la `k` ASCII, así
+que tiene que colisionar con `k` a propósito; **U+0130 I LATINA MAYÚSCULA CON
+PUNTO** baja a `i` más un punto combinante —dos unidades— así que no debe
+colisionar con `i`.
+
+</details>
+
+<details>
+<summary><strong>⚖️ ALIGN_DEFAULTS, y lo que costó congelarlo</strong></summary>
+
+Los pesos ahora se exportan: congelados, para que ningún caller re-ordene todo
+el proceso con una asignación, y legibles, para que ajustar uno no signifique
+adivinar los otros siete.
+
+```js
+import { ALIGN_DEFAULTS, alignScore } from 'ansimax';
+
+ALIGN_DEFAULTS.camel;                                                   // 7
+alignScore('un', 'userName', { ...ALIGN_DEFAULTS, camel: 40 }).score;   // 75
+```
+
+También es el centinela que pasa `fuzzySearch({ rank: true })`, y eso importó
+más de lo que parece. Los pesos se fusionaban con `{ ...DEFAULTS, ...weights }`
+—una asignación por candidato, veinte mil por búsqueda. Peor: congelar los
+defaults hizo ese spread **4,5x más lento**, 85 ns contra 19 ns de un objeto
+normal. Leer los ocho campos explícitamente conserva el congelado y evita el
+camino lento.
+
+</details>
+
+<details>
+<summary><strong>🔳 Las ocho máscaras del QR son una búsqueda, así que se puede acotar</strong></summary>
+
+Sólo se conserva la máscara de menor puntaje, cada regla de penalización suma
+una cantidad no negativa, y nada resta — así que un puntaje parcial que ya
+alcanzó al mejor completo no puede bajar, y su máscara no puede ganar. Ahí se
+corta. El corte es `>=`, que mantiene el empate a favor de la máscara probada
+primero.
+
+La regla 2 también pasó al frente: las reglas son una suma, así que su orden no
+puede cambiar un puntaje completo, y la de bloques 2x2 es la que más aporta en
+la mayoría de los símbolos — la que empuja a una máscara perdedora sobre la
+cota antes. Ese reordenamiento solo llevó la v10 de 1,07x a 1,23x.
+
+```
+qr/encode-url                  229 ->    208 µs      1,10x
+qr/encode-v10                  909 ->    738 µs      1,23x
+qr/encode-large (1,2 kB)     4.480 ->  3.334 µs      1,34x
+```
+
+1.076 símbolos comparados módulo por módulo contra la build publicada, en los
+cuatro niveles de corrección: idénticos.
+
+</details>
+
+<details>
+<summary><strong>🧩 Los plugins pueden decir en qué orden van</strong></summary>
+
+La fase 13 construyó `topoSort` en la v1.7.6 y le dio etapas de pipeline para
+ordenar. Los plugins no tenían manera de usarlo, así que un plugin que extiende
+el tema de otro dependía del orden alfabético que el escaneo produjera.
+
+```json
+{
+  "name": "ansimax-plugin-neon-dark",
+  "keywords": ["ansimax-plugin"],
+  "ansimax": { "plugin": "./plugin.js", "after": ["ansimax-plugin-neon"] }
+}
+```
+
+Una **dependencia ausente se reporta, no es fatal** — cae en el nuevo campo
+`missing` del manifiesto, porque una dependencia opcional es algo real. Un
+**ciclo se reporta, no se lanza**: lanzar desde un escaneo dejaría que un
+paquete malo en `node_modules` tumbe un programa que nunca lo pidió.
+
+</details>
+
+<details>
+<summary><strong>🎨 Una hoja de estilos dejó de ser una lista</strong></summary>
+
+`resolve` probaba cada regla contra cada nodo, así que un nodo pagaba por
+reglas que nombran tipos que no es, y el costo crecía con la hoja. Un navegador
+no hace eso, y la razón es barata de copiar: una regla que nombra `#total` sólo
+puede matchear al nodo con ese id, así que se archiva bajo el id y un nodo con
+otro id nunca la mira.
+
+Lo importante no es el factor constante, es que la curva se aplanó:
+
+| reglas en la hoja | 1.11.1 | 1.11.2 | ratio |
+|:-:|--:|--:|--:|
+| 12 | 0,301 µs | 0,115 µs | 2,63x |
+| 44 | 0,465 µs | 0,115 µs | 4,06x |
+| 204 | 1,164 µs | 0,129 µs | 9,02x |
+| 804 | 3,343 µs | 0,142 µs | 23,58x |
+
+</details>
+
+<details>
+<summary><strong>🚫 Medido y rechazado — tres planes, uno de ellos un perfil que mentía</strong></summary>
+
+- **Llevar la clave de partición al lado del índice en `medianCutPalette`:**
+  0,96x–0,99x. `order` son 48 KB y vive en L2, así que la indirección que esto
+  venía a quitar nunca fue un fallo de caché.
+- **Acotar la búsqueda del vecino más cercano del mapeador de paleta:** exacta
+  y asintóticamente mejor, pero el cruce está cerca de 192 entradas y una
+  paleta Sixel tope en 256 — 0,59x–0,80x en los tamaños que alguien usa.
+- **`adler32`:** un perfil lo puso en el **31,6%** de un deflate. Medido solo
+  corre a 1.200 MB/s y es el **2,2%**. El muestreo de V8 atribuye muy mal un
+  bucle numérico apretado; el chequeo es medir la función sola antes de creerle
+  su porcentaje.
+
+</details>
+
+### v1.11.0 — Fases 13 y 14 cerradas, y springs resueltos en vez de integrados
+
+> La entrada completa, con cada medición, está en
+> **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
+
+<details>
 <summary><strong>🌊 El spring corría 22% rápido — y era imposible de ver</strong></summary>
 
 Un spring es una sola ecuación diferencial, y esta librería la integraba con

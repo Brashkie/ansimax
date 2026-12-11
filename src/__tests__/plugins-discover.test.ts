@@ -264,6 +264,8 @@ describe('loadPlugin (v1.11.0)', () => {
     entry: './dist/plugin.js',
     dir: 'node_modules/ansimax-plugin-neon',
     contributes: ['themes'],
+    after: [],
+    missing: [],
   };
 
   it('resolves the entry against the package directory', () => {
@@ -327,5 +329,95 @@ describe('loadPlugin (v1.11.0)', () => {
     // The module does not exist, so this proves the default loader was used
     // and let its own error through rather than swallowing it.
     expect(() => loadPlugin({ ...manifest, entry: './definitely-not-here.js' })).toThrow();
+  });
+});
+
+describe('dependency ordering (v1.11.2)', () => {
+  const pkg = (name: string, after?: string[]): string => JSON.stringify({
+    name,
+    keywords: ['ansimax-plugin'],
+    ansimax: { plugin: './p.js', contributes: ['themes'], ...(after === undefined ? {} : { after }) },
+  });
+
+  const scan = (files: Record<string, string>, names: string[]) => discoverPlugins({
+    roots: ['mods'],
+    listDir: (dir) => (dir === 'mods' ? names : []),
+    readText: (path) => files[path] ?? null,
+  });
+
+  it('puts a plugin after the one it declares it follows', () => {
+    const files = {
+      'mods/b-theme/package.json': pkg('b-theme', ['z-late']),
+      'mods/z-late/package.json': pkg('z-late', ['a-base']),
+      'mods/a-base/package.json': pkg('a-base'),
+    };
+    const found = scan(files, ['b-theme', 'z-late', 'a-base']);
+    expect(found.plugins.map((p) => p.name)).toEqual(['a-base', 'z-late', 'b-theme']);
+    expect(found.problems).toEqual([]);
+  });
+
+  it('keeps alphabetical order where nothing relates them', () => {
+    const files = {
+      'mods/c-one/package.json': pkg('c-one'),
+      'mods/a-two/package.json': pkg('a-two'),
+      'mods/b-three/package.json': pkg('b-three'),
+    };
+    expect(scan(files, ['c-one', 'a-two', 'b-three']).plugins.map((p) => p.name))
+      .toEqual(['a-two', 'b-three', 'c-one']);
+  });
+
+  it('reports a dependency that is not installed without rejecting the plugin', () => {
+    const files = { 'mods/solo/package.json': pkg('solo', ['never-installed', 'also-absent']) };
+    const found = scan(files, ['solo']);
+    expect(found.plugins).toHaveLength(1);
+    expect(found.plugins[0]?.missing).toEqual(['never-installed', 'also-absent']);
+    expect(found.problems).toEqual([]);
+  });
+
+  it('reports a cycle instead of throwing, and names the loop', () => {
+    const files = { 'mods/x/package.json': pkg('x', ['y']), 'mods/y/package.json': pkg('y', ['x']) };
+    const found = scan(files, ['x', 'y']);
+    expect(found.plugins.map((p) => p.name)).toEqual(['x', 'y']);
+    expect(found.problems).toHaveLength(2);
+    expect(found.problems[0]?.reason).toContain('dependency cycle');
+    expect(found.problems[0]?.reason).toContain('x -> y');
+  });
+
+  it('leaves a plugin outside the cycle alone', () => {
+    const files = {
+      'mods/x/package.json': pkg('x', ['y']),
+      'mods/y/package.json': pkg('y', ['x']),
+      'mods/fine/package.json': pkg('fine'),
+    };
+    const found = scan(files, ['x', 'y', 'fine']);
+    expect(found.problems.map((p) => p.name)).toEqual(['x', 'y']);
+    expect(found.plugins.map((p) => p.name)).toEqual(['fine', 'x', 'y']);
+  });
+
+  it('ignores a self-reference and a malformed after list', () => {
+    const files = {
+      'mods/selfie/package.json': pkg('selfie', ['selfie']),
+      'mods/junk/package.json': JSON.stringify({
+        name: 'junk',
+        keywords: ['ansimax-plugin'],
+        ansimax: { plugin: './p.js', after: 'not-an-array' },
+      }),
+      'mods/empties/package.json': pkg('empties', ['', 'real']),
+      'mods/real/package.json': pkg('real'),
+    };
+    const found = scan(files, ['selfie', 'junk', 'empties', 'real']);
+    expect(found.problems).toEqual([]);
+    expect(found.plugins.find((p) => p.name === 'selfie')?.after).toEqual([]);
+    expect(found.plugins.find((p) => p.name === 'junk')?.after).toEqual([]);
+    expect(found.plugins.find((p) => p.name === 'empties')?.after).toEqual(['real']);
+    const names = found.plugins.map((p) => p.name);
+    expect(names.indexOf('real')).toBeLessThan(names.indexOf('empties'));
+  });
+
+  it('leaves order alone when nothing declares a dependency', () => {
+    const files = { 'mods/one/package.json': pkg('one'), 'mods/two/package.json': pkg('two') };
+    const found = scan(files, ['two', 'one']);
+    expect(found.plugins.map((p) => p.name)).toEqual(['one', 'two']);
+    expect(found.plugins.every((p) => p.missing.length === 0)).toBe(true);
   });
 });

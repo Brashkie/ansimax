@@ -1,4 +1,4 @@
-import { alignPositions, alignScore, fuzzySearch } from '../fuzzy/index.js';
+import { ALIGN_DEFAULTS, alignPositions, alignScore, fuzzySearch } from '../fuzzy/index.js';
 
 // ─────────────────────────────────────────────
 //  Phase 11 — ranking by alignment (v1.11.0)
@@ -339,5 +339,121 @@ describe('the alignment is optimal (v1.11.0)', () => {
       expect(Math.round(scoreChoice(pattern, text, pos as number[]))).toBe(want);
     }
     expect(checked).toBe(cases.length);
+  });
+});
+
+describe('ALIGN_DEFAULTS (v1.11.2)', () => {
+  it('states the weights the scorer uses', () => {
+    expect(ALIGN_DEFAULTS).toEqual({
+      match: 16, consecutive: 8, start: 8, boundary: 8,
+      camel: 7, caseMatch: 2, gapOpen: -5, gapExtend: -1,
+    });
+  });
+
+  it('is frozen, because one careless write would re-rank the whole process', () => {
+    expect(Object.isFrozen(ALIGN_DEFAULTS)).toBe(true);
+    expect(() => {
+      (ALIGN_DEFAULTS as { camel: number }).camel = 40;
+    }).toThrow();
+    expect(ALIGN_DEFAULTS.camel).toBe(7);
+  });
+
+  it('scores the same whether it is passed or left out', () => {
+    for (const [pattern, text] of [['cfg', 'config.json'], ['un', 'userName'], ['x', 'nope']]) {
+      const given = alignScore(pattern as string, text as string, ALIGN_DEFAULTS);
+      const omitted = alignScore(pattern as string, text as string);
+      expect(given).toEqual(omitted);
+    }
+  });
+
+  it('spreads into a tuned set', () => {
+    const tuned = { ...ALIGN_DEFAULTS, camel: 40 };
+    expect(alignScore('un', 'userName', tuned).score)
+      .toBeGreaterThan(alignScore('un', 'userName').score);
+    expect(tuned.match).toBe(ALIGN_DEFAULTS.match);
+  });
+
+  it('fills in only what a partial set leaves out', () => {
+    expect(alignScore('cfg', 'config.json', { camel: 1 }).score)
+      .toBe(alignScore('cfg', 'config.json', { ...ALIGN_DEFAULTS, camel: 1 }).score);
+  });
+});
+
+describe('case folding by code (v1.11.2)', () => {
+  // The scorer compares characters as numbers now. These are the characters
+  // where a number can disagree with the lowercase STRING it stands for, and
+  // each one is a way the shortcut could have been wrong.
+  it('folds the Kelvin sign onto plain k, which is what toLowerCase does', () => {
+    expect('\u212A'.toLowerCase()).toBe('k');
+    expect(alignScore('k', '\u212Aelvin').matched).toBe(true);
+    expect(alignScore('\u212A', 'kelvin').matched).toBe(true);
+  });
+
+  it('keeps a character whose lowercase is two units distinct from its first', () => {
+    // U+0130 lowercases to `i` followed by a combining dot, so it is NOT `i`.
+    expect('\u0130'.toLowerCase()).toBe('i\u0307');
+    expect(alignScore('\u0130', '\u0130stanbul').matched).toBe(true);
+    expect(alignScore('i', '\u0130').matched).toBe(false);
+  });
+
+  it('matches ASCII case-insensitively and still pays the case bonus', () => {
+    expect(alignScore('get', 'GET /users').matched).toBe(true);
+    expect(alignScore('GET', 'GET /users').score)
+      .toBeGreaterThan(alignScore('get', 'GET /users').score);
+  });
+
+  it('handles non-ASCII that is already lowercase, and astral pairs', () => {
+    expect(alignScore('\u00e9', 'caf\u00e9').matched).toBe(true);
+    expect(alignScore('\u00c9', 'caf\u00e9').matched).toBe(true);
+    expect(alignScore('\ud83d\ude00', 'ab\ud83d\ude00cd').matched).toBe(true);
+  });
+
+  it('rejects without building the matrix, and the answer is the same', () => {
+    expect(alignPositions('cfg', 'src/modules/handler-3f9.ts')).toBeNull();
+    expect(alignScore('cfg', 'src/modules/handler-3f9.ts').matched).toBe(false);
+    expect(alignPositions('zzz', 'abc')).toBeNull();
+  });
+
+  it('scores an interior match by its real position, not as a string start', () => {
+    // The window carries one column of left context; without it an interior
+    // match read whatever the previous candidate left there.
+    expect(alignScore('a', 'bxfa').score).toBe(alignScore('a', 'bxfa').score);
+    expect(alignScore('a', 'bxfa').score).toBeLessThan(alignScore('a', 'axfb').score);
+    expect(alignScore('n', 'user_name').score).toBeGreaterThan(alignScore('n', 'username').score);
+  });
+
+  it('reuses a prepared pattern across candidates without carrying state', () => {
+    const once = alignScore('cfg', 'config.json').score;
+    alignScore('other', 'something else');
+    alignScore('cfg', 'scaffolding.ts');
+    expect(alignScore('cfg', 'config.json').score).toBe(once);
+  });
+});
+
+describe('growing the scratch rows (v1.11.2)', () => {
+  it('handles a pattern past the prepared capacity', () => {
+    const pattern = 'abcdefghij'.repeat(12);      // 120 characters
+    const text = `zz${pattern}zz`;
+    expect(alignScore(pattern, text).matched).toBe(true);
+    expect(alignPositions(pattern, text)).toHaveLength(pattern.length);
+  });
+
+  it('handles a candidate past the prepared capacity', () => {
+    const text = `${'q'.repeat(400)}cfg${'q'.repeat(400)}`;
+    expect(alignScore('cfg', text).matched).toBe(true);
+    expect(alignScore('cfg', text).score).toBeGreaterThan(0);
+  });
+});
+
+describe('non-finite weights (v1.11.2)', () => {
+  it('finds no landing when every cell is NaN', () => {
+    // The traceback starts from the best cell of the last row, and with a NaN
+    // score no cell ever compares greater — so there is nowhere to start.
+    expect(alignPositions('ab', 'ab', { match: Number.NaN })).toBeNull();
+    expect(alignScore('ab', 'ab', { match: Number.NaN }).score).toBe(0);
+  });
+
+  it('still aligns with an infinite bonus', () => {
+    expect(alignPositions('ab', 'xaybz', { start: Number.POSITIVE_INFINITY })).toEqual([1, 3]);
   });
 });

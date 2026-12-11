@@ -20,9 +20,21 @@ const REF_VERSION = process.argv[2] ?? '1.10.4';
 const fetchReference = (version) => {
   if (existsSync(version)) return resolve(version);
   const work = mkdtempSync(join(tmpdir(), 'ansimax-ref-'));
-  execFileSync('npm', ['pack', `ansimax@${version}`, '--pack-destination', work], { stdio: 'pipe' });
-  const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'));
-  execFileSync('tar', ['-xzf', join(work, tarball), '-C', work], { stdio: 'pipe' });
+  // On Windows the launcher is `npm.cmd`, and `execFileSync` without a shell
+  // looks for an executable by exactly the name it is given.
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  try {
+    execFileSync(npm, ['pack', `ansimax@${version}`, '--pack-destination', work], { stdio: 'pipe' });
+    const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'));
+    execFileSync('tar', ['-xzf', join(work, tarball), '-C', work], { stdio: 'pipe' });
+  } catch (error) {
+    console.error(`could not fetch ansimax@${version} as the reference build.`);
+    console.error('needs network access, plus npm and tar on PATH (Windows 10 1803+ ships tar).');
+    console.error('pass an already-unpacked package directory instead:');
+    console.error('  node .verify/identical-to-published.mjs path/to/package');
+    console.error(`\n${error.message}`);
+    process.exit(1);
+  }
   return join(work, 'package');
 };
 
