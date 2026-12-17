@@ -29,8 +29,9 @@ import { cursor } from '../utils/ansi.js';
 import type { KeyEvent } from '../input/index.js';
 import { effect, flushEffects } from './signal.js';
 import { layoutTree, nodeAt, walkSpecs } from './component.js';
+import { createGestureTracker, type Gesture, type GestureOptions } from './gestures.js';
 import type { Dispose } from './signal.js';
-import type { LaidOutNode, NodeSpec, NodeMouseEvent } from './component.js';
+import type { LaidOutNode, NodeSpec, NodeMouseEvent, EventResult } from './component.js';
 
 /** Where an app reads its keys from. */
 export interface AppInput {
@@ -50,6 +51,13 @@ export interface AppOutput {
 }
 
 /** Options for {@link createApp}. */
+/**
+ * Which mouse reports the terminal is asked for.
+ *
+ * @since 1.12.0
+ */
+export type MouseMode = 'click' | 'drag' | 'motion';
+
 export interface AppOptions {
   /** The root of the component tree. */
   root: NodeSpec;
@@ -81,8 +89,41 @@ export interface AppOptions {
    * app keeps running, which is the caller's choice to make.
    */
   exitOnCtrlC?: boolean;
-  /** Decode SGR mouse reports and route them to the tree. Default `false`. */
-  mouse?: boolean;
+  /**
+   * Decode SGR mouse reports and route them to the tree. Default `false`.
+   *
+   * Which reports a terminal sends is a choice, and it is a trade:
+   *
+   * - `'click'` (or `true`) — presses, releases and the wheel. The quietest,
+   *   and enough for buttons and selecting a row.
+   * - `'drag'` — the above plus motion WHILE A BUTTON IS DOWN, which is what
+   *   `onDrag` needs. Costs nothing while the mouse is idle.
+   * - `'motion'` — every movement, which is what `onHover` needs. The
+   *   terminal then sends a report per cell crossed, so an idle hand moving
+   *   across an 80-column terminal is 80 reports; over a slow link that is
+   *   worth asking for deliberately rather than getting by default.
+   *
+   * @since 1.12.0 — `'drag'` and `'motion'`; earlier versions had `'click'`
+   *   behaviour only.
+   */
+  mouse?: boolean | MouseMode;
+  /**
+   * How a run of presses becomes a double click, and how far the pointer may
+   * move before a press becomes a drag.
+   *
+   * @since 1.12.0
+   */
+  gestures?: GestureOptions;
+  /**
+   * Where the clock comes from, in milliseconds. Default `Date.now`.
+   *
+   * Injected for the same reason input and output are: a double click is a
+   * statement about time, and a test should be able to make time pass
+   * without waiting for it.
+   *
+   * @since 1.12.0
+   */
+  now?: () => number;
   /** Leave the last frame on screen instead of erasing it. Default `false`. */
   keep?: boolean;
   /**
@@ -213,7 +254,16 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   let height = dimension(opts.height, output.rows, DEFAULT_HEIGHT);
   const tabFocus = opts.tabFocus !== false;
   const exitOnCtrlC = opts.exitOnCtrlC !== false;
-  const wantsMouse = opts.mouse === true;
+  const mouseMode: MouseMode | null = opts.mouse === true ? 'click'
+    : opts.mouse === false || opts.mouse === undefined ? null
+    : (opts.mouse as MouseMode);
+  const wantsMouse = mouseMode !== null;
+  // `?1006h` is the SGR encoding and is orthogonal to which reports arrive;
+  // the tracking mode is one of three and they are not cumulative, so only
+  // the one asked for is enabled and only it is turned off.
+  const trackingMode = mouseMode === 'motion' ? '1003' : mouseMode === 'drag' ? '1002' : '1000';
+  const gestures = createGestureTracker(opts.gestures ?? {});
+  const clock = typeof opts.now === 'function' ? opts.now : Date.now;
   const interactive = input.isTTY === true;
   // With no terminal the app renders once and finishes, so the escapes that
   // hide the cursor, enable mouse reporting and erase the frame have nothing
@@ -313,7 +363,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       if (previous.length > 0) emit('\n');
       return;
     }
-    if (wantsMouse) emit('\x1b[?1000l\x1b[?1006l');
+    if (wantsMouse) emit(`\x1b[?${trackingMode}l\x1b[?1006l`);
     try {
       input.setRawMode?.(false);
     } catch {
@@ -356,26 +406,61 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     return false;
   };
 
+  /** Walk from a node to the root, offering each the event. */
+  const bubble = (
+    start: LaidOutNode | null,
+    pick: (node: LaidOutNode) => ((event: never) => EventResult) | undefined,
+    build: (node: LaidOutNode) => unknown,
+  ): boolean => {
+    let node = start;
+    while (node !== null) {
+      const handler = pick(node);
+      if (typeof handler === 'function') {
+        if ((handler as (event: unknown) => EventResult)(build(node)) === true) return true;
+      }
+      node = node.parent;
+    }
+    return false;
+  };
+
+  const deliverGesture = (gesture: Gesture): boolean => {
+    // The target was recorded when the gesture began, which for a drag is
+    // the node the press landed on rather than whatever is under the pointer
+    // now. Finding it again by coordinates would undo the capture.
+    const owner = gesture.target as LaidOutNode | null;
+    if (owner === null) return false;
+    const pick = gesture.type === 'hover' ? (node: LaidOutNode) => node.spec.onHover
+      : gesture.type === 'click' ? (node: LaidOutNode) => node.spec.onClick
+      : gesture.type === 'drag' ? (node: LaidOutNode) => node.spec.onDrag
+      : null;
+    if (pick === null) return false;
+    return bubble(owner, pick as never, (node) => ({
+      ...gesture,
+      localX: gesture.at.x - node.rect.x,
+      localY: gesture.at.y - node.rect.y,
+    }));
+  };
+
   const routeMouse = (sequence: string): boolean => {
     const event = parseMouse(sequence);
     if (event === null) return false;
     // Mouse reports are 1-based, and everything here is 0-based.
     const x = event.x - 1;
     const y = event.y - 1;
-    let node = nodeAt(laidOut, x, y);
-    while (node !== null) {
-      const handler = node.spec.onMouse;
-      if (typeof handler === 'function') {
-        const local: NodeMouseEvent = {
-          ...event,
-          localX: x - node.rect.x,
-          localY: y - node.rect.y,
-        };
-        if (handler(local) === true) return true;
-      }
-      node = node.parent;
+    const under = nodeAt(laidOut, x, y);
+
+    // The raw report first, so a node that wants the unfiltered stream still
+    // gets it and nothing that worked before this version stops working.
+    let handled = bubble(under, (node) => node.spec.onMouse, (node) => ({
+      ...event,
+      localX: x - node.rect.x,
+      localY: y - node.rect.y,
+    } satisfies NodeMouseEvent));
+
+    for (const gesture of gestures.feed(event, under, clock())) {
+      if (deliverGesture(gesture)) handled = true;
     }
-    return false;
+    return handled;
   };
 
   const focusAt = (index: number): void => {
@@ -458,7 +543,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
 
   if (!snapshot) {
     emit(cursor.hide());
-    if (wantsMouse) emit('\x1b[?1000h\x1b[?1006h');
+    if (wantsMouse) emit(`\x1b[?${trackingMode}h\x1b[?1006h`);
   }
 
   // One effect around the whole layout pass: the frame's dependencies are

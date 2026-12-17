@@ -1981,6 +1981,25 @@ describe('barrel coverage — v1.11.0', () => {
     expect(main.ALIGN_DEFAULTS.match).toBe(16);
     expect(Object.isFrozen(main.ALIGN_DEFAULTS)).toBe(true);
     expect(ns.alignDefaults).toBe(main.ALIGN_DEFAULTS);
+
+    // v1.12.0 — Phase 15: interaction and the widget gallery
+    for (const name of [
+      'createGestureTracker', 'createScrollable', 'reportChange',
+      'createDataTable', 'createTextArea', 'createTabs', 'createModal',
+      'createCommandPalette',
+      'applySelection', 'clipboardEscape', 'isSelectionEmpty',
+      'normalizeSelection', 'selectionSpans', 'selectionText',
+    ] as const) {
+      expect(typeof (main as Record<string, unknown>)[name]).toBe('function');
+    }
+    const tui = main.default.tui as Record<string, unknown>;
+    expect(tui.gestures).toBe(main.createGestureTracker);
+    expect(tui.scrollable).toBe(main.createScrollable);
+    expect(tui.table).toBe(main.createDataTable);
+    expect(tui.textarea).toBe(main.createTextArea);
+    expect(tui.tabs).toBe(main.createTabs);
+    expect(tui.modal).toBe(main.createModal);
+    expect(tui.palette).toBe(main.createCommandPalette);
   });
 
   it('exports the Phase 14 devtools and stylesheet', async () => {

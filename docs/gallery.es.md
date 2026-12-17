@@ -1861,3 +1861,363 @@ estados y reglas multi-clase pueda recibir.
 
 ---
 
+## Una tabla sobre una lista demasiado larga para dibujar (v1.12.0)
+
+La librería ya tenía `table()`, que renderiza una tabla completa con bordes
+en una llamada. Esa es la herramienta correcta para veinte filas que van a un
+reporte y la equivocada para cien mil en una pantalla que muestra cuarenta:
+formatea cada fila para calcular los anchos de columna, y después formatea
+cada fila otra vez para dibujarlas.
+
+```js
+import { createDataTable } from 'ansimax';
+
+const table = createDataTable({
+  columns: [
+    { key: 'name', title: 'File', compare: (a, b) => a.name.localeCompare(b.name) },
+    { key: 'size', title: 'Size', width: 8, align: 'right', compare: (a, b) => a.size - b.size },
+  ],
+  rows: [
+    { name: 'index.ts', size: 4096 },
+    { name: 'app.ts', size: 128 },
+    { name: 'util.ts', size: 2048 },
+    { name: 'parser.ts', size: 9001 },
+  ],
+  width: 32,
+  height: 5,
+});
+
+console.log(table.render().join('\n'));
+```
+
+```
+File                        Size
+index.ts                    4096
+app.ts                       128
+util.ts                     2048
+parser.ts                   9001
+```
+
+```js
+table.sortBy('size');            // sigue del snippet de arriba
+console.log(table.render().join('\n'));
+```
+
+```
+File                      Size ▲
+app.ts                       128
+util.ts                     2048
+index.ts                    4096
+parser.ts                   9001
+```
+
+El marcador vive **dentro** del ancho de la columna, así que ordenar no
+desplaza dos celdas a todas las columnas de su derecha.
+
+Tres decisiones que sólo se notan a escala:
+
+- **Los anchos de columna no pueden venir del contenido**, porque el
+  contenido es una ventana y un ancho medido sobre las filas en pantalla
+  cambiaría al scrollear. Se declaran, o se reparten lo que sobra.
+- **Ordenar permuta un array de índices**, nunca las filas. Cien mil objetos
+  se quedan donde están, y el array que pasaste queda intacto.
+- **El orden es estable.** Uno inestable rebaraja las filas empatadas cada vez
+  que ordenás por una segunda columna, y el ojo lee eso como que la tabla
+  perdió el lugar.
+
+La ventana de una tabla de 100.000 filas se renderiza en **5,7 µs**, porque
+sólo se renderiza la ventana.
+
+Un clic en un encabezado cicla ascendente → descendente → sin ordenar; un
+arrastre sobre el borde final de un encabezado redimensiona esa columna; y la
+**fila** seleccionada sobrevive a un reordenamiento o a un filtro, en vez de
+la posición seleccionada — si no, quitar una fila por encima del cursor
+desliza la selección a otro registro mientras lo estás mirando.
+
+---
+
+## Editar texto, un grafema a la vez (v1.12.0)
+
+```js
+import { createTextArea } from 'ansimax';
+
+const editor = createTextArea({ value: 'hello world', width: 40, height: 10 });
+
+editor.insert('!');
+editor.value;        // '!hello world'
+editor.undo();
+editor.value;        // 'hello world'
+```
+
+Tres cosas que acierta y que un primer intento normalmente no.
+
+**La columna objetivo sobrevive al movimiento vertical.** Bajá desde la
+columna 24 atravesando una línea de dos caracteres y volvé a una larga: el
+cursor regresa a la columna 24 en vez de quedarse donde la línea corta lo
+recortó. Todos los editores hacen esto, y nadie lo nota hasta que falta.
+
+**El undo agrupa.** Una pulsación no es un paso de undo; una ráfaga de tecleo
+sí. Un undo que retrocede carácter por carácter es un undo que nadie usa.
+
+**El cursor se mueve y borra por clúster de grafema.** Este es el que muerde,
+porque la idea de carácter que tiene JavaScript es una unidad UTF-16 y la del
+usuario no:
+
+| lo que se ve | unidades |
+|---|:-:|
+| `😀` | 2 |
+| `👨‍👩‍👧‍👦` | 11 |
+| `é` escrito como `e` + acento combinante | 2 |
+| `🇵🇪` | 4 |
+| `👍🏽` | 4 |
+
+Un Backspace se lleva cualquiera de ellos entero, y el cursor nunca puede
+quedar dentro de uno — caminando a la derecha por `👨‍👩‍👧‍👦x` sólo para en los
+desplazamientos 0, 11 y 12.
+
+---
+
+## Una paleta de comandos que entiende lo que quisiste decir (v1.12.0)
+
+```js
+import { createCommandPalette } from 'ansimax';
+
+const palette = createCommandPalette({
+  commands: [
+    { id: 'save', title: 'Save file', hint: 'ctrl+s' },
+    { id: 'saveas', title: 'Save file as…' },
+    { id: 'split', title: 'Split pane', hint: 'ctrl+\\' },
+    { id: 'quit', title: 'Quit', keywords: ['exit'] },
+  ],
+});
+
+palette.setQuery('sf');
+console.log(palette.render().join('\n'));
+```
+
+```
+> sf
+▸ Save file  ctrl+s
+  Save file as…
+```
+
+El ranking es el scorer de alineación de la v1.11.0, que entiende que una
+abreviatura le gana a una coincidencia. Lo que cambió es el *filtro*.
+
+El filtro de `fuzzySearch` tolera typos —`comit` encuentra `commit`— que es
+correcto para buscar texto y equivocado para una paleta. Con dos errores
+permitidos, una consulta de dos letras matchea casi todos los comandos, y
+`sf` ofrecía `Quit`. La pregunta de una paleta no es "¿esto se parece a lo
+que tecleé?" sino **"¿están mis letras acá, en este orden?"**, que es
+exactamente lo que responde el alineador. Y es más barato: el matcher de
+vectores de bits no corre nunca.
+
+Las keywords matchean sin dibujarse:
+
+```js
+palette.setQuery('exit');                    // sigue del snippet de arriba
+palette.matches.map((m) => m.command.id);    // [ 'quit' ]
+palette.matches[0].positions;                // [] — nada en pantalla se encendió
+```
+
+Ese array vacío es deliberado. Devolver las letras que casualmente se
+alinearon en `Quit` antes de que el match fallara resaltaría caracteres que
+no son parte de ningún match.
+
+---
+
+## Pestañas y modales, que son sobre todo foco (v1.12.0)
+
+```js
+import { createTabs } from 'ansimax';
+
+const tabs = createTabs({
+  tabs: [
+    { id: 'files', title: 'Files', content: () => '  src/\n  docs/' },
+    { id: 'diff', title: 'Diff', content: () => 'a diff', disabled: true },
+    { id: 'log', title: 'Log', content: () => '  12:04 built' },
+  ],
+  width: 28,
+});
+
+console.log(tabs.render().join('\n'));
+```
+
+```
+[Files]│ ···· │ Log 
+────────────────────
+  src/
+  docs/
+```
+
+La pestaña activa se marca con corchetes y no sólo con color, porque una
+terminal sin color es una terminal que alguien está usando. Una pestaña
+deshabilitada se puntea y se saltea en ambas direcciones, así que avanzar con
+la flecha aterriza en `Log`.
+
+```js
+import { createModal } from 'ansimax';
+
+const dialog = createModal({
+  title: 'Discard changes?',
+  content: () => 'Unsaved work will be lost.',
+  width: 32,
+});
+
+dialog.render();     // [] — cerrado
+dialog.open();
+console.log(dialog.render().join('\n'));
+```
+
+```
+╭────── Discard changes? ──────╮
+│Unsaved work will be lost.    │
+╰──────────────────────────────╯
+```
+
+```js
+dialog.trapsFocus;   // true — sigue del snippet de arriba
+```
+
+Esa propiedad es todo el widget. Un modal que sólo lo *parece* dibuja sobre la
+página y deja que Tab entre directo al formulario de abajo, donde el usuario
+edita campos que no puede ver. `trapsFocus` es una declaración que el modal
+hace para que la aplicación la respete — no un efecto que causa a espaldas de
+la aplicación, porque el anillo de foco es de la aplicación y un widget
+metiéndole mano es cómo dos widgets terminan peleándoselo.
+
+---
+
+## Lo que la terminal reporta, y lo que vos quisiste (v1.12.0)
+
+Una terminal reporta presiones, sueltas y movimiento. No reporta un clic, un
+doble clic, un arrastre ni un hover — eso son *inferencias* sobre una
+secuencia de reportes, y cada programa las deriva de nuevo, casi siempre un
+poco mal.
+
+```js
+import { createGestureTracker, parseMouse } from 'ansimax';
+
+const gestures = createGestureTracker();
+const at = (seq, target, now) =>
+  gestures.feed(parseMouse(seq), target, now).map((g) => g.type);
+
+at('\x1b[<0;10;5M', 'row', 0);      // [ 'hover', 'press' ]
+at('\x1b[<0;10;5m', 'row', 80);     // [ 'release', 'click' ]
+at('\x1b[<0;10;5M', 'row', 200);    // [ 'press' ]   — count es 2
+at('\x1b[<0;10;5m', 'row', 260);    // [ 'release', 'click' ]   — count es 2
+```
+
+**Un clic no es una presión.** Una presión que se mueve y suelta en otro lado
+es un arrastre, y tratarla como clic sobre el objetivo de la suelta es cómo
+una lista selecciona la fila a la que el puntero se deslizó.
+
+**Un arrastre no debe cambiar de objetivo.** Presioná sobre un divisor y el
+puntero sale de su rectángulo en una o dos celdas; sin captura de puntero el
+arrastre deja de entregarse justo cuando empieza a ser útil. El nodo
+presionado se queda con el gesto entero:
+
+```js
+import { createGestureTracker, parseMouse } from 'ansimax';
+
+const drag = createGestureTracker();
+drag.feed(parseMouse('\x1b[<0;10;5M'), 'divider', 0);
+drag.feed(parseMouse('\x1b[<32;20;9M'), 'some-other-node', 10)
+  .map((g) => [g.phase, g.target, g.dx, g.dy]);
+// [ [ 'start', 'divider', 9, 4 ], [ 'move', 'divider', 9, 4 ] ]
+```
+
+**Un doble clic no son dos clics.** Son dos presiones en la misma celda
+dentro de una ventana, y la cuenta sigue subiendo, porque un triple clic
+selecciona una línea en todos los editores que existen.
+
+En una aplicación son tres handlers, y `mouse` elige qué manda la terminal:
+`'click'` son presiones y rueda, `'drag'` agrega movimiento con un botón
+apretado, `'motion'` agrega todo movimiento — que inunda un enlace lento, así
+que se pide en vez de asumirse.
+
+```js
+import { createApp } from 'ansimax';
+
+createApp({
+  mouse: 'motion',
+  root: {
+    id: 'row', focusable: true, view: () => 'una fila clickeable',
+    onHover: (e) => { console.log(e.phase); return true; },   // 'enter' | 'leave'
+    onClick: (e) => { console.log(e.count); return true; },   // 1, 2, 3 …
+    onDrag:  (e) => { console.log(e.phase, e.dx, e.dy); return true; },
+  },
+});
+```
+
+El reloj es un parámetro —`now: () => number`— así que un doble clic, que es
+una afirmación sobre el tiempo, se prueba haciendo pasar el tiempo en vez de
+esperándolo.
+
+---
+
+## Seleccionar texto, y llevarlo al portapapeles (v1.12.0)
+
+Copiar desde una TUI es la interacción que los usuarios esperan que funcione
+sin que nadie se la explique, y la que un programa de pantalla completa les
+quita: la selección propia de la terminal deja de servir en cuanto el
+programa redibuja debajo.
+
+```js
+import { applySelection, selectionSpans, selectionText } from 'ansimax';
+
+const rows = ['alpha beta', 'gamma delta'];
+const selection = { anchor: { x: 6, y: 0 }, head: { x: 5, y: 1 } };
+
+selectionText(rows, selection);
+// 'beta\ngamma'
+
+selectionSpans(selection, rows.map((r) => r.length));
+// [ { y: 0, start: 6, end: 10 }, { y: 1, start: 0, end: 5 } ]
+```
+
+Tres modos, y son tres preguntas distintas. `stream` es lo que hace un
+editor. `block` es un rectángulo, que es lo que quiere sacar una columna de
+una tabla. `line` son filas enteras, que es lo que da un triple clic.
+
+```js
+import { selectionText } from 'ansimax';
+
+const grid = ['abcdef', 'ghijkl', 'mnopqr'];
+selectionText(grid, { anchor: { x: 2, y: 0 }, head: { x: 4, y: 2 }, mode: 'block' });
+// 'cd\nij\nop'
+```
+
+Dibujar está separado de la geometría, y esa separación es la que permite que
+una selección participe del damage tracking:
+
+```js
+import { applySelection } from 'ansimax';
+
+const rows = ['alpha beta', 'gamma delta'];
+const selection = { anchor: { x: 6, y: 0 }, head: { x: 5, y: 1 } };
+
+const drawn = applySelection(rows, selection);
+drawn[0];                 // 'alpha \x1b[7mbeta\x1b[27m'
+```
+
+Las filas que la selección no toca vuelven **por referencia**, así que el
+differ no ve cambio donde no lo hay — una selección que se mueve una celda
+redibuja dos filas, no la pantalla.
+
+Sacarlo es OSC 52, que es la única manera de que un programa corriendo por
+SSH llegue al portapapeles de la máquina donde está sentada la persona: la
+copia ocurre en el emulador de terminal, no en el host.
+
+```js
+import { clipboardEscape } from 'ansimax';
+
+clipboardEscape('hi');                    // '\x1b]52;c;aGk=\x07'
+clipboardEscape('hi', { tmux: true });    // envuelto, con cada ESC duplicado
+```
+
+No hay respuesta, así que un programa no puede saber si funcionó. Decí qué se
+intentó en vez de afirmar que se copió.
+
+---
+

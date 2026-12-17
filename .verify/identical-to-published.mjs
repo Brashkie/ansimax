@@ -21,7 +21,7 @@ import { dirname, resolve, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const REFERENCE = process.argv[2] ?? '1.11.1';
+const REFERENCE = process.argv[2] ?? '1.11.2';
 const fetchReference = (version) => {
   if (existsSync(version)) return resolve(version);
   const work = mkdtempSync(join(tmpdir(), 'ansimax-ref-'));
@@ -291,6 +291,86 @@ const check = (name, count, differing, note) => {
   });
   const differing = strip(NEW.discoverPlugins(opts)) === strip(REF.discoverPlugins(opts)) ? 0 : 1;
   check('discoverPlugins', 1, differing, 'unchanged where no plugin declares an order');
+}
+
+// ── Phase 14 / the width layer: every code point in the BMP ─────────────
+//
+// The width fast path grew in 1.12.0 from printable ASCII to box drawing,
+// Braille, accented Latin, Greek and Cyrillic. That is a claim about tens of
+// thousands of code points, and the only acceptable evidence is to measure
+// all of them both ways.
+{
+  let count = 0;
+  let differing = 0;
+  for (let code = 0; code <= 0xffff; code++) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const char = String.fromCharCode(code);
+    count++;
+    if (NEW.visibleLen(char) !== REF.visibleLen(char)) differing++;
+  }
+  check('visibleLen, every BMP code point', count, differing, 'the widened fast path');
+
+  const ALPHABETS = [
+    'abcXYZ 0123 ._-/', '─│┌┐└┘├┤┬┴┼━┃╔╗╚╝║═', '⠀⠁⠂⠃⠄⡀⢀⣿⠿',
+    'áéíóúñÑüÜçßÅæø', 'αβγδεζηθΔΣΩ', 'АБВГДабвгд', '→←↑↓↔⇒⇐∀∃∈∑∏√∞',
+    '日本語中文한국어', '\ud83d\ude00\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67e\u0301',
+    '\u001b[31mcolour\u001b[0m',
+  ];
+  let strings = 0;
+  let strDiff = 0;
+  for (let i = 0; i < 30000; i++) {
+    const alpha = pick(ALPHABETS);
+    const len = 1 + Math.floor(rnd() * 20);
+    let text = '';
+    for (let k = 0; k < len; k++) text += alpha[Math.floor(rnd() * alpha.length)];
+    for (const fn of ['visibleLen', 'stripAnsi', 'padEnd', 'padStart', 'center', 'sliceAnsi', 'wrapAnsi']) {
+      strings++;
+      const a = fn === 'wrapAnsi' ? NEW[fn](text, 8)
+        : fn === 'sliceAnsi' ? NEW[fn](text, 1, 5)
+        : fn === 'visibleLen' || fn === 'stripAnsi' ? NEW[fn](text) : NEW[fn](text, 12);
+      const b = fn === 'wrapAnsi' ? REF[fn](text, 8)
+        : fn === 'sliceAnsi' ? REF[fn](text, 1, 5)
+        : fn === 'visibleLen' || fn === 'stripAnsi' ? REF[fn](text) : REF[fn](text, 12);
+      if (JSON.stringify(a) !== JSON.stringify(b)) strDiff++;
+    }
+  }
+  check('seven width functions', strings, strDiff, 'mixed alphabets, escapes included');
+}
+
+// ── Phase 12: the palette is unchanged unless refinement is asked for ────
+{
+  const photo = Array.from({ length: 40 }, (_, y) => Array.from({ length: 48 }, (_, x) => ({
+    r: (128 + 110 * Math.sin(x / 9)) | 0,
+    g: (120 + 100 * Math.cos(y / 7)) | 0,
+    b: ((x * y) >> 1) & 255,
+  })));
+  let count = 0;
+  let differing = 0;
+  for (const maxColors of [4, 16, 64, 256]) {
+    for (const space of ['oklab', 'rgb']) {
+      count++;
+      const a = JSON.stringify(NEW.medianCutPalette(photo, { maxColors, space }));
+      const b = JSON.stringify(REF.medianCutPalette(photo, { maxColors, space }));
+      if (a !== b) differing++;
+    }
+  }
+  check('medianCutPalette, refine off', count, differing, 'the default is the old default');
+}
+
+// ── Phase 13: a pipeline whose order is cached still runs the same ───────
+{
+  const order = (lib) => {
+    const p = lib.createPipeline();
+    p.use({ name: 'c', after: ['b'], run: (v) => `${v}c` });
+    p.use({ name: 'a', run: (v) => `${v}a` });
+    p.use({ name: 'b', after: ['a'], run: (v) => `${v}b` });
+    return p;
+  };
+  const a = order(NEW);
+  const b = order(REF);
+  const same = JSON.stringify(a.order()) === JSON.stringify(b.order())
+    && JSON.stringify(a.stages()) === JSON.stringify(b.stages());
+  check('createPipeline order', 2, same ? 0 : 1, 'caching must not reorder anything');
 }
 
 let total = 0;

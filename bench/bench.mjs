@@ -130,6 +130,50 @@ const styleSheetOf = (widgets) => {
 };
 const styleSmall = styleSheetOf(4);
 const styleLarge = styleSheetOf(98);
+// v1.12.0 — what a TUI is actually made of: borders, rules, Braille and
+// accented text, none of which took the width fast path before this version.
+const once = [0];
+const boxRule = '─'.repeat(78);
+const boxRow = `│ ${'nombre'.padEnd(20)} │ ${'1.234'.padStart(10)} │`;
+const brailleRow = '⠀⠁⠂⠃⠄⠅⠆⠇⡀⡁⢀⣿'.repeat(6);
+const accentRow = 'configuración · número · versión · é à ü ñ'.repeat(2);
+
+const framePanels = (count) => ({
+  layout: 'columns',
+  children: Array.from({ length: count }, (_, i) => ({
+    id: `p${i}`, layout: 'rows',
+    children: [
+      { id: `h${i}`, view: () => `┤ panel ${i} ├` },
+      { id: `b${i}`, focusable: true, view: () => `│ valor ${i}` },
+      { id: `f${i}`, view: () => '─'.repeat(20) },
+    ],
+  })),
+});
+const frameRoot = framePanels(40);
+
+const syncPipeline = (() => {
+  const p = lib.createPipeline();
+  for (let i = 0; i < 10; i++) {
+    p.use({ name: `s${i}`, after: i > 0 ? [`s${i - 1}`] : [], run: (v) => v + 1 });
+  }
+  return p;
+})();
+
+const tableRows = Array.from({ length: 100_000 }, (_, i) => ({ name: `f${i}.ts`, size: (i * 37) % 9999 }));
+const bigTable = lib.createDataTable({
+  columns: [
+    { key: 'name', title: 'Name' },
+    { key: 'size', title: 'Size', width: 8, align: 'right', compare: (a, b) => a.size - b.size },
+  ],
+  rows: tableRows, width: 40, height: 20,
+});
+
+const paletteCommands = Array.from({ length: 400 }, (_, i) => ({
+  id: `c${i}`, title: `Command number ${i} does a thing`,
+}));
+const bigPalette = lib.createCommandPalette({ commands: paletteCommands, limit: 10 });
+const paletteQueries = vary((i) => ['cmd', 'nmb', 'does', 'thing'][i % 4]);
+
 const styleQueries = vary((i) => ({
   type: `w${i % 4}`,
   classes: i % 3 === 0 ? ['muted'] : [],
@@ -349,6 +393,26 @@ const cases = [
     (q) => (lib.alignPositions(q, 'src/configure.ts') ?? []).length, alignQueries, 100_000],
   ['alignPositions/rejected',
     (q) => (lib.alignPositions(q, 'nothing of the sort here') ?? []).length, alignQueries, 100_000],
+
+  // v1.12.0 — the width fast path past ASCII. A single box-drawing
+  // character used to take the whole row into `Intl.Segmenter`.
+  ['visibleLen/box-rule', () => lib.visibleLen(boxRule), once, 200_000],
+  ['visibleLen/box-row', () => lib.visibleLen(boxRow), once, 200_000],
+  ['visibleLen/braille', () => lib.visibleLen(brailleRow), once, 100_000],
+  ['visibleLen/accents', () => lib.visibleLen(accentRow), once, 100_000],
+  // The frame those rows add up to.
+  ['layoutTree/40-bordered-panels',
+    () => lib.layoutTree(frameRoot, { width: 200, height: 40 }, null).nodes.length, once, 400],
+
+  // v1.12.0 — Phase 13. The resolved order is what used to be rebuilt on
+  // every run; timing `run` itself would time promise scheduling instead.
+  ['pipeline/order-10-stages', () => syncPipeline.order().length, once, 200_000],
+
+  // v1.12.0 — Phase 15: the widgets, on the paths that run per keystroke.
+  ['dataTable/render-window', () => bigTable.render().length, once, 20_000],
+  ['dataTable/sort-100k', () => { bigTable.sortBy('size', 'asc'); return 1; }, once, 40],
+  ['palette/query-400-commands', (q) => { bigPalette.setQuery(q); return bigPalette.matches.length; },
+    paletteQueries, 2_000],
 
   // Phase 14 — the stylesheet (v1.11.0). `resolve` runs once per node per
   // redraw, so what matters is that it does not grow with the SHEET: these

@@ -68,7 +68,14 @@ export const createPipeline = <T>(): Pipeline<T> => {
   const order: string[] = [];              // registration order
   const byName = new Map<string, Stage<T>>();
 
+  // The resolved order changes only when a stage is registered, and a
+  // pipeline that runs per frame was re-deriving it per frame: rebuilding the
+  // edge list and running Kahn over it to arrive at the same answer as last
+  // time. Cached, and thrown away by `use`.
+  let resolved: string[] | null = null;
+
   const resolve = (): string[] => {
+    if (resolved !== null) return resolved;
     const edges: DagEdge[] = [];
     for (const name of order) {
       const stage = byName.get(name) as Stage<T>;
@@ -76,17 +83,21 @@ export const createPipeline = <T>(): Pipeline<T> => {
         for (const dep of stage.after) edges.push({ before: dep, after: name });
       }
     }
-    return topoSort(order, edges);
+    resolved = topoSort(order, edges);
+    return resolved;
   };
 
   const api: Pipeline<T> = {
     use(stage) {
       if (!byName.has(stage.name)) order.push(stage.name);
       byName.set(stage.name, stage);
+      resolved = null;
       return api;
     },
     order() {
-      return resolve();
+      // A copy: the cache is the pipeline's, and a caller that sorted or
+      // spliced the array it was handed would quietly reorder the pipeline.
+      return [...resolve()];
     },
     stages() {
       return [...order];
@@ -94,10 +105,19 @@ export const createPipeline = <T>(): Pipeline<T> => {
     async run(input) {
       let value = input;
       for (const name of resolve()) {
-        value = await (byName.get(name) as Stage<T>).run(value);
+        const result = (byName.get(name) as Stage<T>).run(value);
+        // `await` on a plain value still costs a microtask turn, and a
+        // pipeline of ten synchronous stages paid ten of them per run. Only
+        // something thenable is actually waited on.
+        value = isThenable(result) ? await result : result;
       }
       return value;
     },
   };
   return api;
 };
+
+/** Does this need awaiting, or is it already the value? */
+const isThenable = <T>(value: T | Promise<T>): value is Promise<T> => (
+  typeof (value as { then?: unknown })?.then === 'function'
+);

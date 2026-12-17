@@ -8,6 +8,222 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.12.0 — Phase 15 closed: interaction, widgets, and a 64x frame
+
+The release that makes ansimax something you build an app *in* rather than
+with. Phase 15's nine items are done, and the measurement that mattered most
+was not in any of them.
+
+Every figure below was taken in one process with the two builds interleaved,
+best of five, against the published **1.11.2**. `npm run verify:algos`
+compares the two over **422,923** inputs — every code point in the BMP
+through seven width functions, alignment, palettes, Sixel, QR symbols module
+by module, stylesheet resolution, pipeline order — and reports zero
+differing.
+
+#### A single `─` was costing 62.7% of every frame
+
+Profiling a 40-panel layout to find out what Phase 14 should improve next
+gave an answer that was not about layout at all: **62.7% of the time was
+`Intl.Segmenter`**, with another 15% in the garbage it produced.
+
+The width fast path, added in v1.9.4, stopped at printable ASCII. Every row
+with a border, a rule, a Braille chart or an accented word fell off it and
+went through full grapheme segmentation. That is not an edge case — it is
+what a terminal UI is made of.
+
+The fast path now covers the ranges where one code unit is reliably one
+grapheme of width one: box drawing, block elements, Braille, arrows,
+mathematical operators, Latin Extended, Greek, Cyrillic.
+
+```
+visibleLen/box-rule         22.6 ->  0.151 µs   149.58x
+visibleLen/box-row          11.4 ->  0.110 µs   103.50x
+visibleLen/braille          22.1 ->  0.184 µs   120.13x
+visibleLen/accents          20.0 ->  0.289 µs    69.27x
+wrapAnsi/box-row            14.0 ->  0.963 µs    14.50x
+padEnd/box-row              10.8 ->  0.193 µs    56.14x
+
+layoutTree, 40 bordered panels   8,436 -> 131 µs    64.33x
+```
+
+At 60 fps that last line is 506 ms of CPU per second before, and 7.9 ms
+after — the difference between a TUI that cannot hold a frame rate and one
+that barely notices.
+
+Two things kept this honest. The ASCII path is a **separate first pass**, so
+the case that was already fast pays nothing: folding both into one loop with
+a lazy table lookup inside measured 9% slower on pure ASCII, which is the
+version that was almost shipped. And the ranges are not a judgement —
+`.verify/fast-path-exact.mjs` walks all **4,217** code points they claim and
+checks each against `Intl.Segmenter` and `charWidth`, in isolation and
+between two neighbours, so a range wrong by one fails loudly.
+
+The private use area, U+E000–U+F8FF, is deliberately **not** claimed. Every
+code point in it segments and measures as width one, so the checker offers
+it — but a terminal with a Nerd Font patched in draws many of those glyphs
+two columns wide, and nothing about the code point says so.
+
+#### Phase 15 — interaction
+
+Three items, and the first three because the rest need them.
+
+**Full mouse reporting.** `mouse` takes a mode now: `'click'` (`?1000h`, what
+1.11.2 did), `'drag'` (`?1002h`, motion while a button is down), `'motion'`
+(`?1003h`, every movement). Motion floods a slow link, so it is asked for
+rather than assumed.
+
+**Gestures, derived from reports.** A terminal reports presses, releases and
+motion; it does not report clicks, double clicks, drags or hovers. Every
+program re-derives those, usually slightly wrong, so `createGestureTracker`
+does it once:
+
+- A **click is not a press** — a press that moves and releases elsewhere is a
+  drag, and calling it a click on the release target is how a list selects
+  the row the pointer slid onto.
+- A **drag does not change target.** The node that was pressed keeps
+  receiving the whole gesture, which is what makes dragging a divider work
+  past its own edge — without capture the drag stops arriving exactly when it
+  becomes useful.
+- A **double click is not two clicks**, it is two presses on the same cell
+  inside a window, and the count keeps climbing because a triple click
+  selects a line everywhere.
+
+It is pure: a clock reading comes in with each report, so the whole gesture
+layer is tested with no terminal and no timers.
+
+**A selection, as a value.** `selectionSpans` turns one into per-row column
+ranges (`stream`, `block`, `line`), `applySelection` draws it by inversion
+over whatever colours a row already has, `selectionText` reads it back, and
+`clipboardEscape` writes OSC 52 — the only way a program over SSH reaches the
+clipboard of the machine the human is at. Rows the selection does not touch
+come back by reference, so the frame differ sees no change where there is
+none.
+
+The base64 is written out rather than taken from `Buffer`, and comparing it
+against `Buffer` over 4,000 strings found the bug worth having: a lone
+surrogate was being encoded as its own value, which is CESU-8 and not UTF-8.
+It substitutes U+FFFD now, as every conforming encoder does.
+
+#### Phase 15 — the widgets
+
+`createScrollable` holds the state the rest share: cursor, two-axis scroll,
+keys, and a defined answer for content that changes underneath. The cursor
+is clamped **on read**, so a filter that shrinks a table cannot leave it
+pointing past the end; the wheel moves the window **without dragging the
+cursor**, and snaps back the moment the cursor moves.
+
+- **`createDataTable`** — sortable columns, row and cell selection, column
+  resize by dragging a header edge, over a list too long to draw. Sorting
+  permutes an index array rather than the rows, so the caller's array is
+  untouched and 100,000 objects do not move. The sort is stable, because an
+  unstable one reshuffles ties on the second click and the eye reads that as
+  the table losing its place. The selected **row** survives a re-sort or a
+  filter, not the selected position. Rendering the window of a 100,000-row
+  table: 5.7 µs.
+- **`createTextArea`** — multi-line editing with selection, word motions and
+  undo. The **goal column survives vertical motion**, so passing through a
+  short line and back returns to the column you left. **Undo coalesces** a
+  run of typing into one step, because undo that steps back one character is
+  undo nobody uses. And the cursor moves and deletes by **grapheme cluster**:
+  one Backspace removes `👨‍👩‍👧‍👦` whole, all eleven code units of it, and the
+  cursor can never come to rest inside one.
+- **`createTabs` and `createModal`** — mostly about focus, which is the part
+  that is actually hard. A modal that only looks like one lets Tab walk into
+  the form underneath, where the user edits fields they cannot see;
+  `trapsFocus` is a statement the modal makes for the application to honour,
+  rather than an effect it causes behind the application's back.
+- **`createCommandPalette`** — `fuzzySearch`'s ranking already knew that
+  `gco` means "git checkout". What it could not do was filter like a palette:
+  edit distance allows two errors, so a two-letter query matched almost
+  everything and `sf` offered `Quit`. The palette filters by **alignment**
+  instead — are my letters in here, in this order — which is both the right
+  question and cheaper, since the bit-vector matcher never runs.
+
+**A widget contract**, written before the gallery grew rather than after:
+a widget is a factory returning state plus a `spec`, focus is the
+application's to give, keys bubble unless genuinely claimed, and a change is
+reported once through `onChange`.
+
+#### Phase 13 — a pipeline was re-deriving its own order every run
+
+`createPipeline` rebuilt the edge list and ran Kahn's algorithm on **every
+`run()`**, to arrive at the answer it had last time. It only changes when a
+stage is registered. Cached, and invalidated by `use`.
+
+While there: `await` on a plain value still costs a microtask turn, so a
+pipeline of ten synchronous stages paid ten of them per run. Only something
+thenable is waited on now.
+
+```
+pipeline, 3 stages      0.683 -> 0.097 µs     7.07x
+pipeline, 10 stages     2.528 -> 0.170 µs    14.85x
+pipeline, 30 stages     7.278 -> 0.458 µs    15.89x
+```
+
+`order()` returns a copy, because a caller that sorted the array it was
+handed would otherwise quietly reorder the pipeline.
+
+#### Phase 12 — Lloyd refinement for the palette
+
+Median cut is a *construction*, not an optimum: it stops when the boxes run
+out, and each entry sits at the centre of whatever box it was handed.
+`medianCutPalette(image, { refine: n })` asks the better question afterwards
+— reassign every colour to the nearest entry it actually has, move each
+entry to the weighted centroid of what it now owns, repeat.
+
+```
+mean Oklab error per pixel, 64 colours
+
+image        refine:0   refine:2   refine:8
+gradient       0.0235     0.0225     0.0221      -6%
+photo          0.0405     0.0387     0.0380      -6%
+skin           0.0103     0.0098     0.0095      -8%
+noise          0.0469     0.0455     0.0446      -5%
+```
+
+Off by default, because a pass costs about what mapping the image costs:
+2.12x at `refine: 2`. An entry that ends up owning nothing stays where it is
+rather than being re-seeded onto the worst-served colour — the textbook move
+chases outliers, and on a photograph it spends a register on one stray pixel.
+
+#### Measured and REJECTED — do not retry
+
+- **Averaging the palette entry in the split space.** Cutting boxes in Oklab
+  and then averaging in RGB looks obviously wrong, so it was changed and
+  measured across five images at three sizes: the same, or a shade worse
+  (0.0406 against 0.0405 on a photograph). The perceptual centroid gains what
+  the trip back through sRGB and the rounding to eight bits takes away. The
+  reasoning is in the source so it is not re-planned.
+- **Running independent pipeline stages concurrently.** The DAG is right
+  there and the idea does not survive contact with the contract: a stage
+  transforms the value the previous one returned, so two stages with no
+  declared dependency are still sequential in their data. Parallelising them
+  would mean inventing a merge the contract cannot express.
+
+#### Cleanup
+
+- `truncateAnsi` appended a reset escape unconditionally. It closes a colour
+  run the cut may have left open, so it is needed only when the cut text has
+  one — four bytes on every truncated plain cell, which a table pays once per
+  cell per frame.
+- `alignIn` in the palette returned the positions that happened to line up
+  before a partial match gave out, which would highlight characters that are
+  not part of any match. All of them or none.
+- Five guards removed as unreachable, each replaced by the comment saying
+  why: a zero-width table column (`shareWidths` floors them), a negative body
+  row (the header branch owns row 0), a missing column mid-drag, a viewport
+  position past the rows it was derived from, and two non-string row checks
+  in the selection (a non-string row measures zero and never yields a span).
+- The data table was assigning its node's `view` twice, and re-exporting
+  `reportChange` from a second path.
+
+#### Tests
+
+5,006 tests across 62 suites, 100% of statements, functions and lines.
+
+---
+
 ### v1.11.2 — Phases 11 to 14 improved, and three plans the profile refused
 
 Every figure was measured in one process with the two builds interleaved,

@@ -321,7 +321,15 @@ describe('truncateAnsi', () => {
   });
 
   it('truncates and appends ellipsis', () => {
-    expect(truncateAnsi('hello world', 8)).toBe('hello w…\x1b[0m');
+    expect(truncateAnsi('hello world', 8)).toBe('hello w…');
+  });
+
+  it('appends a reset only when the cut text carries a colour (v1.12.0)', () => {
+    // The reset closes a run the cut may have left open, so plain text does
+    // not need one — and a table pays those four bytes once per truncated
+    // cell per frame.
+    expect(truncateAnsi('hello world', 8)).not.toContain('\x1b[0m');
+    expect(truncateAnsi('\x1b[31mhello world', 8)).toContain('\x1b[0m');
   });
 
   it('preserves ANSI codes within the kept portion', () => {
@@ -333,7 +341,7 @@ describe('truncateAnsi', () => {
 
   it('uses custom ellipsis', () => {
     // width=7, ellipsis='...'(3 chars), target=4 visible chars + ellipsis
-    expect(truncateAnsi('hello world', 7, '...')).toBe('hell...\x1b[0m');
+    expect(truncateAnsi('hello world', 7, '...')).toBe('hell...');
   });
 
   it('width 0 returns just ellipsis + reset', () => {
@@ -351,7 +359,7 @@ describe('repeatVisible', () => {
   });
 
   it('repeats multi-char string and truncates to width', () => {
-    expect(repeatVisible('ab', 5)).toBe('abab' + 'a' + '\x1b[0m'); // truncated
+    expect(repeatVisible('ab', 5)).toBe('ababa'); // truncated, and plain text needs no reset
   });
 
   it('returns empty for width 0', () => {
@@ -2137,5 +2145,76 @@ describe('wrapAnsi width reuse (v1.9.4)', () => {
   it('keeps ANSI-aware wrapping intact', () => {
     const out = wrapAnsi('\x1b[31malpha beta gamma\x1b[0m', 11);
     expect(out.map((l) => stripAnsi(l).length).every((n) => n <= 11)).toBe(true);
+  });
+});
+
+describe('the width fast path beyond ASCII (v1.12.0)', () => {
+  // A TUI is made of box drawing, Braille and accented letters. Until this
+  // version one `─` in a row took the whole row off the fast path and into
+  // `Intl.Segmenter`, which was 62.7% of laying out a frame.
+  it('measures box drawing, blocks and Braille without segmenting', () => {
+    expect(visibleLen('─'.repeat(40))).toBe(40);
+    expect(visibleLen('┌┬┐├┼┤└┴┘│━┃╔╗╚╝║═')).toBe(18);
+    expect(visibleLen('█▓▒░▀▄▌▐')).toBe(8);
+    expect(visibleLen('⠀⠁⠂⠃⡀⢀⣿')).toBe(7);
+    expect(visibleLen('→←↑↓↔⇒⇐∀∃∈∑∏√∞')).toBe(14);
+  });
+
+  it('measures accented Latin, Greek and Cyrillic', () => {
+    expect(visibleLen('configuración')).toBe(13);
+    expect(visibleLen('número · versión')).toBe(16);
+    expect(visibleLen('αβγδεζηθΔΣΩ')).toBe(11);
+    expect(visibleLen('АБВГДабвгд')).toBe(10);
+    expect(visibleLen('ẞỳẍ')).toBe(3);
+  });
+
+  it('still segments what genuinely needs it', () => {
+    expect(visibleLen('日本語')).toBe(6);
+    expect(visibleLen('😀')).toBe(2);
+    expect(visibleLen('👨\u200d👩\u200d👧\u200d👦')).toBe(2);
+    expect(visibleLen('e\u0301')).toBe(1);
+    expect(visibleLen('🇵🇪')).toBe(2);
+  });
+
+  it('refuses the fast path for a combining mark or a joiner', () => {
+    // These are exactly the characters that must NOT be in the simple set:
+    // one merges backwards, the other forwards.
+    expect(visibleLen('a\u0301b')).toBe(2);
+    expect(visibleLen('a\u200db')).toBe(2);
+  });
+
+  it('measures a mixed row exactly, escapes and all', () => {
+    const row = '│ \x1b[32mconfiguración\x1b[39m ─── ⣿ │';
+    expect(visibleLen(row)).toBe(visibleLen(stripAnsi(row)));
+    expect(visibleLen(row)).toBe(23);
+  });
+
+  it('agrees with Intl.Segmenter over every code point it claims', () => {
+    // The ranges are a claim about thousands of code points; the exhaustive
+    // sweep lives in .verify/fast-path-exact.mjs. This is the spot check
+    // that keeps the claim honest inside the suite.
+    // `Intl.Segmenter` is reached through the same guarded shape the library
+    // uses, because the project targets a lib that predates its typing.
+    const Segmenter = (Intl as unknown as {
+      Segmenter: new (locale?: string, options?: { granularity: string }) => {
+        segment(text: string): Iterable<unknown>;
+      };
+    }).Segmenter;
+    const segmenter = new Segmenter(undefined, { granularity: 'grapheme' });
+    for (const [lo, hi] of [[0x00a0, 0x02ff], [0x2100, 0x25ff], [0x2800, 0x28ff]] as const) {
+      for (let code = lo; code <= hi; code += 13) {
+        const char = String.fromCharCode(code);
+        expect(visibleLen(char)).toBe([...segmenter.segment(char)].length);
+        expect(visibleLen(`a${char}b`)).toBe(3);
+      }
+    }
+  });
+
+  it('never claims the private use area, whatever Unicode says about it', () => {
+    // Every code point in U+E000–U+F8FF segments and measures as one, so the
+    // checker offers it — but a Nerd Font renders many of those glyphs two
+    // columns wide and nothing in the code point says so.
+    const nerd = '\ue0b0\uf015';
+    expect(visibleLen(`a${nerd}b`)).toBe(visibleLen('a') + visibleLen(nerd) + visibleLen('b'));
   });
 });

@@ -122,9 +122,43 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (4,806 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,006 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
+
+### Against the TUI frameworks
+
+The table above compares ansimax with the Node styling libraries it replaces,
+which is the easy comparison. This is the harder one — the frameworks people
+reach for when they want a full-screen application — and it does not come out
+one-sided:
+
+| | **ansimax** | Textual (Python) | Ink (Node) | ratatui (Rust) |
+|---|:-:|:-:|:-:|:-:|
+| Language | TypeScript | Python | TypeScript + React | Rust |
+| Runtime dependencies | **0** | several | React and its reconciler | a few crates |
+| Reactive component tree | ✅ | ✅ | ✅ (React) | — (immediate mode) |
+| Constraint layout (Cassowary) | ✅ | — | — | — |
+| Stylesheet with a cascade | ✅ | ✅ (TCSS) | — | — |
+| Damage-tracked diff renderer | ✅ | ✅ | ✅ | ✅ |
+| Mouse: click, drag, hover | ✅ (v1.12.0) | ✅ | partial | ✅ |
+| Data table, text area, tabs, modal | ✅ (v1.12.0) | ✅ | via packages | ✅ |
+| Command palette | ✅ | ✅ | — | — |
+| **Breadth of the widget gallery** | a start | **far ahead** | ecosystem | ahead |
+| **Run the same app in a browser** | — | **✅ `textual serve`** | — | — |
+| Image protocols (Sixel, Kitty, iTerm2) | ✅ | partial | — | via crates |
+| Own PNG / JPEG / DEFLATE / QR codecs | ✅ | — | — | — |
+| Charts, Braille canvas, sparklines | ✅ | partial | via packages | ✅ |
+| Prompts, forms, wizards | ✅ | ✅ | via packages | — |
+| Plugin system with dependency order | ✅ | — | — | — |
+
+Read it honestly. **Textual's widget gallery is years ahead of this one**, and
+serving the same application to a browser is something ansimax cannot do at
+all — both are named in [Phase 15 and the roadmap](docs/roadmap.md) rather
+than glossed over. Where ansimax leads is underneath: zero dependencies, a
+constraint solver, and a codec stack written from the formats rather than
+wrapped from elsewhere.
+
 
 ---
 
@@ -468,14 +502,14 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **12** | Image & media | 12/12 |
 | ✅ | **13** | Plugin system | 8/8 |
 | ✅ | **14** | Reactivity layer (TUI framework) | 8/8 |
-| 🔴 | **15** | Interaction & widget library | 0/9 |
+| ✅ | **15** | Interaction & widget library | 9/9 |
 | 🔵 | **16** | AXSS / AXB styling pipeline (separate project) | 0/8 |
 
-**Phase 15** is where the honest gap is. The engine an interactive widget set
-needs already exists — hit testing, windowing over long lists, a cascade, a
-component tree — but the widgets do not, mouse reporting stops at press and
-wheel, and there is no selection model. Textual leads here, and the first
-three items of that phase are what unlock the rest.
+**Phase 15 closed in v1.12.0** — full mouse reporting, gestures with pointer
+capture, a selection model, and a data table, text area, tabs, modal and
+command palette. The honest gap that remains is breadth: Textual's gallery is
+still far wider, and it can serve the same app to a browser, which ansimax
+cannot.
 
 **Phase 16 is a separate project, not a release of this package.** AXB is a
 compiled binary artifact — compact, compressed and not meant to be read by a
@@ -604,12 +638,172 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.11.2 — Phases 11 to 14 improved, and three plans the profile refused
+### v1.12.0 — Phase 15 closed: interaction, widgets, and a 64x frame
 
 > The full entry, with every measurement, is in
 > **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**.
 
 <details open>
+<summary><strong>⚡ A single <code>─</code> was costing 62.7% of every frame</strong></summary>
+
+Profiling a 40-panel layout to decide what Phase 14 should improve gave an
+answer that was not about layout: **62.7% of the time was `Intl.Segmenter`**,
+and another 15% was collecting what it allocated.
+
+The width fast path, added in v1.9.4, stopped at printable ASCII — so every
+row with a border, a rule, a Braille chart or an accented word fell off it.
+That is not an edge case. It is what a terminal UI is made of.
+
+```
+visibleLen/box-rule         22.6 ->  0.151 µs   149.58x
+visibleLen/braille          22.1 ->  0.184 µs   120.13x
+visibleLen/box-row          11.4 ->  0.110 µs   103.50x
+visibleLen/accents          20.0 ->  0.289 µs    69.27x
+padEnd/box-row              10.8 ->  0.193 µs    56.14x
+wrapAnsi/box-row            14.0 ->  0.963 µs    14.50x
+
+layoutTree, 40 bordered panels   8,436 -> 131 µs    64.33x
+```
+
+At 60 fps that last line is **506 ms of CPU per second before, 7.9 ms after**.
+
+The ranges are not a judgement call: `.verify/fast-path-exact.mjs` walks all
+**4,217** code points they claim and checks each against `Intl.Segmenter` and
+`charWidth`, alone and between two neighbours. The private use area is
+deliberately *not* claimed — every code point in it measures as width one, but
+a Nerd Font draws many of those glyphs two columns wide and nothing in the
+code point says so.
+
+</details>
+
+<details>
+<summary><strong>🖱️ Gestures, derived from what a terminal actually reports</strong></summary>
+
+A terminal reports presses, releases and motion. It does not report clicks,
+double clicks, drags or hovers — every program re-derives those, usually
+slightly wrong.
+
+```js
+import { createApp } from 'ansimax';
+
+createApp({
+  mouse: 'motion',            // 'click' | 'drag' | 'motion'
+  root: {
+    id: 'row', focusable: true, view: () => 'a clickable row',
+    onHover: (e) => { /* e.phase is 'enter' or 'leave' */ return true; },
+    onClick: (e) => { /* e.count is 1, 2, 3 … */ return true; },
+    onDrag:  (e) => { /* 'start' | 'move' | 'end', with e.dx / e.dy */ return true; },
+  },
+});
+```
+
+Three things it gets right:
+
+- A **click is not a press.** A press that moves and releases elsewhere is a
+  drag — calling it a click on the release target is how a list selects the
+  row the pointer slid onto.
+- A **drag does not change target.** The node that was pressed keeps the whole
+  gesture, which is what makes dragging a divider work past its own edge.
+- A **double click is not two clicks.** It is two presses on the same cell
+  inside a window, and the count keeps climbing, because a triple click
+  selects a line everywhere.
+
+The clock is a parameter, so the whole layer is tested with no terminal and no
+timers.
+
+</details>
+
+<details>
+<summary><strong>📋 A selection, as a value you can hold</strong></summary>
+
+```js
+import { applySelection, selectionText, clipboardEscape } from 'ansimax';
+
+const rows = ['alpha beta', 'gamma delta'];
+const selection = { anchor: { x: 6, y: 0 }, head: { x: 5, y: 1 } };
+
+selectionText(rows, selection);        // 'beta\ngamma'
+applySelection(rows, selection);       // the rows, with that span inverted
+clipboardEscape('beta\ngamma');        // OSC 52, which reaches the clipboard over SSH
+```
+
+`stream`, `block` and `line` modes. Rows the selection does not touch come
+back **by reference**, so the frame differ sees no change where there is none.
+
+The base64 is written out rather than taken from `Buffer`, and comparing the
+two over 4,000 strings found the bug worth having: a lone surrogate was being
+encoded as its own value, which is CESU-8, not UTF-8. It substitutes U+FFFD
+now, as every conforming encoder does.
+
+</details>
+
+<details>
+<summary><strong>🧱 The widgets</strong></summary>
+
+`createScrollable` holds what they share — cursor, two-axis scroll, keys, and
+a defined answer for content that changes underneath. The cursor is clamped
+**on read**, so a filter that shrinks a table cannot leave it past the end,
+and the wheel moves the window **without dragging the cursor**.
+
+- **`createDataTable`** — sortable columns, row and cell selection, column
+  resize by dragging a header edge. Sorting permutes an index array, so the
+  caller's rows never move and the sort is stable. The selected **row**
+  survives a re-sort, not the position. The window of a 100,000-row table
+  renders in 5.7 µs.
+- **`createTextArea`** — the **goal column survives vertical motion**, undo
+  **coalesces** a run of typing into one step, and the cursor moves and
+  deletes by **grapheme cluster**: one Backspace takes `👨‍👩‍👧‍👦` whole, all
+  eleven code units.
+- **`createTabs` / `createModal`** — mostly about focus, which is the hard
+  part. A modal that only looks like one lets Tab walk into the form
+  underneath.
+- **`createCommandPalette`** — filters by **alignment**, not edit distance.
+  Two errors on a two-letter query matched almost everything, so `sf` used to
+  offer `Quit`.
+
+</details>
+
+<details>
+<summary><strong>🔧 Phases 12 and 13</strong></summary>
+
+**A pipeline was re-deriving its own order on every run** — rebuilding the
+edge list and running Kahn's algorithm to reach last run's answer. Cached, and
+invalidated by `use`. And `await` on a plain value still costs a microtask, so
+ten synchronous stages paid ten of them per run.
+
+```
+pipeline, 3 stages      0.683 -> 0.097 µs     7.07x
+pipeline, 10 stages     2.528 -> 0.170 µs    14.85x
+pipeline, 30 stages     7.278 -> 0.458 µs    15.89x
+```
+
+**Lloyd refinement for the palette.** Median cut is a construction, not an
+optimum; `medianCutPalette(img, { refine: 2 })` reassigns every colour to its
+nearest entry and moves each entry to the weighted centroid of what it owns.
+5–8% less mean Oklab error, for 2.12x the time — off by default.
+
+</details>
+
+<details>
+<summary><strong>🚫 Measured and rejected</strong></summary>
+
+- **Averaging the palette entry in the split space.** Cutting in Oklab and
+  averaging in RGB looks wrong, so it was changed and measured: the same or a
+  shade worse. The perceptual centroid gains what the trip back through sRGB
+  and the rounding to eight bits takes away.
+- **Running independent pipeline stages concurrently.** The DAG is right
+  there, and the idea does not survive the contract: a stage transforms the
+  value the previous one returned, so two unrelated stages are still
+  sequential in their data.
+
+</details>
+
+### v1.11.2 — Phases 11 to 14 improved, and three plans the profile refused
+
+> The full entry, with every measurement, is in
+> **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**.
+
+<details>
 <summary><strong>🎯 The ranking was doing the candidate's work once per pattern character</strong></summary>
 
 `alignScore` folded characters to lowercase **strings** and asked for a

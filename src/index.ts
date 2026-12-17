@@ -214,17 +214,28 @@ export {
   createEventBus, BUS_ABORTED, createRouter,
   // v1.11.0 — Phase 14 closed: devtools and scoped styling
   createInspector, createStyleSheet, applyStyle, INHERITED,
+  // v1.12.0 — Phase 15: interaction and the widget gallery
+  createGestureTracker, createScrollable, reportChange,
+  createDataTable, createTextArea, createTabs, createModal, createCommandPalette,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
   NodeSpec, LaidOutNode, LayoutResult, Rect, ViewContext,
-  NodeMouseEvent, EventResult, Layout,
+  NodeMouseEvent, NodeGestureEvent, EventResult, Layout,
   App, AppOptions, AppInput, AppOutput,
   Viewport, ViewportRequest, ScrollbarThumb,
   EventBus, EventBusOptions, EventMap,
   Router, RouterOptions, Route, RouteMatch, RouteGuard,
   Inspector, InspectorOptions, NodeReport, FrameReport, RenderInspectorOptions,
   StyleSheet, StyleProps, StyleRules, StyleQuery, ResolvedStyle,
+  // v1.12.0 — Phase 15
+  Gesture, GestureOptions, GesturePhase, GesturePoint, GestureTracker, GestureType,
+  Scrollable, ScrollableContent, ScrollableOptions, MouseMode,
+  Widget, WidgetOptions,
+  DataTable, DataTableOptions, SortDirection, TableColumn, TableSelection,
+  TextArea, TextAreaOptions,
+  Tabs, TabsOptions, TabItem, Modal, ModalOptions,
+  Command, CommandPalette, CommandPaletteOptions, PaletteMatch,
 } from './tui/index.js';
 // v1.10.3 — Phase 14: constraint-based layout
 export {
@@ -287,6 +298,14 @@ export type { Layer, CompositeOptions } from './buffer/index.js';
 // v1.10.4 — Phase 9: hardware scroll detection
 export { scrollPlan, applyScroll, scrollEscape } from './buffer/index.js';
 export type { ScrollPlan, ScrollPlanOptions } from './buffer/index.js';
+// v1.12.0 — Phase 15: a selected region of the screen, as a value
+export {
+  applySelection, clipboardEscape, isSelectionEmpty, normalizeSelection,
+  selectionSpans, selectionText,
+} from './buffer/index.js';
+export type {
+  ApplySelectionOptions, Selection, SelectionMode, SelectionPoint, SelectionSpan,
+} from './buffer/index.js';
 // v1.9.0 — Phase 9: keyboard & mouse input parsing
 export { parseKey, parseMouse } from './input/index.js';
 export type { KeyEvent, MouseEvent, MouseButton, MouseAction } from './input/index.js';

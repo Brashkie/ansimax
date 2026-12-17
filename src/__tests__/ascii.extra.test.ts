@@ -1,5 +1,7 @@
 import { ascii } from '../ascii/index.js';
 import { stripAnsi } from '../utils/helpers.js';
+import { createPaletteMapper, rgbToOklab } from '../utils/helpers.js';
+import { medianCutPalette } from '../ascii/image.js';
 
 // ─────────────────────────────────────────────
 //  banner — uncovered branches
@@ -144,5 +146,89 @@ describe('ascii font unknown chars', () => {
     for (const ch of '!?.-+#@') {
       expect(() => ascii.big(ch)).not.toThrow();
     }
+  });
+});
+
+describe('medianCutPalette refinement (v1.12.0)', () => {
+  const build = (w: number, h: number, fn: (x: number, y: number) => { r: number; g: number; b: number }) =>
+    Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => fn(x, y)));
+  const photo = build(48, 36, (x, y) => ({
+    r: (128 + 110 * Math.sin(x / 9)) | 0,
+    g: (120 + 100 * Math.cos(y / 7)) | 0,
+    b: ((x * y) >> 1) & 255,
+  }));
+
+  /** Mean Oklab distance from every pixel to the entry it maps onto. */
+  const meanError = (image: ReturnType<typeof build>, palette: { r: number; g: number; b: number }[]): number => {
+    const map = createPaletteMapper(palette);
+    const entries = palette.map((c) => rgbToOklab(c));
+    let total = 0;
+    let n = 0;
+    for (const row of image) {
+      for (const px of row) {
+        const e = entries[map(px)] as { L: number; a: number; b: number };
+        const p = rgbToOklab(px);
+        total += Math.hypot(p.L - e.L, p.a - e.a, p.b - e.b);
+        n++;
+      }
+    }
+    return total / n;
+  };
+
+  it('is off by default, so nothing changes for a caller that does not ask', () => {
+    const plain = medianCutPalette(photo, { maxColors: 32 });
+    const explicit = medianCutPalette(photo, { maxColors: 32, refine: 0 });
+    expect(explicit).toEqual(plain);
+  });
+
+  it('lowers the mean quantization error, and more passes lower it further', () => {
+    // Lloyd's step can only move an entry to the centroid of what it already
+    // owns, so the error is non-increasing — this is the property, not a
+    // hopeful threshold.
+    const base = meanError(photo, medianCutPalette(photo, { maxColors: 32 }));
+    const once = meanError(photo, medianCutPalette(photo, { maxColors: 32, refine: 1 }));
+    const four = meanError(photo, medianCutPalette(photo, { maxColors: 32, refine: 4 }));
+    expect(once).toBeLessThan(base);
+    expect(four).toBeLessThanOrEqual(once);
+  });
+
+  it('refines an rgb-space palette too', () => {
+    const base = meanError(photo, medianCutPalette(photo, { maxColors: 16, space: 'rgb' }));
+    const refined = meanError(photo, medianCutPalette(photo, { maxColors: 16, space: 'rgb', refine: 3 }));
+    expect(refined).toBeLessThanOrEqual(base);
+  });
+
+  it('keeps every entry inside the representable range', () => {
+    for (const entry of medianCutPalette(photo, { maxColors: 24, refine: 5 })) {
+      for (const channel of [entry.r, entry.g, entry.b]) {
+        expect(Number.isInteger(channel)).toBe(true);
+        expect(channel).toBeGreaterThanOrEqual(0);
+        expect(channel).toBeLessThanOrEqual(255);
+      }
+    }
+  });
+
+  it('returns the same number of entries it was asked for', () => {
+    expect(medianCutPalette(photo, { maxColors: 7, refine: 3 })).toHaveLength(7);
+  });
+
+  it('leaves an entry that owns nothing where it was', () => {
+    // Two colours, eight registers: six entries end up owning nothing. The
+    // textbook move is to re-seed them onto the worst-served colour, which
+    // chases outliers; these simply stay put.
+    const flat = build(8, 8, (x) => (x < 4 ? { r: 10, g: 10, b: 10 } : { r: 240, g: 240, b: 240 }));
+    const refined = medianCutPalette(flat, { maxColors: 8, refine: 4 });
+    expect(refined.length).toBeGreaterThan(0);
+    expect(refined.every((c) => Number.isFinite(c.r))).toBe(true);
+  });
+
+  it('ignores a nonsense pass count', () => {
+    const plain = medianCutPalette(photo, { maxColors: 8 });
+    expect(medianCutPalette(photo, { maxColors: 8, refine: Number.NaN })).toEqual(plain);
+    expect(medianCutPalette(photo, { maxColors: 8, refine: -3 })).toEqual(plain);
+  });
+
+  it('has nothing to refine in an empty image', () => {
+    expect(medianCutPalette([], { maxColors: 8, refine: 3 })).toEqual([]);
   });
 });

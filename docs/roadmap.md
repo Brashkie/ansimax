@@ -11,7 +11,7 @@ Ansimax is being built toward a **full terminal rendering platform** — a Node-
 
 The roadmap intentionally targets — and aims to surpass — gaps that even mature Python TUI libraries haven't fully solved: live-diff renderers, animated gradients, terminal image protocols, and a true reactive layer.
 
-It is worth naming where the comparison currently cuts the other way, because that is what Phase 15 is for. Textual's widget gallery — a sortable `DataTable` with virtual scroll, a multi-line editor with selection, tabs, modals, a command palette — is ahead of anything here, as is its mouse fidelity (hover, drag, double click) and its ability to serve the same app to a browser. Phases 1 to 14 built the engine those need; Phase 15 is the furniture.
+It is worth naming where the comparison cuts the other way. Phase 15 closed in v1.12.0 — full mouse reporting, gestures, a selection model, and a data table, text area, tabs, modal and command palette — so the gap is no longer that the furniture does not exist. It is that **Textual's gallery is still far broader**, and that Textual can serve the same application to a browser, which ansimax cannot do at all. The second of those is an ecosystem package rather than a phase, for the reason given under Phase 15.
 
 ### ✅ Phase 1 — Core foundation
 - [x] Styling engine — ANSI 16 / 256 / truecolor with adaptive fallback
@@ -229,7 +229,7 @@ router followed in v1.10.4, and the last two in v1.11.0.
 
 - [x] **The cascade stopped being a list** — `resolve` tested every rule against every node, so a node paid for rules naming types it is not and ids it does not have, and the cost grew with the sheet. Rules are indexed by their most selective part the way a browser does it: a rule naming `#total` can only match the node with that id, so a node with another id never looks at it, and what is left universal is short. Each rule's properties are flattened at compile time too, which removes an `Object.entries` allocation per rule per node. The curve went flat rather than shifting — 2.63x at 12 rules, 23.58x at 804 — and `explain` reports the same selectors in the same order (v1.11.2)
 
-### 🔴 Phase 15 — Interaction & widget library
+### ✅ Phase 15 — Interaction & widget library
 
 Phases 1 to 14 built the engine: a component tree, signals, constraint
 layout, hit testing, windowing over long lists, a cascade. What is missing is
@@ -240,15 +240,15 @@ can build an app with and becomes one you can build an app *in*.
 The order matters, because the first three items unlock the rest. A table
 nobody can drag, hover or select from is a picture of a table.
 
-- [ ] **Full mouse reporting** — `?1002h` (button-event tracking, so a drag is reported) and `?1003h` (any-event tracking, so hover is), opt-in per mode because any-event floods a slow link. Today `createApp({ mouse: true })` enables `?1000h` + SGR, which reports press, release and wheel but no motion
-- [ ] **Gesture semantics over raw reports** — double click as two presses on the same cell inside a window, drag as press-move-release with pointer capture on the originating node so leaving its rect does not end the gesture, hover enter/leave as a diff of `nodeAt` between reports
-- [ ] **A selection model in the buffer** — a region of cells as a first-class thing, so it can be drawn by inversion, participate in damage tracking, survive a reflow, and be read back as text. Copy needs OSC 52 for the clipboard, with the fallback of saying plainly when the terminal refuses it
-- [ ] **A stateful scrollable container** — the primitive `DataTable` and `TextArea` both need: focus, an internal cursor, two-axis scrolling, key navigation, and a defined answer for what happens when the content changes underneath. `viewport` already supplies the windowing arithmetic; this is the state around it
-- [ ] **`DataTable`** — sortable columns, virtual scroll over the viewport primitive, row and cell selection, column resize by drag
-- [ ] **`TextArea`** — multi-line editing with a cursor, selection, word motions, and undo; the editing half of `prompts` lifted into a component
-- [ ] **`Tabs` and `Modal`** — both are mostly already possible: the router switches panes and `compositeLayers` gives z-order. What is missing is focus trapping, a defined escape path, and the layering being declarative rather than assembled by hand
-- [ ] **Command palette** — fuzzy search over registered commands, which is `fuzzySearch({ rank: true })` plus a component; the matching half shipped in 1.11.0
-- [ ] **A widget contract** — what every widget agrees to: how it takes focus, which keys it claims, how it reports a change, how a stylesheet addresses it. Written before the gallery grows, not after, because retrofitting one is how a widget set becomes inconsistent
+- [x] **Full mouse reporting** — `?1002h` (button-event tracking, so a drag is reported) and `?1003h` (any-event tracking, so hover is), opt-in per mode because any-event floods a slow link. Today `createApp({ mouse: true })` enables `?1000h` + SGR, which reports press, release and wheel but no motion
+- [x] **Gesture semantics over raw reports** — double click as two presses on the same cell inside a window, drag as press-move-release with pointer capture on the originating node so leaving its rect does not end the gesture, hover enter/leave as a diff of `nodeAt` between reports
+- [x] **A selection model in the buffer** — a region of cells as a first-class thing, so it can be drawn by inversion, participate in damage tracking, survive a reflow, and be read back as text. Copy needs OSC 52 for the clipboard, with the fallback of saying plainly when the terminal refuses it
+- [x] **A stateful scrollable container** — the primitive `DataTable` and `TextArea` both need: focus, an internal cursor, two-axis scrolling, key navigation, and a defined answer for what happens when the content changes underneath. `viewport` already supplies the windowing arithmetic; this is the state around it
+- [x] **`DataTable`** — sortable columns, virtual scroll over the viewport primitive, row and cell selection, column resize by drag
+- [x] **`TextArea`** — multi-line editing with a cursor, selection, word motions, and undo; the editing half of `prompts` lifted into a component
+- [x] **`Tabs` and `Modal`** — both are mostly already possible: the router switches panes and `compositeLayers` gives z-order. What is missing is focus trapping, a defined escape path, and the layering being declarative rather than assembled by hand
+- [x] **Command palette** — fuzzy search over registered commands, which is `fuzzySearch({ rank: true })` plus a component; the matching half shipped in 1.11.0
+- [x] **A widget contract** — what every widget agrees to: how it takes focus, which keys it claims, how it reports a change, how a stylesheet addresses it. Written before the gallery grows, not after, because retrofitting one is how a widget set becomes inconsistent (v1.12.0)
 
 > **On the web target.** `textual serve` runs the same app in a browser, and
 > ansimax can get there: an app is already a pure function from state to

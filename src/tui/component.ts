@@ -19,6 +19,7 @@
 import panels from '../panels/index.js';
 import { visibleLen } from '../utils/helpers.js';
 import type { KeyEvent, MouseEvent } from '../input/index.js';
+import type { Gesture } from './gestures.js';
 import type { Dispose } from './signal.js';
 
 /** Where a node ended up in the rendered frame, in cells from the top left. */
@@ -43,6 +44,23 @@ export interface NodeMouseEvent extends MouseEvent {
   /** Column within the node's own rectangle, 0-based. */
   localX: number;
   /** Row within the node's own rectangle, 0-based. */
+  localY: number;
+}
+
+/**
+ * A derived gesture, delivered to the node it belongs to.
+ *
+ * `localX`/`localY` are relative to that node — and during a drag that is
+ * the node the press landed on, so they can go negative or past its width
+ * once the pointer leaves. That is information, not an error: a column being
+ * resized needs to know the pointer is 4 cells past its right edge.
+ *
+ * @since 1.12.0
+ */
+export interface NodeGestureEvent extends Gesture {
+  /** Column within the owning node's rectangle, 0-based. */
+  localX: number;
+  /** Row within the owning node's rectangle, 0-based. */
   localY: number;
 }
 
@@ -88,6 +106,34 @@ export interface NodeSpec {
   keys?: Record<string, (event: KeyEvent) => EventResult>;
   /** Called when a mouse event lands inside this node's rectangle. */
   onMouse?: (event: NodeMouseEvent) => EventResult;
+  /**
+   * Called when the pointer enters or leaves this node.
+   *
+   * Needs `mouse: 'motion'` on the app: a terminal reports motion with no
+   * button held only under `?1003h`, and nothing can infer hover without it.
+   *
+   * @since 1.12.0
+   */
+  onHover?: (event: NodeGestureEvent) => EventResult;
+  /**
+   * Called on a press and release that land on the same cell.
+   *
+   * `count` is 1, 2, 3 and upwards for a run of clicks in the same place, so
+   * one handler covers single, double and triple.
+   *
+   * @since 1.12.0
+   */
+  onClick?: (event: NodeGestureEvent) => EventResult;
+  /**
+   * Called for the whole of a drag — `start`, each `move`, then `end`.
+   *
+   * The node that was pressed receives all three even once the pointer has
+   * left its rectangle, which is what makes dragging a divider or a column
+   * edge work. Needs at least `mouse: 'drag'`.
+   *
+   * @since 1.12.0
+   */
+  onDrag?: (event: NodeGestureEvent) => EventResult;
   /** Run when the node first appears. Any function it returns is teardown. */
   // A mount hook with no teardown to register returns nothing, and that is
   // `void`, not `undefined`.

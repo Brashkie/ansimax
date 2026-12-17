@@ -24,6 +24,15 @@ import type { ScrollPlanOptions } from './scroll.js';
 export { applyScroll, scrollEscape, scrollPlan } from './scroll.js';
 export type { ScrollPlan, ScrollPlanOptions } from './scroll.js';
 
+// v1.12.0 — Phase 15: a selected region, as a value
+export {
+  applySelection, clipboardEscape, isSelectionEmpty, normalizeSelection,
+  selectionSpans, selectionText,
+} from './selection.js';
+export type {
+  ApplySelectionOptions, Selection, SelectionMode, SelectionPoint, SelectionSpan,
+} from './selection.js';
+
 /** Move the cursor to 1-based (row, col). Rows/cols are 0-based in the API. */
 const cursorTo = (row: number, col: number): string => `\x1b[${row + 1};${col + 1}H`;
 

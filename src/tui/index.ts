@@ -87,6 +87,37 @@ import { createRouter as _createRouter } from './router.js';
 import { createInspector as _createInspector } from './inspector.js';
 import { createStyleSheet as _createStyleSheet, applyStyle as _applyStyle } from './styles.js';
 
+// ── v1.12.0 — Phase 15: interaction and widgets ────────────────────────
+export { createGestureTracker } from './gestures.js';
+export type {
+  Gesture, GestureOptions, GesturePhase, GesturePoint, GestureTracker, GestureType,
+} from './gestures.js';
+export { createScrollable } from './scrollable.js';
+export type { Scrollable, ScrollableContent, ScrollableOptions } from './scrollable.js';
+export { reportChange } from './widget.js';
+export type { Widget, WidgetOptions } from './widget.js';
+export { createDataTable } from './widgets/table.js';
+export type {
+  DataTable, DataTableOptions, SortDirection, TableColumn, TableSelection,
+} from './widgets/table.js';
+export { createTextArea } from './widgets/textarea.js';
+export type { TextArea, TextAreaOptions } from './widgets/textarea.js';
+export { createModal, createTabs } from './widgets/tabs.js';
+export type { Modal, ModalOptions, TabItem, Tabs, TabsOptions } from './widgets/tabs.js';
+export { createCommandPalette } from './widgets/palette.js';
+export type {
+  Command, CommandPalette, CommandPaletteOptions, PaletteMatch,
+} from './widgets/palette.js';
+export type { MouseMode } from './app.js';
+export type { NodeGestureEvent } from './component.js';
+
+import { createGestureTracker as _gestures } from './gestures.js';
+import { createScrollable as _scrollable } from './scrollable.js';
+import { createDataTable as _dataTable } from './widgets/table.js';
+import { createTextArea as _textArea } from './widgets/textarea.js';
+import { createModal as _modal, createTabs as _tabs } from './widgets/tabs.js';
+import { createCommandPalette as _palette } from './widgets/palette.js';
+
 /** Namespace form, for the default export. */
 export const tui = {
   app: _createApp,
@@ -108,4 +139,12 @@ export const tui = {
   inspector: _createInspector,
   styles: _createStyleSheet,
   applyStyle: _applyStyle,
+  // v1.12.0 — Phase 15 closed
+  gestures: _gestures,
+  scrollable: _scrollable,
+  table: _dataTable,
+  textarea: _textArea,
+  tabs: _tabs,
+  modal: _modal,
+  palette: _palette,
 };

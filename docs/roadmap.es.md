@@ -11,7 +11,7 @@ Ansimax se está construyendo hacia una **plataforma completa de renderizado de 
 
 El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera librerías TUI maduras de Python han resuelto completamente: renderers live-diff, gradientes animados, protocolos de imágenes en terminal, y una verdadera capa reactiva.
 
-Vale nombrar dónde la comparación corta para el otro lado, porque eso es para lo que existe la Fase 15. La galería de widgets de Textual —un `DataTable` ordenable con scroll virtual, un editor multilínea con selección, pestañas, modales, una paleta de comandos— está por delante de cualquier cosa de acá, igual que su fidelidad de ratón (hover, arrastre, doble clic) y su capacidad de servir la misma app a un navegador. Las fases 1 a 14 construyeron el motor que todo eso necesita; la Fase 15 son los muebles.
+Vale nombrar dónde la comparación corta para el otro lado. La fase 15 cerró en la v1.12.0 —reporte de ratón completo, gestos, modelo de selección, y una tabla de datos, un editor, pestañas, modal y paleta de comandos— así que el hueco ya no es que los muebles no existan. Es que **la galería de Textual sigue siendo mucho más amplia**, y que Textual puede servir la misma aplicación a un navegador, cosa que ansimax no puede hacer en absoluto. Lo segundo es un paquete del ecosistema y no una fase, por la razón que da la fase 15.
 
 ### ✅ Fase 1 — Fundamento core
 - [x] Motor de estilos — ANSI 16 / 256 / truecolor con fallback adaptativo
@@ -229,7 +229,7 @@ cayó. El bus y el router siguieron en v1.10.4, y los dos últimos en v1.11.0.
 
 - [x] **La cascada dejó de ser una lista** — `resolve` probaba cada regla contra cada nodo, así que un nodo pagaba por reglas que nombran tipos que no es e ids que no tiene, y el costo crecía con la hoja. Las reglas se indexan por su parte más selectiva como lo hace un navegador: una regla que nombra `#total` sólo puede matchear al nodo con ese id, así que un nodo con otro id nunca la mira, y lo que queda universal es corto. Las propiedades de cada regla además se aplanan en compilación, lo que quita una asignación de `Object.entries` por regla y por nodo. La curva se aplanó en vez de desplazarse — 2,63x con 12 reglas, 23,58x con 804 — y `explain` reporta los mismos selectores en el mismo orden (v1.11.2)
 
-### 🔴 Fase 15 — Interacción y librería de widgets
+### ✅ Fase 15 — Interacción y librería de widgets
 
 Las fases 1 a 14 construyeron el motor: árbol de componentes, señales, layout
 por restricciones, hit-testing, ventanas sobre listas largas, una cascada. Lo
@@ -242,15 +242,15 @@ El orden importa, porque los tres primeros ítems habilitan el resto. Una
 tabla que nadie puede arrastrar, sobrevolar ni seleccionar es un dibujo de
 una tabla.
 
-- [ ] **Reporte de ratón completo** — `?1002h` (seguimiento por botón, para que un arrastre se reporte) y `?1003h` (seguimiento de cualquier evento, para que el hover se reporte), opt-in por modo porque el de cualquier evento inunda un enlace lento. Hoy `createApp({ mouse: true })` habilita `?1000h` + SGR, que reporta presión, suelta y rueda pero no movimiento
-- [ ] **Semántica de gestos sobre los reportes crudos** — doble clic como dos presiones en la misma celda dentro de una ventana de tiempo, arrastre como presión-movimiento-suelta con captura del puntero en el nodo de origen para que salir de su rectángulo no termine el gesto, hover enter/leave como diff de `nodeAt` entre reportes
-- [ ] **Un modelo de selección en el buffer** — una región de celdas como cosa de primera clase, para que pueda dibujarse por inversión, participar del damage tracking, sobrevivir a un reflow y leerse de vuelta como texto. Copiar necesita OSC 52 para el portapapeles, con el respaldo de decir claramente cuando la terminal lo rechaza
-- [ ] **Un contenedor scrolleable con estado** — el primitivo que `DataTable` y `TextArea` necesitan los dos: foco, un cursor interno, scroll en dos ejes, navegación por teclado, y una respuesta definida para qué pasa cuando el contenido cambia debajo. `viewport` ya aporta la aritmética de la ventana; esto es el estado alrededor
-- [ ] **`DataTable`** — columnas ordenables, scroll virtual sobre el primitivo de viewport, selección por fila y por celda, redimensionar columnas arrastrando
-- [ ] **`TextArea`** — edición multilínea con cursor, selección, movimientos por palabra y deshacer; la mitad de edición de `prompts` levantada a componente
-- [ ] **`Tabs` y `Modal`** — los dos ya son casi posibles: el router cambia paneles y `compositeLayers` da orden z. Lo que falta es atrapar el foco, un camino de escape definido, y que la superposición sea declarativa en vez de ensamblada a mano
-- [ ] **Paleta de comandos** — búsqueda difusa sobre comandos registrados, que es `fuzzySearch({ rank: true })` más un componente; la mitad del matching salió en la 1.11.0
-- [ ] **Un contrato de widget** — a qué se compromete cada widget: cómo toma el foco, qué teclas reclama, cómo reporta un cambio, cómo lo direcciona una hoja de estilos. Escrito antes de que la galería crezca, no después, porque adaptarlo a posteriori es como un conjunto de widgets se vuelve inconsistente
+- [x] **Reporte de ratón completo** — `?1002h` (seguimiento por botón, para que un arrastre se reporte) y `?1003h` (seguimiento de cualquier evento, para que el hover se reporte), opt-in por modo porque el de cualquier evento inunda un enlace lento. Hoy `createApp({ mouse: true })` habilita `?1000h` + SGR, que reporta presión, suelta y rueda pero no movimiento
+- [x] **Semántica de gestos sobre los reportes crudos** — doble clic como dos presiones en la misma celda dentro de una ventana de tiempo, arrastre como presión-movimiento-suelta con captura del puntero en el nodo de origen para que salir de su rectángulo no termine el gesto, hover enter/leave como diff de `nodeAt` entre reportes
+- [x] **Un modelo de selección en el buffer** — una región de celdas como cosa de primera clase, para que pueda dibujarse por inversión, participar del damage tracking, sobrevivir a un reflow y leerse de vuelta como texto. Copiar necesita OSC 52 para el portapapeles, con el respaldo de decir claramente cuando la terminal lo rechaza
+- [x] **Un contenedor scrolleable con estado** — el primitivo que `DataTable` y `TextArea` necesitan los dos: foco, un cursor interno, scroll en dos ejes, navegación por teclado, y una respuesta definida para qué pasa cuando el contenido cambia debajo. `viewport` ya aporta la aritmética de la ventana; esto es el estado alrededor
+- [x] **`DataTable`** — columnas ordenables, scroll virtual sobre el primitivo de viewport, selección por fila y por celda, redimensionar columnas arrastrando
+- [x] **`TextArea`** — edición multilínea con cursor, selección, movimientos por palabra y deshacer; la mitad de edición de `prompts` levantada a componente
+- [x] **`Tabs` y `Modal`** — los dos ya son casi posibles: el router cambia paneles y `compositeLayers` da orden z. Lo que falta es atrapar el foco, un camino de escape definido, y que la superposición sea declarativa en vez de ensamblada a mano
+- [x] **Paleta de comandos** — búsqueda difusa sobre comandos registrados, que es `fuzzySearch({ rank: true })` más un componente; la mitad del matching salió en la 1.11.0
+- [x] **Un contrato de widget** — a qué se compromete cada widget: cómo toma el foco, qué teclas reclama, cómo reporta un cambio, cómo lo direcciona una hoja de estilos. Escrito antes de que la galería crezca, no después, porque adaptarlo a posteriori es como un conjunto de widgets se vuelve inconsistente (v1.12.0)
 
 > **Sobre el objetivo web.** `textual serve` corre la misma app en un
 > navegador, y ansimax puede llegar ahí: una app ya es una función pura de

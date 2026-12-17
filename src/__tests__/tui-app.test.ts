@@ -788,6 +788,109 @@ describe('createApp — mounting (v1.10.2)', () => {
   });
 });
 
+describe('createApp — gestures (v1.12.0)', () => {
+  const gestureTree = (log: string[]): NodeSpec => ({
+    id: 'root', layout: 'rows',
+    children: [
+      {
+        id: 'top', view: () => 'aaaaa',
+        onHover: (ev) => { log.push(`hover:${ev.phase}`); return true; },
+        onClick: (ev) => { log.push(`click×${ev.count}@${ev.localX},${ev.localY}`); return true; },
+        onDrag: (ev) => { log.push(`drag:${ev.phase}:${ev.dx},${ev.dy}`); return true; },
+      },
+      { id: 'bottom', view: () => 'bbbbb' },
+    ],
+  });
+
+  it('asks the terminal for the reports the chosen mode needs', () => {
+    for (const [mode, code] of [['click', '1000'], ['drag', '1002'], ['motion', '1003']] as const) {
+      const h = harness();
+      const app = createApp({
+        input: h.input, output: h.output, mouse: mode, root: { view: () => 'x' },
+      });
+      expect(h.written()).toContain(`\x1b[?${code}h`);
+      app.stop();
+      expect(h.written()).toContain(`\x1b[?${code}l`);
+    }
+  });
+
+  it('derives a click, a double click and a hover', () => {
+    const h = harness();
+    const log: string[] = [];
+    let now = 0;
+    const app = createApp({
+      input: h.input, output: h.output, mouse: 'motion', now: () => now,
+      root: gestureTree(log),
+    });
+    h.type('\x1b[<35;3;1M');                 // motion, no button → hover
+    now = 50; h.type('\x1b[<0;3;1M');
+    now = 70; h.type('\x1b[<0;3;1m');        // press + release in place → click
+    now = 120; h.type('\x1b[<0;3;1M');
+    now = 150; h.type('\x1b[<0;3;1m');       // again, inside the window → double
+    expect(log).toEqual(['hover:enter', 'click×1@2,0', 'click×2@2,0']);
+    app.stop();
+  });
+
+  it('keeps delivering a drag to the node it began on', () => {
+    // The pointer leaves 'top' on the second report; without pointer capture
+    // the drag would stop arriving exactly when it became useful.
+    const h = harness();
+    const log: string[] = [];
+    let now = 0;
+    const app = createApp({
+      input: h.input, output: h.output, mouse: 'drag', now: () => now,
+      root: gestureTree(log),
+    });
+    h.type('\x1b[<0;3;1M');
+    now = 10; h.type('\x1b[<32;6;2M');
+    now = 20; h.type('\x1b[<0;6;2m');
+    expect(log).toEqual(['hover:enter', 'drag:start:3,1', 'drag:move:3,1', 'drag:end:3,1']);
+    app.stop();
+  });
+
+  it('still delivers the raw report to onMouse alongside the gestures', () => {
+    const h = harness();
+    const log: string[] = [];
+    const app = createApp({
+      input: h.input, output: h.output, mouse: 'click', now: () => 0,
+      root: {
+        id: 'root', layout: 'rows',
+        children: [{
+          id: 'top', view: () => 'aaaaa',
+          onMouse: (ev) => { log.push(`raw:${ev.action}`); return false; },
+          onClick: () => { log.push('click'); return true; },
+        }],
+      },
+    });
+    h.type('\x1b[<0;3;1M');
+    h.type('\x1b[<0;3;1m');
+    expect(log).toEqual(['raw:down', 'raw:up', 'click']);
+    app.stop();
+  });
+
+  it('ignores a gesture on a node with no handler for it', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input, output: h.output, mouse: 'motion', now: () => 0,
+      root: { id: 'root', view: () => 'plain' },
+    });
+    expect(() => h.type('\x1b[<35;2;1M')).not.toThrow();
+    expect(() => h.type('\x1b[<64;2;1M')).not.toThrow();
+    app.stop();
+  });
+
+  it('drops a gesture whose target left the tree', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input, output: h.output, mouse: 'motion', now: () => 0,
+      root: { id: 'root', view: () => 'x' }, width: 10, height: 3,
+    });
+    // Row 2 is outside the single-line root, so nothing is under the pointer.
+    expect(() => h.type('\x1b[<35;9;3M')).not.toThrow();
+    app.stop();
+  });
+});
+
 describe('createApp — mouse (v1.10.2)', () => {
   const clickTree = (log: string[]): NodeSpec => ({
     id: 'root', layout: 'rows',

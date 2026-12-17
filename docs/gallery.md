@@ -2041,3 +2041,360 @@ multi-class rules can be asked about.
 
 ---
 
+## A table over a list too long to draw (v1.12.0)
+
+The library already had `table()`, which renders a complete bordered table in
+one call. That is the right tool for twenty rows going into a report and the
+wrong one for a hundred thousand on a screen that shows forty: it formats
+every row to work out the column widths, then formats every row again to draw
+them.
+
+```js
+import { createDataTable } from 'ansimax';
+
+const table = createDataTable({
+  columns: [
+    { key: 'name', title: 'File', compare: (a, b) => a.name.localeCompare(b.name) },
+    { key: 'size', title: 'Size', width: 8, align: 'right', compare: (a, b) => a.size - b.size },
+  ],
+  rows: [
+    { name: 'index.ts', size: 4096 },
+    { name: 'app.ts', size: 128 },
+    { name: 'util.ts', size: 2048 },
+    { name: 'parser.ts', size: 9001 },
+  ],
+  width: 32,
+  height: 5,
+});
+
+console.log(table.render().join('\n'));
+```
+
+```
+File                        Size
+index.ts                    4096
+app.ts                       128
+util.ts                     2048
+parser.ts                   9001
+```
+
+```js
+table.sortBy('size');            // continues the snippet above
+console.log(table.render().join('\n'));
+```
+
+```
+File                      Size ▲
+app.ts                       128
+util.ts                     2048
+index.ts                    4096
+parser.ts                   9001
+```
+
+The marker lives **inside** the column's width, so sorting does not shift
+every column to its right by two cells.
+
+Three decisions that only show up at scale:
+
+- **Column widths cannot come from the content**, because the content is a
+  window and a width measured from the rows on screen would change as you
+  scroll. They are declared, or shared out from what is left.
+- **Sorting permutes an index array**, never the rows. A hundred thousand
+  objects stay where they are, and the array you passed in is untouched.
+- **The sort is stable.** An unstable one reshuffles rows that tied whenever
+  you sort by a second column, and the eye reads that as the table losing its
+  place.
+
+The window of a 100,000-row table renders in **5.7 µs**, because only the
+window is rendered.
+
+A click on a header cycles ascending → descending → unsorted; a drag on a
+header's trailing edge resizes that column; and the selected **row** survives
+a re-sort or a filter, rather than the selected position — otherwise removing
+a row above the cursor slides the selection onto a different record while
+you are looking at it.
+
+---
+
+## Editing text, one grapheme at a time (v1.12.0)
+
+```js
+import { createTextArea } from 'ansimax';
+
+const editor = createTextArea({ value: 'hello world', width: 40, height: 10 });
+
+editor.insert('!');
+editor.value;        // '!hello world'
+editor.undo();
+editor.value;        // 'hello world'
+```
+
+Three things it gets right that a first attempt usually does not.
+
+**A goal column survives vertical motion.** Move down from column 24 through
+a two-character line and back into a long one, and the cursor returns to
+column 24 rather than staying where the short line clamped it. Every editor
+does this, and nobody notices until it is missing.
+
+**Undo coalesces.** One keystroke is not one undo step; a run of typing is.
+Undo that steps back a character at a time is undo nobody uses.
+
+**The cursor moves and deletes by grapheme cluster.** This is the one that
+bites, because JavaScript's idea of a character is a UTF-16 code unit and the
+user's is not:
+
+| what you see | code units |
+|---|:-:|
+| `😀` | 2 |
+| `👨‍👩‍👧‍👦` | 11 |
+| `é` written as `e` + combining accent | 2 |
+| `🇵🇪` | 4 |
+| `👍🏽` | 4 |
+
+One Backspace removes any of them whole, and the cursor can never come to
+rest inside one — walking right through `👨‍👩‍👧‍👦x` stops only at offsets 0, 11
+and 12.
+
+---
+
+## A command palette that knows what you meant (v1.12.0)
+
+```js
+import { createCommandPalette } from 'ansimax';
+
+const palette = createCommandPalette({
+  commands: [
+    { id: 'save', title: 'Save file', hint: 'ctrl+s' },
+    { id: 'saveas', title: 'Save file as…' },
+    { id: 'split', title: 'Split pane', hint: 'ctrl+\\' },
+    { id: 'quit', title: 'Quit', keywords: ['exit'] },
+  ],
+});
+
+palette.setQuery('sf');
+console.log(palette.render().join('\n'));
+```
+
+```
+> sf
+▸ Save file  ctrl+s
+  Save file as…
+```
+
+The ranking is the alignment scorer from v1.11.0, which understands that an
+abbreviation beats a coincidence. The *filter* is the part that changed.
+
+`fuzzySearch`'s filter tolerates typos — `comit` finds `commit` — which is
+right for searching text and wrong for a palette. With two errors allowed, a
+two-letter query matches almost every command, and `sf` offered `Quit`. A
+palette's question is not "is this close to what I typed" but **"are my
+letters in here, in this order"**, which is exactly what the aligner answers.
+It is cheaper too: the bit-vector matcher never runs.
+
+Keywords match without being drawn:
+
+```js
+palette.setQuery('exit');                    // continues the snippet above
+palette.matches.map((m) => m.command.id);    // [ 'quit' ]
+palette.matches[0].positions;                // [] — nothing on screen lit up
+```
+
+That empty array is deliberate. Returning the letters that happened to line
+up in `Quit` before the match gave out would highlight characters that are
+not part of any match.
+
+---
+
+## Tabs and modals, which are mostly about focus (v1.12.0)
+
+```js
+import { createTabs } from 'ansimax';
+
+const tabs = createTabs({
+  tabs: [
+    { id: 'files', title: 'Files', content: () => '  src/\n  docs/' },
+    { id: 'diff', title: 'Diff', content: () => 'a diff', disabled: true },
+    { id: 'log', title: 'Log', content: () => '  12:04 built' },
+  ],
+  width: 28,
+});
+
+console.log(tabs.render().join('\n'));
+```
+
+```
+[Files]│ ···· │ Log 
+────────────────────
+  src/
+  docs/
+```
+
+The active tab is marked with brackets and not only with colour, because a
+terminal without colour is a terminal someone is using. A disabled tab is
+dotted out and is skipped in both directions, so arrowing past it lands on
+`Log`.
+
+```js
+import { createModal } from 'ansimax';
+
+const dialog = createModal({
+  title: 'Discard changes?',
+  content: () => 'Unsaved work will be lost.',
+  width: 32,
+});
+
+dialog.render();     // [] — closed
+dialog.open();
+console.log(dialog.render().join('\n'));
+```
+
+```
+╭────── Discard changes? ──────╮
+│Unsaved work will be lost.    │
+╰──────────────────────────────╯
+```
+
+```js
+dialog.trapsFocus;   // true — continues the snippet above
+```
+
+That property is the whole widget. A modal that only *looks* like one draws
+over the page and lets Tab walk straight into the form underneath, where the
+user edits fields they cannot see. `trapsFocus` is a statement the modal
+makes for the application to honour — not an effect it causes behind the
+application's back, because the focus ring belongs to the application and a
+widget reaching into it is how two widgets end up fighting over it.
+
+---
+
+## What a terminal reports, and what you meant (v1.12.0)
+
+A terminal reports presses, releases and motion. It does not report a click,
+a double click, a drag or a hover — those are *inferences* about a sequence
+of reports, and every program re-derives them, usually slightly wrong.
+
+```js
+import { createGestureTracker, parseMouse } from 'ansimax';
+
+const gestures = createGestureTracker();
+const at = (seq, target, now) =>
+  gestures.feed(parseMouse(seq), target, now).map((g) => g.type);
+
+at('\x1b[<0;10;5M', 'row', 0);      // [ 'hover', 'press' ]
+at('\x1b[<0;10;5m', 'row', 80);     // [ 'release', 'click' ]
+at('\x1b[<0;10;5M', 'row', 200);    // [ 'press' ]   — count is 2
+at('\x1b[<0;10;5m', 'row', 260);    // [ 'release', 'click' ]   — count is 2
+```
+
+**A click is not a press.** A press that moves and releases somewhere else is
+a drag, and treating it as a click on the release target is how a list
+selects whatever row the pointer slid onto.
+
+**A drag must not change target.** Press on a divider and the pointer leaves
+its rectangle within a cell or two; without pointer capture the drag stops
+being delivered exactly when it starts being useful. The node that was
+pressed keeps the whole gesture:
+
+```js
+import { createGestureTracker, parseMouse } from 'ansimax';
+
+const drag = createGestureTracker();
+drag.feed(parseMouse('\x1b[<0;10;5M'), 'divider', 0);
+drag.feed(parseMouse('\x1b[<32;20;9M'), 'some-other-node', 10)
+  .map((g) => [g.phase, g.target, g.dx, g.dy]);
+// [ [ 'start', 'divider', 9, 4 ], [ 'move', 'divider', 9, 4 ] ]
+```
+
+**A double click is not two clicks.** It is two presses on the same cell
+inside a window, and the count keeps climbing, because a triple click selects
+a line in every editor there is.
+
+In an application it is three handlers, and `mouse` chooses what the terminal
+sends: `'click'` is presses and the wheel, `'drag'` adds motion while a
+button is down, `'motion'` adds every movement — which floods a slow link, so
+it is asked for rather than assumed.
+
+```js
+import { createApp } from 'ansimax';
+
+createApp({
+  mouse: 'motion',
+  root: {
+    id: 'row', focusable: true, view: () => 'a clickable row',
+    onHover: (e) => { console.log(e.phase); return true; },   // 'enter' | 'leave'
+    onClick: (e) => { console.log(e.count); return true; },   // 1, 2, 3 …
+    onDrag:  (e) => { console.log(e.phase, e.dx, e.dy); return true; },
+  },
+});
+```
+
+The clock is a parameter — `now: () => number` — so a double click, which is
+a statement about time, is tested by making time pass rather than by waiting
+for it.
+
+---
+
+## Selecting text, and getting it to the clipboard (v1.12.0)
+
+Copying out of a TUI is the one interaction users expect to work without
+being told, and the one a full-screen program takes away: the terminal's own
+selection stops being useful the moment the program redraws under it.
+
+```js
+import { applySelection, selectionSpans, selectionText } from 'ansimax';
+
+const rows = ['alpha beta', 'gamma delta'];
+const selection = { anchor: { x: 6, y: 0 }, head: { x: 5, y: 1 } };
+
+selectionText(rows, selection);
+// 'beta\ngamma'
+
+selectionSpans(selection, rows.map((r) => r.length));
+// [ { y: 0, start: 6, end: 10 }, { y: 1, start: 0, end: 5 } ]
+```
+
+Three modes, and they are three different questions. `stream` is what an
+editor does. `block` is a rectangle, which is what pulling one column out of
+a table wants. `line` is whole rows, which is what a triple click gives.
+
+```js
+import { selectionText } from 'ansimax';
+
+const grid = ['abcdef', 'ghijkl', 'mnopqr'];
+selectionText(grid, { anchor: { x: 2, y: 0 }, head: { x: 4, y: 2 }, mode: 'block' });
+// 'cd\nij\nop'
+```
+
+Drawing is separate from the geometry, and that separation is what lets a
+selection participate in damage tracking:
+
+```js
+import { applySelection } from 'ansimax';
+
+const rows = ['alpha beta', 'gamma delta'];
+const selection = { anchor: { x: 6, y: 0 }, head: { x: 5, y: 1 } };
+
+const drawn = applySelection(rows, selection);
+drawn[0];                 // 'alpha \x1b[7mbeta\x1b[27m'
+```
+
+Rows the selection does not touch come back **by reference**, so the frame
+differ sees no change where there is none — a selection moving by one cell
+redraws two rows, not the screen.
+
+Getting it out is OSC 52, which is the only way a program running over SSH
+reaches the clipboard of the machine the human is sitting at: the copy
+happens in the terminal emulator, not on the host.
+
+```js
+import { clipboardEscape } from 'ansimax';
+
+clipboardEscape('hi');                    // '\x1b]52;c;aGk=\x07'
+clipboardEscape('hi', { tmux: true });    // wrapped, with every ESC doubled
+```
+
+There is no reply, so a program cannot know whether it worked. Say what was
+attempted rather than claiming it was copied.
+
+---
+

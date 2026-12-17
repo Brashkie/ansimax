@@ -8,6 +8,222 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.12.0 — Fase 15 cerrada: interacción, widgets, y un frame 64x
+
+La release que convierte a ansimax en algo con lo que se construye una app
+*adentro* y no sólo *con*. Los nueve ítems de la fase 15 están hechos, y la
+medición que más importó no estaba en ninguno de ellos.
+
+Cada cifra se tomó en un proceso con las dos builds intercaladas, mejor de
+cinco, contra la **1.11.2 publicada**. `npm run verify:algos` compara las dos
+sobre **422.923** entradas —cada code point del BMP por siete funciones de
+ancho, alineación, paletas, Sixel, símbolos QR módulo por módulo, resolución
+de hojas de estilo, orden de pipeline— y reporta cero diferencias.
+
+#### Un solo `─` costaba el 62,7% de cada frame
+
+Perfilar un layout de 40 paneles para averiguar qué debía mejorar la fase 14
+dio una respuesta que no era sobre layout: **el 62,7% del tiempo era
+`Intl.Segmenter`**, con otro 15% en la basura que generaba.
+
+El camino rápido de ancho, agregado en la v1.9.4, se detenía en ASCII
+imprimible. Toda fila con un borde, una regla, un chart Braille o una palabra
+acentuada se caía de él y pasaba por segmentación de grafemas completa. Eso
+no es un caso borde — es de lo que está hecha una interfaz de terminal.
+
+El camino rápido ahora cubre los rangos donde una unidad de código es
+confiablemente un grafema de ancho uno: dibujo de caja, elementos de bloque,
+Braille, flechas, operadores matemáticos, Latin Extended, griego y cirílico.
+
+```
+visibleLen/box-rule         22,6 ->  0,151 µs   149,58x
+visibleLen/box-row          11,4 ->  0,110 µs   103,50x
+visibleLen/braille          22,1 ->  0,184 µs   120,13x
+visibleLen/accents          20,0 ->  0,289 µs    69,27x
+wrapAnsi/box-row            14,0 ->  0,963 µs    14,50x
+padEnd/box-row              10,8 ->  0,193 µs    56,14x
+
+layoutTree, 40 paneles con bordes   8.436 -> 131 µs    64,33x
+```
+
+A 60 fps esa última línea son 506 ms de CPU por segundo antes, y 7,9 ms
+después — la diferencia entre una TUI que no puede sostener un frame rate y
+una que apenas lo nota.
+
+Dos cosas mantuvieron esto honesto. El camino ASCII es una **primera pasada
+separada**, para que el caso que ya era rápido no pague nada: fundir las dos
+en un solo bucle con la búsqueda en tabla adentro midió 9% más lento sobre
+ASCII puro, y esa fue la versión que casi se envía. Y los rangos no son una
+opinión — `.verify/fast-path-exact.mjs` recorre los **4.217** code points que
+reclaman y comprueba cada uno contra `Intl.Segmenter` y `charWidth`, aislado
+y entre dos vecinos, así que un rango equivocado por uno falla ruidosamente.
+
+El área de uso privado, U+E000–U+F8FF, queda deliberadamente **fuera**. Cada
+code point ahí segmenta y mide como ancho uno, así que el checker la ofrece —
+pero una terminal con una Nerd Font parcheada dibuja muchos de esos glifos a
+dos columnas, y nada del code point lo dice.
+
+#### Fase 15 — interacción
+
+Tres ítems, y los tres primeros porque el resto los necesita.
+
+**Reporte de ratón completo.** `mouse` ahora toma un modo: `'click'`
+(`?1000h`, lo que hacía la 1.11.2), `'drag'` (`?1002h`, movimiento con un
+botón apretado), `'motion'` (`?1003h`, todo movimiento). El movimiento inunda
+un enlace lento, así que se pide en vez de asumirse.
+
+**Gestos, derivados de los reportes.** Una terminal reporta presiones,
+sueltas y movimiento; no reporta clics, dobles clics, arrastres ni hover.
+Cada programa los deriva de nuevo, casi siempre un poco mal, así que
+`createGestureTracker` lo hace una vez:
+
+- Un **clic no es una presión** — una presión que se mueve y suelta en otro
+  lado es un arrastre, y llamarla clic sobre el objetivo de la suelta es cómo
+  una lista selecciona la fila a la que el puntero se deslizó.
+- Un **arrastre no cambia de objetivo.** El nodo presionado sigue recibiendo
+  el gesto entero, que es lo que hace que arrastrar un divisor funcione más
+  allá de su propio borde — sin captura el arrastre deja de llegar justo
+  cuando se vuelve útil.
+- Un **doble clic no son dos clics**, son dos presiones en la misma celda
+  dentro de una ventana, y la cuenta sigue subiendo porque un triple clic
+  selecciona una línea en todas partes.
+
+Es puro: con cada reporte entra una lectura de reloj, así que toda la capa de
+gestos se prueba sin terminal y sin temporizadores.
+
+**Una selección, como valor.** `selectionSpans` la convierte en rangos de
+columnas por fila (`stream`, `block`, `line`), `applySelection` la dibuja por
+inversión sobre los colores que la fila ya tenga, `selectionText` la lee de
+vuelta, y `clipboardEscape` escribe OSC 52 — la única manera de que un
+programa por SSH llegue al portapapeles de la máquina donde está la persona.
+Las filas que la selección no toca vuelven por referencia, así que el differ
+no ve cambio donde no lo hay.
+
+El base64 está escrito a mano en vez de tomado de `Buffer`, y compararlo
+contra `Buffer` sobre 4.000 cadenas encontró el bug que valía la pena: un
+surrogate suelto se codificaba con su propio valor, que es CESU-8 y no UTF-8.
+Ahora sustituye U+FFFD, como todo codificador conforme.
+
+#### Fase 15 — los widgets
+
+`createScrollable` guarda el estado que el resto comparte: cursor, scroll en
+dos ejes, teclas, y una respuesta definida para el contenido que cambia
+debajo. El cursor se recorta **al leerlo**, así que un filtro que encoge una
+tabla no puede dejarlo apuntando fuera de rango; la rueda mueve la ventana
+**sin arrastrar el cursor**, y vuelve en cuanto el cursor se mueve.
+
+- **`createDataTable`** — columnas ordenables, selección por fila y por
+  celda, redimensionar columnas arrastrando el borde de un encabezado, sobre
+  una lista demasiado larga para dibujar. Ordenar permuta un array de índices
+  en vez de las filas, así que el array del caller queda intacto y 100.000
+  objetos no se mueven. El orden es estable, porque uno inestable rebaraja
+  los empates en el segundo clic y el ojo lee eso como que la tabla perdió el
+  lugar. La **fila** seleccionada sobrevive a un reordenamiento o a un
+  filtro, no la posición. Renderizar la ventana de una tabla de 100.000
+  filas: 5,7 µs.
+- **`createTextArea`** — edición multilínea con selección, movimientos por
+  palabra y undo. La **columna objetivo sobrevive al movimiento vertical**,
+  así que atravesar una línea corta y volver regresa a la columna que
+  dejaste. El **undo agrupa** una ráfaga de tecleo en un paso, porque un undo
+  que retrocede un carácter es un undo que nadie usa. Y el cursor se mueve y
+  borra por **clúster de grafema**: un Backspace se lleva `👨‍👩‍👧‍👦` entero,
+  sus once unidades, y el cursor nunca puede quedar dentro de uno.
+- **`createTabs` y `createModal`** — sobre todo foco, que es la parte
+  realmente difícil. Un modal que sólo lo parece deja que Tab entre al
+  formulario de abajo, donde el usuario edita campos que no ve; `trapsFocus`
+  es una declaración que el modal hace para que la aplicación la respete, en
+  vez de un efecto que causa a sus espaldas.
+- **`createCommandPalette`** — el ranking de `fuzzySearch` ya sabía que `gco`
+  significa "git checkout". Lo que no podía era filtrar como una paleta: la
+  distancia de edición permite dos errores, así que una consulta de dos
+  letras matcheaba casi todo y `sf` ofrecía `Quit`. La paleta filtra por
+  **alineación** — ¿están mis letras acá, en este orden— que es la pregunta
+  correcta y además más barata, porque el matcher de vectores de bits no
+  corre nunca.
+
+**Un contrato de widget**, escrito antes de que la galería creciera y no
+después: un widget es una factory que devuelve estado más un `spec`, el foco
+lo da la aplicación, las teclas burbujean salvo que se reclamen de verdad, y
+un cambio se reporta una vez por `onChange`.
+
+#### Fase 13 — un pipeline rederivaba su propio orden en cada corrida
+
+`createPipeline` reconstruía la lista de aristas y corría el algoritmo de
+Kahn en **cada `run()`**, para llegar a la respuesta que ya tenía. Sólo
+cambia cuando se registra una etapa. Cacheado, e invalidado por `use`.
+
+De paso: un `await` sobre un valor plano igual cuesta un turno de microtask,
+así que un pipeline de diez etapas síncronas pagaba diez por corrida. Ahora
+sólo se espera algo thenable.
+
+```
+pipeline, 3 etapas      0,683 -> 0,097 µs     7,07x
+pipeline, 10 etapas     2,528 -> 0,170 µs    14,85x
+pipeline, 30 etapas     7,278 -> 0,458 µs    15,89x
+```
+
+`order()` devuelve una copia, porque un caller que ordenara el array que
+recibió reordenaría el pipeline en silencio.
+
+#### Fase 12 — refinamiento de Lloyd para la paleta
+
+El median cut es una *construcción*, no un óptimo: termina cuando se acaban
+las cajas, y cada entrada queda en el centro de la caja que le tocó.
+`medianCutPalette(image, { refine: n })` hace la pregunta mejor después —
+reasignar cada color a la entrada más cercana que realmente tiene, mover cada
+entrada al centroide ponderado de lo que ahora posee, repetir.
+
+```
+error Oklab medio por píxel, 64 colores
+
+imagen       refine:0   refine:2   refine:8
+gradiente      0,0235     0,0225     0,0221      -6%
+foto           0,0405     0,0387     0,0380      -6%
+piel           0,0103     0,0098     0,0095      -8%
+ruido          0,0469     0,0455     0,0446      -5%
+```
+
+Apagado por defecto, porque una pasada cuesta más o menos lo que cuesta
+mapear la imagen: 2,12x con `refine: 2`. Una entrada que termina sin poseer
+nada se queda donde está en vez de re-sembrarse sobre el color peor servido —
+la jugada de manual persigue outliers, y en una fotografía gasta un registro
+en un píxel suelto.
+
+#### Medido y RECHAZADO — no reintentar
+
+- **Promediar la entrada de paleta en el espacio del corte.** Cortar las
+  cajas en Oklab y después promediar en RGB parece obviamente mal, así que se
+  cambió y se midió sobre cinco imágenes en tres tamaños: igual, o un pelo
+  peor (0,0406 contra 0,0405 en una fotografía). El centroide perceptual gana
+  lo que la vuelta por sRGB y el redondeo a ocho bits le quitan. El
+  razonamiento quedó en el código para que no se replanifique.
+- **Correr etapas independientes del pipeline en paralelo.** El DAG está ahí
+  mismo y la idea no sobrevive al contacto con el contrato: una etapa
+  transforma el valor que devolvió la anterior, así que dos etapas sin
+  dependencia declarada siguen siendo secuenciales en sus datos.
+  Paralelizarlas significaría inventar una fusión que el contrato no puede
+  expresar.
+
+#### Limpieza
+
+- `truncateAnsi` agregaba un escape de reset sin condición. Cierra una serie
+  de color que el corte pueda haber dejado abierta, así que hace falta sólo
+  cuando el texto cortado tiene una — cuatro bytes en cada celda de texto
+  plano truncada, que una tabla paga una vez por celda y por frame.
+- `alignIn` en la paleta devolvía las posiciones que casualmente se alinearon
+  antes de que un match parcial fallara, lo que resaltaría caracteres que no
+  son parte de ningún match. Todas o ninguna.
+- Cinco guardas borradas por inalcanzables, cada una reemplazada por el
+  comentario que dice por qué.
+- La tabla de datos asignaba el `view` de su nodo dos veces, y re-exportaba
+  `reportChange` por un segundo camino.
+
+#### Tests
+
+5.006 tests en 62 suites, 100% de statements, functions y lines.
+
+---
+
 ### v1.11.2 — Fases 11 a 14 mejoradas, y tres planes que el perfil rechazó
 
 Cada cifra se midió en un proceso con las dos builds intercaladas, mejor de
