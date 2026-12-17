@@ -99,6 +99,43 @@ export interface NodeSpec {
   /** Whether this node can take focus. Default `false`. */
   focusable?: boolean;
   /**
+   * Keep Tab inside this node's subtree while it is in the tree.
+   *
+   * This is what a modal needs, and the reason {@link createModal} only
+   * *declares* `trapsFocus` rather than acting on it: the focus ring belongs
+   * to the application, and a widget reaching into it is how two widgets end
+   * up fighting over it. Put the declaration here and the app honours it.
+   *
+   * The innermost trap wins. A trap containing nothing focusable is ignored,
+   * since Tab doing nothing at all is the worse failure.
+   *
+   * @since 1.12.1
+   */
+  trapsFocus?: boolean;
+  /**
+   * Called when this node takes focus, and when it loses it.
+   *
+   * A field commits on blur and shows its cursor on focus, and neither is
+   * something the render pass can tell it — `focused` in {@link ViewContext}
+   * says what is true now, not that it just changed.
+   *
+   * @since 1.12.1
+   */
+  onFocus?: () => void;
+  /** @since 1.12.1 */
+  onBlur?: () => void;
+  /**
+   * Called with text pasted while this node, or a descendant of it, holds
+   * focus. Unhandled, it bubbles to the parent and then to the app's own
+   * `onPaste`.
+   *
+   * The text arrives whole and is never matched against bindings, which is
+   * the point of bracketed paste: a pasted newline is a newline, not Enter.
+   *
+   * @since 1.12.1
+   */
+  onPaste?: (text: string) => EventResult;
+  /**
    * Key bindings while this node holds focus, as
    * `{ 'ctrl+s': save, up: previous }` — the same binding strings
    * {@link matchKey} takes. An unhandled key bubbles to the parent.

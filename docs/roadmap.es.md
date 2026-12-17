@@ -11,7 +11,7 @@ Ansimax se está construyendo hacia una **plataforma completa de renderizado de 
 
 El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera librerías TUI maduras de Python han resuelto completamente: renderers live-diff, gradientes animados, protocolos de imágenes en terminal, y una verdadera capa reactiva.
 
-Vale nombrar dónde la comparación corta para el otro lado. La fase 15 cerró en la v1.12.0 —reporte de ratón completo, gestos, modelo de selección, y una tabla de datos, un editor, pestañas, modal y paleta de comandos— así que el hueco ya no es que los muebles no existan. Es que **la galería de Textual sigue siendo mucho más amplia**, y que Textual puede servir la misma aplicación a un navegador, cosa que ansimax no puede hacer en absoluto. Lo segundo es un paquete del ecosistema y no una fase, por la razón que da la fase 15.
+Vale nombrar dónde la comparación corta para el otro lado. La fase 15 cerró en la v1.12.0 —reporte de ratón completo, gestos, modelo de selección, y una tabla de datos, un editor, pestañas, modal y paleta de comandos— así que el hueco ya no es que los muebles no existan. Es que **la galería de Textual sigue siendo mucho más amplia**, y que Textual puede servir la misma aplicación a un navegador, cosa que ansimax no puede hacer en absoluto. La v1.12.1 agregó una vista de árbol, que era la ausencia más llamativa, y puso la capa de entrada a la altura del protocolo de teclado de Kitty y de bracketed paste — pero un árbol es un widget, no una galería. Lo segundo es un paquete del ecosistema y no una fase, por la razón que da la fase 15.
 
 ### ✅ Fase 1 — Fundamento core
 - [x] Motor de estilos — ANSI 16 / 256 / truecolor con fallback adaptativo
@@ -251,6 +251,18 @@ una tabla.
 - [x] **`Tabs` y `Modal`** — los dos ya son casi posibles: el router cambia paneles y `compositeLayers` da orden z. Lo que falta es atrapar el foco, un camino de escape definido, y que la superposición sea declarativa en vez de ensamblada a mano
 - [x] **Paleta de comandos** — búsqueda difusa sobre comandos registrados, que es `fuzzySearch({ rank: true })` más un componente; la mitad del matching salió en la 1.11.0
 - [x] **Un contrato de widget** — a qué se compromete cada widget: cómo toma el foco, qué teclas reclama, cómo reporta un cambio, cómo lo direcciona una hoja de estilos. Escrito antes de que la galería crezca, no después, porque adaptarlo a posteriori es como un conjunto de widgets se vuelve inconsistente (v1.12.0)
+
+**Mejorado en v1.12.1.** Tres defectos en la capa de entrada de esta misma
+fase, encontrados ejecutándola y no leyéndola: un pegado llegaba como las
+teclas a las que se parece, una secuencia partida entre chunks devolvía
+`unknown` y después escribía una letra literal, y ningún emoji se
+interpretaba. `createInputReader` guarda estado entre chunks y arregla los
+tres. `trapsFocus`, que `createModal` declaraba desde v1.12.0, ahora lo
+obedece la aplicación — el trap más interno primero, y el foco vuelve a donde
+estaba al cerrarlo. El protocolo de teclado de Kitty está disponible con
+`createApp({ keyboard: true })`, que es lo que hace respondibles a
+`Ctrl+Shift+K`, `Ctrl+Enter` y los releases. Y la galería ganó `createTree`,
+el único widget de aquí que necesitaba un algoritmo en vez de un layout.
 
 > **Sobre el objetivo web.** `textual serve` corre la misma app en un
 > navegador, y ansimax puede llegar ahí: una app ya es una función pura de

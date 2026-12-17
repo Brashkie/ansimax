@@ -2002,6 +2002,31 @@ describe('barrel coverage — v1.11.0', () => {
     expect(tui.palette).toBe(main.createCommandPalette);
   });
 
+  it('exports the v1.12.1 input layer and the tree widget', async () => {
+    const main = await import('../index.js');
+    for (const name of ['createInputReader', 'createTree'] as const) {
+      expect(typeof (main as Record<string, unknown>)[name]).toBe('function');
+    }
+    const tui = main.default.tui as Record<string, unknown>;
+    expect(tui.tree).toBe(main.createTree);
+    const input = main.default.input as Record<string, unknown>;
+    expect(input.reader).toBe(main.createInputReader);
+
+    // And they work through the barrel, not merely exist on it.
+    const reader = main.createInputReader();
+    expect(reader.feed('\x1b[')).toEqual([]);
+    expect(reader.feed('A')).toEqual([{ type: 'key', key: expect.objectContaining({ name: 'up' }) }]);
+
+    const tree = main.createTree({
+      roots: [{ id: 'a', label: 'a', children: [{ id: 'a/b', label: 'b' }] }],
+      height: 4,
+      width: 12,
+    });
+    expect(tree.value.id).toBe('a');
+    tree.expand('a');
+    expect(tree.rows).toBe(2);
+  });
+
   it('exports the Phase 14 devtools and stylesheet', async () => {
     const main = await import('../index.js');
     const dev = main.createInspector();

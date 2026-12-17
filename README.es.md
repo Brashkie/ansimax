@@ -143,6 +143,9 @@ pareja a favor:
 | Renderer con damage tracking | ✅ | ✅ | ✅ | ✅ |
 | Ratón: clic, arrastre, hover | ✅ (v1.12.0) | ✅ | parcial | ✅ |
 | Tabla, editor, pestañas, modal | ✅ (v1.12.0) | ✅ | vía paquetes | ✅ |
+| Vista de árbol | ✅ (v1.12.1) | ✅ | vía paquetes | vía crates |
+| Bracketed paste | ✅ (v1.12.1) | ✅ | ✅ | ✅ |
+| Protocolo de teclado de Kitty | opt-in (v1.12.1) | ✅ | **autodetectado** | ✅ |
 | Paleta de comandos | ✅ | ✅ | — | — |
 | **Amplitud de la galería de widgets** | un comienzo | **muy por delante** | ecosistema | por delante |
 | **Correr la misma app en un navegador** | — | **✅ `textual serve`** | — | — |
@@ -155,9 +158,11 @@ pareja a favor:
 Léela honestamente. **La galería de widgets de Textual lleva años de ventaja
 a esta**, y servir la misma aplicación a un navegador es algo que ansimax no
 puede hacer en absoluto — las dos cosas están nombradas en [la fase 15 y el
-roadmap](docs/roadmap.es.md), no barridas bajo la alfombra. Donde ansimax va
-adelante es por debajo: cero dependencias, un solver de restricciones, y un
-stack de códecs escrito desde los formatos en vez de envuelto de otro lado.
+roadmap](docs/roadmap.es.md), no barridas bajo la alfombra. En el protocolo de
+teclado de Kitty, Ink lo **autodetecta** y ansimax lo deja en opt-in, que es
+una decisión conservadora y no una ventaja. Donde ansimax va adelante es por
+debajo: cero dependencias, un solver de restricciones, y un stack de códecs
+escrito desde los formatos en vez de envuelto de otro lado.
 
 
 ---
@@ -640,12 +645,222 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.12.0 — Fase 15 cerrada: interacción, widgets, y un frame 64x
+### v1.12.1 — La capa de entrada: tres bugs, y el protocolo que los termina
 
 > La entrada completa, con cada medición, está en
 > **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
 
 <details open>
+<summary><strong>📋 Pegar 50 líneas ejecutaba 50 comandos</strong></summary>
+
+Nada le pedía bracketed paste a la terminal, así que el texto pegado llegaba
+como las teclas a las que se parece. En una lista eso activaba tres filas; en
+un editor ejecutaba tres comandos.
+
+```
+pegar 3 líneas, antes     unknown, l,i,n,e,a,1, return, ...   (3x Enter)
+pegar 3 líneas, después   un evento paste, 'linea1\nlinea2\nlinea3'
+```
+
+```js
+import { createApp } from 'ansimax';
+
+const app = createApp({
+  root: {
+    id: 'editor',
+    focusable: true,
+    view: () => 'pega algo',
+    // Llega entero, y nunca se compara contra los bindings — así que un
+    // \x03 pegado sigue siendo texto en vez de salir del programa.
+    onPaste: (text) => { insert(text); return true; },
+  },
+});
+```
+
+</details>
+
+<details>
+<summary><strong>⌨️ Una flecha mantenida escribía una A mayúscula en tu documento</strong></summary>
+
+`splitSequences` no guarda estado, y una terminal no promete que un evento
+`data` traiga secuencias enteras. Pártela entre chunks —una flecha mantenida,
+un arrastre rápido, un buffer lleno— y el decodificador viejo devolvía
+`unknown` por la mitad `\x1b[` y después **la letra `A`** por el resto.
+
+```js
+import { createInputReader, parseKeys } from 'ansimax';
+
+parseKeys('\x1b[').map((k) => k.name);   // ['unknown']  — y después 'A'
+
+const reader = createInputReader();
+reader.feed('\x1b[');                              // []      — retenido, no adivinado
+reader.feed('A').map((e) => e.key.name);          // ['up']
+```
+
+Un `ESC` solo al final sí es ambiguo, así que se retiene y `flush()` lo
+resuelve; `createApp` lo engancha a un temporizador de 25 ms que cambias con
+`escapeDelay`. Media CSI no es ambigua —solo está incompleta— así que nunca
+se descarga por tiempo.
+
+Guardar estado salió gratis. El lector era 19% más lento por flecha hasta que
+un perfil mostró a `classify` corriendo la regex del ratón en cada tecla:
+
+```
+                   parseKeys   createInputReader
+escribir           0.125 µs    0.121 µs
+flechas            0.154 µs    0.147 µs
+```
+
+</details>
+
+<details>
+<summary><strong>😀 Ningún emoji se podía escribir</strong></summary>
+
+`parseKey` probaba `sequence.length === 1`, y un code point astral son dos
+unidades UTF-16 — así que todo emoji, ideograma CJK raro y símbolo musical
+se interpretaba como `unknown` y un campo de texto lo descartaba en silencio.
+
+```js
+import { parseKey } from 'ansimax';
+
+parseKey('😀').name;        // '😀'   — era 'unknown' en 1.12.0
+parseKey('\x1b😀').meta;    // true   — Alt+emoji también
+```
+
+</details>
+
+<details>
+<summary><strong>🔑 El protocolo de teclado de Kitty</strong></summary>
+
+El hueco que tenía toda terminal antes de él: `Ctrl+Shift+K` y `Ctrl+K`
+mandan los mismos bytes, `Ctrl+Enter` no manda nada, y `ESC` no se distingue
+del principio de una secuencia.
+
+```js
+import { createApp, parseKey } from 'ansimax';
+
+// 1 desambiguar, 2 reportar press/repeat/release, 4 teclas alternativas,
+// 8 toda tecla como escape, 16 el texto que produjo la tecla.
+createApp({ keyboard: 3, root });
+
+parseKey('\x1b[97;6u');      // { name: 'a', ctrl: true, shift: true }
+parseKey('\x1b[13;5u');      // { name: 'return', ctrl: true }   — Ctrl+Enter
+parseKey('\x1b[97;1:3u');    // { name: 'a', kind: 'release' }
+parseKey('\x1b[97;9u');      // { name: 'a', super: true }
+```
+
+`KeyEvent` gana `super`, `hyper`, `capsLock`, `numLock`, `kind` y `text`,
+todos opcionales. `matchKey` nunca empareja un release —con el reporte de
+eventos activo, cada tecla produce los dos— e **ignora** los bloqueos, porque
+un binding no debe dejar de funcionar porque Bloq Mayús esté puesto.
+
+Apagado por defecto: con él, `Ctrl+I` deja de llegar como Tab y `Ctrl+M` deja
+de llegar como Enter. Correcto, y aun así un cambio.
+
+</details>
+
+<details>
+<summary><strong>🎯 <code>trapsFocus</code> era una declaración que nadie leía</strong></summary>
+
+`createModal` la declara desde 1.12.0 con el argumento explícito de que el
+anillo de foco le pertenece a la aplicación. La aplicación nunca la miraba:
+`grep trapsFocus src/tui/app.ts` no devolvía nada, así que el Tab dentro de un
+diálogo abierto se iba al formulario de atrás.
+
+```js
+const app = createApp({
+  root: {
+    children: [
+      { id: 'nombre', focusable: true, view: () => 'Nombre' },
+      {
+        id: 'dialogo',
+        // Gana el trap más interno; uno sin nada enfocable dentro se ignora,
+        // porque que el Tab no haga nada es el fallo peor.
+        get trapsFocus() { return dialog.trapsFocus; },
+        children: [
+          { id: 'ok', focusable: true, view: () => '[ OK ]' },
+          { id: 'cancelar', focusable: true, view: () => '[ Cancelar ]' },
+        ],
+      },
+    ],
+  },
+});
+```
+
+Cerrar un trap devuelve el foco **a donde estaba**, y a través de diálogos
+anidados en orden. Y el foco ya no apunta a nodos que se fueron del árbol:
+se mueve al vecino superviviente, así que cerrar una fila deja el foco en la
+de al lado. `NodeSpec` gana `onFocus` y `onBlur`.
+
+</details>
+
+<details>
+<summary><strong>🌳 <code>createTree</code></strong></summary>
+
+El único widget del conjunto que necesita un algoritmo en vez de un layout:
+cuántas filas tiene un árbol depende de qué está expandido.
+
+```js
+import { createTree } from 'ansimax';
+
+const files = createTree({
+  roots: [{
+    id: 'src',
+    label: 'src',
+    children: [
+      { id: 'src/index.ts', label: 'index.ts' },
+      { id: 'src/tui', label: 'tui', children: [{ id: 'src/tui/app.ts', label: 'app.ts' }] },
+    ],
+  }],
+  expanded: ['src', 'src/tui'],
+  height: 8,
+  width: 30,
+  onActivate: (node) => open(node.id),
+});
+
+files.render();
+// [ '▾ src', '├─ index.ts', '└─ ▾ tui', '   └─ app.ts', ... ]
+```
+
+La estructura se aplana a las filas visibles bajo la expansión actual y el
+render lee solo la ventana de ahí:
+
+```
+100 ramas x 1.000 hojas           colapsado   expandido
+filas                                   100     100.100
+render de una ventana de 20        12,6 µs     16,5 µs
+render altura 5 / altura 200        2,5 µs      100 µs
+```
+
+Right abre y después baja, Left cierra y después sube, Space alterna, Enter
+activa. `reveal(id)` abre cada rama del camino hasta un nodo. Una rama
+perezosa declara `expandable` y se le piden los hijos una sola vez.
+
+</details>
+
+<details>
+<summary><strong>🖥️ Salida sincronizada y reporte de foco</strong></summary>
+
+Cada frame va envuelto en `?2026`, así que una terminal que lo soporta muestra
+el frame entero en vez de a medio redibujar; una que no, ignora los
+marcadores. Un frame que no cambió nada no emite nada, marcadores incluidos.
+
+```js
+createApp({
+  root,
+  // Dejar de animar lo que nadie está mirando.
+  onFocusChange: (focused) => { focused ? resume() : pause(); },
+});
+```
+
+</details>
+
+### v1.12.0 — Fase 15 cerrada: interacción, widgets, y un frame 64x
+
+> La entrada completa, con cada medición, está en
+> **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
+
+<details>
 <summary><strong>⚡ Un solo <code>─</code> costaba el 62,7% de cada frame</strong></summary>
 
 Perfilar un layout de 40 paneles para decidir qué mejorar de la fase 14 dio

@@ -21,7 +21,7 @@ import { dirname, resolve, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const REFERENCE = process.argv[2] ?? '1.11.2';
+const REFERENCE = process.argv[2] ?? '1.12.0';
 const fetchReference = (version) => {
   if (existsSync(version)) return resolve(version);
   const work = mkdtempSync(join(tmpdir(), 'ansimax-ref-'));
@@ -371,6 +371,98 @@ const check = (name, count, differing, note) => {
   const same = JSON.stringify(a.order()) === JSON.stringify(b.order())
     && JSON.stringify(a.stages()) === JSON.stringify(b.stages());
   check('createPipeline order', 2, same ? 0 : 1, 'caching must not reorder anything');
+}
+
+// ── v1.12.1: the input layer changed, so say exactly how ─────────────────
+//
+// `parseKey` deliberately answers differently now for three kinds of input it
+// used to call `unknown`: an astral code point, the kitty `CSI … u` form, and
+// an event-type suffix on a legacy form. That is the fix, so demanding byte
+// identity here would demand the bug back.
+//
+// The claim worth checking is the narrower one, and it is the one that would
+// break an application: **no key the old build already recognized changed
+// meaning.** So every input where the reference returned something other than
+// `unknown` must still return exactly that.
+{
+  const inputs = [];
+  // Every single character through the BMP, plus the astral planes by sample.
+  for (let code = 0; code < 0x10000; code++) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    inputs.push(String.fromCharCode(code));
+  }
+  for (let code = 0x10000; code < 0x110000; code += 997) inputs.push(String.fromCodePoint(code));
+  // The sequence shapes, including the ones that are now recognized.
+  for (const letter of 'ABCDEFHPQRSZIOmMu~') {
+    inputs.push(`\x1b[${letter}`, `\x1bO${letter}`, `\x1b[1;5${letter}`, `\x1b[1;5:3${letter}`);
+    for (let n = 0; n < 40; n++) inputs.push(`\x1b[${n}${letter}`, `\x1b[${n};5${letter}`);
+  }
+  for (const n of [9, 13, 27, 32, 97, 127, 57344, 57358, 57376, 57399, 57441, 99999]) {
+    inputs.push(`\x1b[${n}u`, `\x1b[${n};5u`, `\x1b[${n};5:3u`, `\x1b[${n};1;104u`);
+  }
+  for (const c of ['a', 'Z', '0', ' ', '\x01', '\x1b', '\x7f', '😀', 'ñ']) {
+    inputs.push(c, `\x1b${c}`, `\x1b\x1b${c}`);
+  }
+  inputs.push('', '\x1b[', '\x1bO', '\x1b[<0;1;1M', '\x1b[<64;3;3M', '\x1b[200~', '\x1b[201~');
+
+  let count = 0;
+  let differing = 0;
+  let fixed = 0;
+  for (const input of inputs) {
+    const before = REF.parseKey(input);
+    const after = NEW.parseKey(input);
+    if (before.name === 'unknown') {
+      if (after.name !== 'unknown') fixed++;
+      continue;
+    }
+    count++;
+    // The shared fields only: the new build may add `kind`, `super` and the
+    // rest, and adding a field is not changing an answer.
+    if (before.name !== after.name
+      || before.ctrl !== after.ctrl
+      || before.meta !== after.meta
+      || before.shift !== after.shift
+      || before.sequence !== after.sequence) differing++;
+  }
+  check('parseKey, every key it knew', count, differing,
+    `unchanged; ${fixed} inputs it called unknown now parse`);
+
+  // `matchKey` over the same corpus and a spread of bindings. A release never
+  // matches now, and no old input is a release, so this must be identical.
+  const bindings = [
+    'a', 'ctrl+c', 'shift+tab', 'alt+x', 'ctrl+shift+up', 'escape', 'del', 'enter',
+    'q', 'up', 'down', 'f1', 'f12', 'pgup', 'space', '+', 'ctrl+shift', '',
+  ];
+  let mcount = 0;
+  let mdiff = 0;
+  for (const input of inputs) {
+    const before = REF.parseKey(input);
+    if (before.name === 'unknown') continue;
+    for (const binding of bindings) {
+      mcount++;
+      if (REF.matchKey(before, binding) !== NEW.matchKey(NEW.parseKey(input), binding)) mdiff++;
+    }
+  }
+  check('matchKey, every binding', mcount, mdiff, 'a release is new; nothing old was one');
+
+  // The reader must agree with the old tokenizer whenever a chunk holds whole
+  // sequences — which is the only case the old one got right.
+  let rcount = 0;
+  let rdiff = 0;
+  for (const input of inputs) {
+    if (input === '' || input.includes('\x1b[200~') || input.includes('\x1b[201~')) continue;
+    rcount++;
+    const reader = NEW.createInputReader();
+    const events = [...reader.feed(input), ...reader.flush()];
+    const got = events.filter((e) => e.type === 'key').map((e) => e.key.name);
+    const want = REF.parseKeys(input)
+      .map((k) => k.name)
+      .filter((n, i, all) => !(n === 'unknown' && all.length > 1 && i === all.length - 1));
+    // Only where the old tokenizer produced one whole sequence: a split chunk
+    // is exactly what it got wrong, so it is no reference there.
+    if (want.length === 1 && got.length === 1 && want[0] !== 'unknown' && got[0] !== want[0]) rdiff++;
+  }
+  check('createInputReader vs parseKeys', rcount, rdiff, 'same answer on whole sequences');
 }
 
 let total = 0;

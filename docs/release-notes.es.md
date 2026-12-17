@@ -8,6 +8,181 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.12.1 — La capa de entrada: tres bugs, y el protocolo que los termina
+
+Una release de parche que empezó como "agregar el protocolo de teclado de
+Kitty" y en el camino destapó tres defectos de la 1.12.0. Cada uno apareció
+por *ejecutar* la cosa y no por leerla, y los tres estaban publicados.
+
+`npm run verify:algos` compara este build contra la **1.12.0** publicada sobre
+**1.696.960** entradas y reporta cero diferencias — incluyendo cada tecla que
+el build viejo reconocía, y cada uno de 18 bindings contra cada una de ellas.
+También reporta el arreglo como número: **1.127 entradas que la 1.12.0 llamaba
+`unknown` ahora se interpretan.**
+
+#### Arreglado — pegar 50 líneas ejecutaba 50 comandos
+
+`splitSequences` no guarda estado, y una terminal no promete que un evento
+`data` traiga secuencias enteras. Nada pedía bracketed paste, así que el texto
+pegado llegaba como las teclas a las que se parece:
+
+```
+pegar 3 líneas, antes     unknown, l,i,n,e,a,1, return, ..., unknown   (3x Enter)
+pegar 3 líneas, después   un evento paste, texto 'linea1\nlinea2\nlinea3'
+```
+
+En una lista eso activaba tres filas. En un editor ejecutaba tres comandos.
+
+#### Arreglado — una flecha mantenida escribía una A mayúscula en tu documento
+
+La misma falta de estado, y el peor de los dos. Parte una secuencia entre
+chunks —una flecha mantenida, un arrastre rápido, un buffer de tubería lleno— y
+el decodificador viejo devolvía `unknown` por la mitad `\x1b[` y después **la
+letra `A`** por el resto:
+
+```
+chunk '\x1b['  ->  unknown        chunk 'A'  ->  la letra A
+```
+
+#### Arreglado — ningún emoji se podía escribir
+
+`parseKey` probaba `sequence.length === 1`, y un code point astral son dos
+unidades UTF-16. Todo emoji, todo ideograma CJK raro y todo símbolo musical se
+interpretaba como `unknown`, así que un campo de texto lo descartaba en
+silencio. Verificado contra la 1.12.0: `parseKey('😀').name` era `'unknown'`, y
+ahora es `'😀'`.
+
+#### `createInputReader` — la pieza que los tres necesitaban
+
+Un decodificador que guarda estado entre chunks. Completa una secuencia partida
+cuando llega el resto, entrega un pegado como un solo evento `paste` cuyo texto
+nunca se compara contra los bindings —así que un `\x03` pegado sigue siendo
+texto— y decodifica los reportes de foco `\x1b[I` y `\x1b[O`.
+
+Un `ESC` solo al final es genuinamente ambiguo: la tecla Escape, o el primer
+byte de algo que todavía está llegando. Se retiene en vez de adivinarse, y
+`flush()` lo resuelve; `createApp` engancha eso a un temporizador de 25 ms que
+cambias con `escapeDelay`. Media CSI **no** es ambigua —solo está incompleta—
+así que nunca se descarga por tiempo, lo cual fue un bug del primer borrador de
+esta misma release: `escapeDelay: 0` reintroducía la A mayúscula.
+
+Guardar estado salió gratis. El lector era 19% más lento por flecha que el
+camino sin estado hasta que la causa apareció en un perfil —`classify` corría
+la regex del ratón SGR en cada tecla— y una comprobación de dos bytes la quitó:
+
+```
+                        parseKeys   createInputReader
+escribir                0.125 µs    0.121 µs
+flechas                 0.154 µs    0.147 µs
+pegado, 50 líneas               —   2,24 µs
+```
+
+Paridad, dentro del ruido, y correcto a través de un corte de chunk.
+
+#### Agregado — el protocolo de teclado de Kitty
+
+El hueco que tenía toda terminal antes de él: `Ctrl+Shift+K` y `Ctrl+K` mandan
+los mismos bytes, `Ctrl+Enter` no manda nada, y `ESC` no se distingue del
+principio de una secuencia. `createApp({ keyboard: true })` lo pide y saca los
+flags de la pila de la propia terminal al salir.
+
+`parseKey` lee la forma completa —`CSI code:alternas ; modificadores:evento ;
+texto u`— y `KeyEvent` gana `super`, `hyper`, `capsLock`, `numLock`, `kind`
+(`'press' | 'repeat' | 'release'`) y `text`, todos opcionales, así que ningún
+tipo existente se rompe. Los números de las teclas funcionales vienen de la
+especificación y no de la memoria: F13 empieza en **57376** en vez de seguir el
+bloque anterior, que es exactamente lo que una conjetura razonable falla.
+
+Dos consecuencias que vale conocer. `matchKey` nunca empareja un release —con
+el reporte de eventos activo, cada tecla produce los dos, y emparejar ambos
+dispararía cada binding dos veces. E **ignora** Bloq Mayús y Bloq Num, que son
+estados y no teclas mantenidas: un binding no debe dejar de funcionar porque
+Bloq Mayús esté puesto.
+
+Apagado por defecto, porque cambia lo que manda la terminal: con él, `Ctrl+I`
+deja de llegar como Tab y `Ctrl+M` deja de llegar como Enter. Correcto, y aun
+así un cambio.
+
+#### Arreglado — `trapsFocus` era una declaración que nadie leía
+
+`createModal` declara `trapsFocus` desde la 1.12.0 con el argumento explícito
+de que el anillo de foco le pertenece a la aplicación. La aplicación nunca lo
+miró: `grep trapsFocus src/tui/app.ts` no devolvía nada, así que el Tab dentro
+de un diálogo abierto se iba directo al formulario de atrás.
+
+Ahora la app lo obedece, el trap más interno primero, e ignora un trap sin nada
+enfocable dentro — que el Tab no haga nada es el fallo peor. Cerrar un trap
+**devuelve el foco a donde estaba**, y a través de diálogos anidados en orden,
+que es lo que hace cualquier toolkit y lo que la 1.12.0 no hacía.
+
+#### Arreglado — el foco apuntaba a nodos que se habían ido del árbol
+
+`app.focused()` seguía nombrando un nodo después de que desapareciera, y el
+siguiente Tab empezaba de nuevo desde arriba. Ahora el foco se mueve al vecino
+superviviente más cercano, hacia adelante por el anillo anterior y después
+hacia atrás, así que cerrar una fila deja el foco en la de al lado. `NodeSpec`
+gana `onFocus` y `onBlur`, que el paso de render no puede reemplazar: `focused`
+en `ViewContext` dice qué es cierto ahora, no que acaba de cambiar.
+
+#### Agregado — `createTree`
+
+El widget que más obviamente le faltaba a la galería, y el único del conjunto
+que necesita un algoritmo en vez de un layout: cuántas filas tiene un árbol
+depende de qué está expandido.
+
+La estructura se aplana a las filas visibles bajo la expansión actual, se
+cachea hasta que algo la invalida, y el render lee solo la ventana de ese
+arreglo.
+
+```
+100 ramas x 1.000 hojas           colapsado   expandido
+filas                                   100     100.100
+render de una ventana de 20        12,6 µs     16,5 µs
+render altura 5 / altura 200        2,5 µs      100 µs
+```
+
+La ventana, no el árbol. Las guías (`├─ └─ │`) se caminan desde el padre de
+cada fila al dibujar —O(profundidad) para las filas en pantalla, 26,6 µs para
+20 filas a profundidad 60— en vez de cachearse por fila, que serían una cadena
+por fila y 180 bytes por cada fila a esa profundidad para ahorrar microsegundos
+en las veinte que se están mirando.
+
+Las teclas son un solo eje de navegación: Right abre y después baja, Left
+cierra y después sube. Space alterna, Enter activa, un clic en el twisty
+alterna y un doble clic activa. `reveal(id)` abre cada rama del camino hasta un
+nodo. Las ramas perezosas declaran `expandable` y se les piden los hijos una
+sola vez.
+
+#### Agregado — salida sincronizada y reporte de foco
+
+Cada frame va envuelto en `?2026` para que una terminal que lo soporta muestre
+el frame entero en vez de a medio redibujar; una que no, ignora los marcadores.
+Un frame que no cambió nada no emite nada, marcadores incluidos.
+`onFocusChange` pide `?1004` y le dice a una app cuándo su ventana perdió el
+foco, para que deje de animar lo que nadie está mirando.
+
+#### Limpieza
+
+`splitForMouse` e `isMouseReport` se fueron de `app.ts` — el lector clasifica
+un reporte de ratón por su cuenta, así que la app ya no re-tokeniza el chunk
+para encontrarlos. `matchKey` y la forma canónica del keymap ahora comparten un
+solo parser de bindings en vez de dos copias que se separaron en cuanto una
+aprendió un modificador nuevo. `createTree` tenía el mismo bloque de tres
+líneas de "devolver la selección" en tres métodos y ahora es un
+`restructure()`.
+
+#### Verificación
+
+```
+tsc, biome                 limpios, 173 archivos
+jest                       5.133 tests / 64 suites
+coverage                   100% sentencias, funciones, líneas
+verify:docs                bloques de ejemplo, enlaces, salidas, claims
+verify:algos               1.696.960 comparaciones vs 1.12.0, 0 diferencias
+```
+
+---
+
 ### v1.12.0 — Fase 15 cerrada: interacción, widgets, y un frame 64x
 
 La release que convierte a ansimax en algo con lo que se construye una app

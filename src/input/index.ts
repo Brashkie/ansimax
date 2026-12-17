@@ -14,6 +14,16 @@
 //  the SGR protocol (`\x1b[<b;x;yM|m`), the modern, unambiguous one. Zero deps.
 // ─────────────────────────────────────────────
 
+/**
+ * Whether a key was pressed, auto-repeated by holding it, or let go.
+ *
+ * Only a terminal speaking the kitty keyboard protocol with event reporting
+ * turned on says which; everywhere else every event is a press.
+ *
+ * @since 1.12.1
+ */
+export type KeyKind = 'press' | 'repeat' | 'release';
+
 /** A decoded key press. @since 1.9.0 */
 export interface KeyEvent {
   /**
@@ -31,6 +41,40 @@ export interface KeyEvent {
   shift: boolean;
   /** The raw input sequence this event was parsed from. */
   sequence: string;
+  /**
+   * The Super key — Command on a Mac, Windows elsewhere. Only a terminal
+   * speaking the kitty protocol reports it; absent means it was not held, or
+   * that the terminal could not say.
+   *
+   * @since 1.12.1
+   */
+  super?: boolean;
+  /** The Hyper key, where a layout has one. @since 1.12.1 */
+  hyper?: boolean;
+  /**
+   * Caps Lock and Num Lock were *on*. These are states, not keys being held,
+   * so {@link matchKey} ignores them — a binding should not stop working
+   * because Caps Lock is on.
+   *
+   * @since 1.12.1
+   */
+  capsLock?: boolean;
+  /** @since 1.12.1 */
+  numLock?: boolean;
+  /**
+   * Press, repeat or release. Absent means the terminal did not say, which
+   * is the same as a press.
+   *
+   * @since 1.12.1
+   */
+  kind?: KeyKind;
+  /**
+   * The text this key produced, when the terminal reported it separately
+   * from the key itself (kitty's associated-text flag).
+   *
+   * @since 1.12.1
+   */
+  text?: string;
 }
 
 // CSI final letter → arrow/home/end name.
@@ -51,18 +95,122 @@ const SS3_LETTER: Record<string, string> = {
   P: 'f1', Q: 'f2', R: 'f3', S: 'f4',
 };
 
-const noMods = (): { ctrl: boolean; meta: boolean; shift: boolean } =>
-  ({ ctrl: false, meta: false, shift: false });
+// ── the kitty keyboard protocol ──
+//
+// Every terminal before it had the same hole: `Ctrl+Shift+K` and `Ctrl+K`
+// send the same bytes, `Ctrl+Enter` sends nothing at all, and `ESC` is
+// indistinguishable from the start of a sequence. The protocol closes it by
+// reporting a key as `CSI code ; modifiers : event u`, where the code is the
+// *unshifted* code point — so Ctrl+Shift+A is `CSI 97;6u`, never `CSI 65`.
+//
+// Numbers from the specification's functional-key table, not from memory:
+// they are not guessable, and F13 starting at 57376 rather than following
+// the previous block is exactly the kind of thing a reasonable guess gets
+// wrong.
+const KITTY_FUNCTIONAL: Record<number, string> = {
+  27: 'escape', 13: 'return', 9: 'tab', 127: 'backspace', 32: 'space',
+  57358: 'capslock', 57359: 'scrolllock', 57360: 'numlock',
+  57361: 'printscreen', 57362: 'pause', 57363: 'menu',
+  57414: 'kpenter', 57415: 'kpequal', 57416: 'kpseparator',
+  57417: 'kpleft', 57418: 'kpright', 57419: 'kpup', 57420: 'kpdown',
+  57421: 'kppageup', 57422: 'kppagedown', 57423: 'kphome', 57424: 'kpend',
+  57425: 'kpinsert', 57426: 'kpdelete', 57427: 'kpbegin',
+  57441: 'leftshift', 57442: 'leftctrl', 57443: 'leftalt', 57444: 'leftsuper',
+  57445: 'lefthyper', 57446: 'leftmeta',
+  57447: 'rightshift', 57448: 'rightctrl', 57449: 'rightalt', 57450: 'rightsuper',
+  57451: 'righthyper', 57452: 'rightmeta',
+  57453: 'isolevel3shift', 57454: 'isolevel5shift',
+};
+// F13–F35 and KP_0–KP_9 are consecutive runs, so a table of them would be
+// 33 lines saying the same thing.
+for (let i = 0; i <= 22; i++) KITTY_FUNCTIONAL[57376 + i] = `f${13 + i}`;
+for (let i = 0; i <= 9; i++) KITTY_FUNCTIONAL[57399 + i] = `kp${i}`;
+for (const [at, name] of [
+  [57409, 'kpdecimal'], [57410, 'kpdivide'], [57411, 'kpmultiply'],
+  [57412, 'kpsubtract'], [57413, 'kpadd'],
+] as const) KITTY_FUNCTIONAL[at] = name;
+for (const [i, name] of [
+  'mediaplay', 'mediapause', 'mediaplaypause', 'mediareverse', 'mediastop',
+  'mediafastforward', 'mediarewind', 'medianext', 'mediaprevious',
+  'mediarecord', 'volumedown', 'volumeup', 'volumemute',
+].entries()) KITTY_FUNCTIONAL[57428 + i] = name;
+
+/** Every modifier a key event can carry. */
+interface Mods {
+  ctrl: boolean;
+  meta: boolean;
+  shift: boolean;
+  super?: boolean;
+  hyper?: boolean;
+  capsLock?: boolean;
+  numLock?: boolean;
+}
+
+const noMods = (): Mods => ({ ctrl: false, meta: false, shift: false });
+
+// The string as a single code point, or null when it is anything else. An
+// emoji is one keypress and two UTF-16 units, so a `length === 1` test calls
+// it an unrecognized sequence and a text field silently drops it.
+const singleCodePoint = (s: string): string | null => {
+  const cp = s.codePointAt(0);
+  // Only an empty string has no first code point, and `parseKey` returns on
+  // one before reaching here; the `slice(1)` call site is guarded by a length
+  // check of its own.
+  /* istanbul ignore next -- @preserve: unreachable, see above */
+  if (cp === undefined) return null;
+  const char = String.fromCodePoint(cp);
+  return char.length === s.length ? char : null;
+};
 
 // Decode an xterm modifier parameter (the `m` in `CSI 1;m X`): m-1 is a
-// bitmask — bit0 shift, bit1 alt, bit2 ctrl.
-const decodeModifier = (m: number): { ctrl: boolean; meta: boolean; shift: boolean } => {
+// bitmask — bit0 shift, bit1 alt, bit2 ctrl. The kitty protocol extends the
+// same parameter upwards: super, hyper, meta, caps lock, num lock.
+//
+// Bit 32 is X11's Meta, which is not Alt. This library's `meta` has always
+// meant Alt, so renaming it now would quietly change what every existing
+// binding matches; the bit is read and dropped rather than conflated.
+const decodeModifier = (m: number): Mods => {
   const bits = Math.max(0, m - 1);
-  return {
+  const mods: Mods = {
     shift: (bits & 1) !== 0,
     meta: (bits & 2) !== 0,
     ctrl: (bits & 4) !== 0,
   };
+  if ((bits & 8) !== 0) mods.super = true;
+  if ((bits & 16) !== 0) mods.hyper = true;
+  if ((bits & 64) !== 0) mods.capsLock = true;
+  if ((bits & 128) !== 0) mods.numLock = true;
+  return mods;
+};
+
+const KITTY_EVENT: Record<string, KeyKind> = { '1': 'press', '2': 'repeat', '3': 'release' };
+
+// CSI code[:shifted[:base]] [; mods[:event]] [; text] u
+const KITTY_U = /^(\d+)(?::\d*)?(?::\d*)?(?:;(\d*)(?::(\d+))?)?(?:;([\d:]+))?u$/;
+
+// The text a key produced, as the colon-separated code points the terminal
+// reported. Only sent when the associated-text flag is on.
+const kittyText = (field: string | undefined): string | undefined => {
+  if (field === undefined || field === '') return undefined;
+  let out = '';
+  for (const part of field.split(':')) {
+    const code = Number(part);
+    if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return undefined;
+    out += String.fromCodePoint(code);
+  }
+  return out === '' ? undefined : out;
+};
+
+// A functional key's name, or the character the code stands for. Codes in the
+// private use area that the table does not name are left `unknown` rather
+// than turned into a PUA character nobody can type.
+const kittyName = (code: number): string | null => {
+  const known = KITTY_FUNCTIONAL[code];
+  if (known !== undefined) return known;
+  if (code >= 0xe000 && code <= 0xf8ff) return null;
+  if (code < 0 || code > 0x10ffff) return null;
+  if (code < 0x20) return null;
+  return String.fromCodePoint(code);
 };
 
 /**
@@ -85,7 +233,12 @@ const decodeModifier = (m: number): { ctrl: boolean; meta: boolean; shift: boole
  * @since 1.9.0
  */
 export const parseKey = (sequence: string): KeyEvent => {
-  const ev = (name: string, mods = noMods()): KeyEvent => ({ name, ...mods, sequence });
+  const ev = (name: string, mods = noMods(), kind?: KeyKind, text?: string): KeyEvent => {
+    const event: KeyEvent = { name, ...mods, sequence };
+    if (kind !== undefined) event.kind = kind;
+    if (text !== undefined) event.text = text;
+    return event;
+  };
 
   if (sequence === '') return ev('unknown');
 
@@ -105,9 +258,19 @@ export const parseKey = (sequence: string): KeyEvent => {
     return ev(sequence);
   }
 
-  // Alt/Meta-prefixed printable (ESC + char), e.g. Alt+a → "\x1ba".
-  if (sequence.length === 2 && sequence[0] === '\x1b' && sequence[1] !== '[' && sequence[1] !== 'O') {
-    return ev(sequence[1] as string, { ctrl: false, meta: true, shift: false });
+  // A printable key that is one code point but more than one UTF-16 unit —
+  // an emoji, a rarer CJK ideograph, a musical symbol.
+  const astral = singleCodePoint(sequence);
+  if (astral !== null) return ev(astral);
+
+  // Alt/Meta-prefixed printable (ESC + char), e.g. Alt+a → "\x1ba". The key
+  // may itself be astral, so this is ESC plus one code point, not ESC plus
+  // one unit.
+  if (sequence[0] === '\x1b') {
+    const rest = singleCodePoint(sequence.slice(1));
+    if (rest !== null && rest !== '[' && rest !== 'O') {
+      return ev(rest, { ctrl: false, meta: true, shift: false });
+    }
   }
 
   // Shift+Tab (back-tab).
@@ -128,16 +291,34 @@ export const parseKey = (sequence: string): KeyEvent => {
     if (body.length === 1 && CSI_LETTER[final]) {
       return ev(CSI_LETTER[final] as string);
     }
-    // Modified letter form: \x1b[1;5C → ctrl+right.
-    const modLetter = /^1;(\d+)([A-Z])$/.exec(body);
-    if (modLetter && CSI_LETTER[modLetter[2] as string]) {
-      return ev(CSI_LETTER[modLetter[2] as string] as string, decodeModifier(Number(modLetter[1])));
+    // Modified letter form: \x1b[1;5C → ctrl+right. The kitty protocol adds
+    // an event type on the same parameter: \x1b[1;5:3C is a release.
+    const modLetter = /^1;(\d+)(?::(\d+))?([A-Z])$/.exec(body);
+    if (modLetter && CSI_LETTER[modLetter[3] as string]) {
+      return ev(
+        CSI_LETTER[modLetter[3] as string] as string,
+        decodeModifier(Number(modLetter[1])),
+        KITTY_EVENT[modLetter[2] as string],
+      );
     }
-    // Tilde form: \x1b[3~ (delete), with optional modifier \x1b[3;5~.
-    const tilde = /^(\d+)(?:;(\d+))?~$/.exec(body);
+    // Tilde form: \x1b[3~ (delete), with optional modifier \x1b[3;5~ and
+    // optional event type \x1b[3;5:3~.
+    const tilde = /^(\d+)(?:;(\d+)(?::(\d+))?)?~$/.exec(body);
     if (tilde && CSI_TILDE[tilde[1] as string]) {
       const mods = tilde[2] ? decodeModifier(Number(tilde[2])) : noMods();
-      return ev(CSI_TILDE[tilde[1] as string] as string, mods);
+      return ev(CSI_TILDE[tilde[1] as string] as string, mods, KITTY_EVENT[tilde[3] as string]);
+    }
+    // The kitty form: \x1b[97;6u is Ctrl+Shift+A, reported as the unshifted
+    // code point so a binding does not have to know the layout.
+    if (final === 'u') {
+      const kitty = KITTY_U.exec(body);
+      if (kitty) {
+        const name = kittyName(Number(kitty[1]));
+        if (name !== null) {
+          const mods = kitty[2] ? decodeModifier(Number(kitty[2])) : noMods();
+          return ev(name, mods, KITTY_EVENT[kitty[3] as string], kittyText(kitty[4]));
+        }
+      }
     }
     return ev('unknown');
   }
@@ -228,6 +409,45 @@ const KEY_ALIAS: Record<string, string> = {
 };
 const isCtrlToken = (p: string): boolean => p === 'ctrl' || p === 'control' || p === 'ctl';
 const isMetaToken = (p: string): boolean => p === 'alt' || p === 'meta' || p === 'option' || p === 'opt';
+// Super is Command on a Mac and Windows elsewhere; `meta` is deliberately not
+// one of these, because in this library it has always meant Alt.
+const isSuperToken = (p: string): boolean =>
+  p === 'super' || p === 'cmd' || p === 'command' || p === 'win' || p === 'windows';
+
+/** A keybinding string, taken apart. `null` when it names no single key. */
+interface ParsedBinding {
+  key: string;
+  ctrl: boolean;
+  meta: boolean;
+  shift: boolean;
+  super: boolean;
+  hyper: boolean;
+}
+
+// One parser for both `matchKey` and the keymap's canonical form: two copies
+// of this drifted apart the moment one of them learned a new modifier.
+const parseBinding = (binding: string): ParsedBinding | null => {
+  if (typeof binding !== 'string') return null;
+  const b = binding.trim().toLowerCase();
+  if (b === '') return null;
+  const parts = b === '+' ? ['+'] : b.split('+').map((s) => s.trim()).filter((s) => s !== '');
+
+  const out: ParsedBinding = {
+    key: '', ctrl: false, meta: false, shift: false, super: false, hyper: false,
+  };
+  const names: string[] = [];
+  for (const p of parts) {
+    if (isCtrlToken(p)) out.ctrl = true;
+    else if (isMetaToken(p)) out.meta = true;
+    else if (isSuperToken(p)) out.super = true;
+    else if (p === 'hyper') out.hyper = true;
+    else if (p === 'shift') out.shift = true;
+    else names.push(KEY_ALIAS[p] ?? p);
+  }
+  if (names.length !== 1) return null;
+  out.key = names[0] as string;
+  return out;
+};
 
 /**
  * Test whether a parsed {@link KeyEvent} matches a human-written keybinding
@@ -252,23 +472,18 @@ const isMetaToken = (p: string): boolean => p === 'alt' || p === 'meta' || p ===
  * @since 1.9.1
  */
 export const matchKey = (event: KeyEvent, binding: string): boolean => {
-  if (!event || typeof binding !== 'string') return false;
-  const b = binding.trim().toLowerCase();
-  if (b === '') return false;
-  const parts = b === '+' ? ['+'] : b.split('+').map((s) => s.trim()).filter((s) => s !== '');
+  if (!event) return false;
+  const want = parseBinding(binding);
+  if (want === null) return false;
+  // A release is not a press. With kitty event reporting on, every key
+  // produces both, and matching the release too would fire every binding
+  // twice — quitting on the Ctrl+C that was already handled on the way down.
+  if (event.kind === 'release') return false;
 
-  let wantCtrl = false, wantMeta = false, wantShift = false;
-  const names: string[] = [];
-  for (const p of parts) {
-    if (isCtrlToken(p)) wantCtrl = true;
-    else if (isMetaToken(p)) wantMeta = true;
-    else if (p === 'shift') wantShift = true;
-    else names.push(KEY_ALIAS[p] ?? p);
-  }
-  if (names.length !== 1) return false;
-
-  return event.name.toLowerCase() === names[0]
-    && event.ctrl === wantCtrl && event.meta === wantMeta && event.shift === wantShift;
+  return event.name.toLowerCase() === want.key
+    && event.ctrl === want.ctrl && event.meta === want.meta && event.shift === want.shift
+    && (event.super === true) === want.super
+    && (event.hyper === true) === want.hyper;
 };
 
 // ─────────────────────────────────────────────
@@ -405,6 +620,319 @@ export const parseKeys = (chunk: string): KeyEvent[] =>
   splitSequences(chunk).map(parseKey);
 
 // ─────────────────────────────────────────────
+//  Stateful reading (v1.12.1)
+// ─────────────────────────────────────────────
+
+/** Bracketed paste: what the terminal wraps pasted text in. */
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+
+/**
+ * One decoded input event.
+ *
+ * A discriminated union rather than four callbacks, so a reader can hand back
+ * a whole chunk's worth in order and the caller decides what to do with each.
+ *
+ * @since 1.12.1
+ */
+export type InputEvent =
+  | { readonly type: 'key'; readonly key: KeyEvent }
+  | { readonly type: 'mouse'; readonly mouse: MouseEvent }
+  /** Pasted text, already stripped of its markers and newline-normalized. */
+  | { readonly type: 'paste'; readonly text: string }
+  /** The terminal window gained or lost focus (needs `?1004h`). */
+  | { readonly type: 'focus'; readonly focused: boolean };
+
+/** Options for {@link createInputReader}. @since 1.12.1 */
+export interface InputReaderOptions {
+  /**
+   * How many characters of one paste to hold before delivering it in pieces.
+   * Default 1 MiB. A paste larger than this arrives as several `paste` events
+   * rather than growing the buffer without bound.
+   */
+  maxPaste?: number;
+  /**
+   * How long an unterminated escape sequence may get before it is given up on
+   * and reported as `unknown`. Default 64 — longer than any sequence a
+   * terminal sends, short enough that a stuck byte does not swallow typing.
+   */
+  maxPending?: number;
+}
+
+/**
+ * A decoder that holds state between chunks.
+ *
+ * @since 1.12.1
+ */
+export interface InputReader {
+  /** Decode a chunk, returning every event it completed, in order. */
+  feed(chunk: string): InputEvent[];
+  /** Whatever is held back waiting for more bytes. `''` when nothing is. */
+  pending(): string;
+  /**
+   * Give up waiting and decode what is held as-is.
+   *
+   * This is what resolves a lone trailing `ESC`: held, it may be the start of
+   * an arrow key; flushed, it is the Escape key. Wire it to a short timer.
+   */
+  flush(): InputEvent[];
+  /** Drop all held state. For a stream that was reset under you. */
+  reset(): void;
+  /** True between a paste's start and end markers. */
+  readonly pasting: boolean;
+}
+
+// A high surrogate with nothing after it is half a code point: the other half
+// is in the next chunk, and splitting there would emit two replacement
+// characters instead of one emoji.
+const endsWithLoneHighSurrogate = (s: string): boolean => {
+  // No empty-string guard: `''.charCodeAt(-1)` is NaN and every comparison
+  // against NaN is false, so the answer is already the right one.
+  const last = s.charCodeAt(s.length - 1);
+  return last >= 0xd800 && last <= 0xdbff;
+};
+
+// Classify one complete sequence. Mouse first: an SGR report is a CSI too, and
+// `parseKey` would call it `unknown`.
+const classify = (sequence: string): InputEvent => {
+  // Only a sequence that starts `\x1b[<` can be a mouse report, and checking
+  // for that beats running the SGR regex on every keystroke — which is the
+  // one thing this does that the stateless `parseKeys` did not.
+  if (sequence.charCodeAt(0) === 0x1b && sequence.charCodeAt(1) === 0x5b) {
+    if (sequence.length === 3) {
+      const final = sequence.charCodeAt(2);
+      if (final === 0x49) return { type: 'focus', focused: true };   // CSI I
+      if (final === 0x4f) return { type: 'focus', focused: false };  // CSI O
+    }
+    if (sequence.charCodeAt(2) === 0x3c) {
+      const mouse = parseMouse(sequence);
+      if (mouse !== null) return { type: 'mouse', mouse };
+    }
+  }
+  return { type: 'key', key: parseKey(sequence) };
+};
+
+// Inside a paste the terminal sends the newline it has, which on most of them
+// is CR. A consumer inserting the text wants LF.
+const normalizeNewlines = (text: string): string =>
+  text.indexOf('\r') === -1 ? text : text.replace(/\r\n?/g, '\n');
+
+/**
+ * Create a reader that decodes stdin across chunk boundaries.
+ *
+ * {@link parseKeys} is stateless, and a terminal does not promise that one
+ * `data` event holds whole sequences. Hold an arrow key and the stream can
+ * split mid-sequence: `parseKeys` then reports `unknown` for the `\x1b[` half
+ * and **the letter `A`** for the rest, so a text field gets a stray capital A
+ * in it. This reader holds the incomplete tail instead and completes it when
+ * the next chunk arrives.
+ *
+ * It also handles the two things a chunk-at-a-time decoder cannot:
+ *
+ * - **Bracketed paste.** With `?2004h` enabled the terminal wraps pasted text
+ *   in `\x1b[200~`…`\x1b[201~`. Without that, a 50-line paste arrives as 50
+ *   Enter presses and an editor runs them as 50 commands. Here it arrives as
+ *   one `paste` event whose text is never parsed as keys — which is the whole
+ *   point of the protocol, so a pasted `\x03` stays text instead of quitting.
+ * - **Focus reporting.** With `?1004h`, `\x1b[I` and `\x1b[O` say the window
+ *   gained or lost focus, so an app can stop animating what nobody is looking
+ *   at.
+ *
+ * A lone trailing `ESC` is ambiguous — the Escape key, or the first byte of a
+ * sequence still arriving — so it is held rather than guessed at. Call
+ * {@link InputReader.flush} on a short timer (25 ms is the usual choice) to
+ * resolve it as Escape; {@link createApp} does this for you.
+ *
+ * The pasted text is handed over raw apart from newline normalization. Do not
+ * re-interpret it as input: a paste that contains `\x1b[201~` ends early, and
+ * one that contains escapes is content, not commands.
+ *
+ * @example
+ * ```js
+ * import { createInputReader } from 'ansimax';
+ *
+ * const reader = createInputReader();
+ *
+ * // A held arrow key, split across two chunks by the OS:
+ * reader.feed('\x1b[');          // []           — held, not guessed at
+ * reader.feed('A');              // [{ type: 'key', key: { name: 'up' } }]
+ *
+ * // A paste is one event, whatever it contains:
+ * reader.feed('\x1b[200~a\rb\x1b[201~');
+ * // [{ type: 'paste', text: 'a\nb' }]
+ * ```
+ *
+ * @since 1.12.1
+ */
+export const createInputReader = (options: InputReaderOptions = {}): InputReader => {
+  const maxPaste = Math.max(1, Math.floor(options?.maxPaste ?? 1024 * 1024));
+  const maxPending = Math.max(8, Math.floor(options?.maxPending ?? 64));
+
+  let buf = '';
+  let paste: string | null = null;
+
+  const emit = (out: InputEvent[], text: string): void => {
+    out.push({ type: 'paste', text: normalizeNewlines(text) });
+  };
+
+  // Deliver whole pieces while the held text is over the cap, so one enormous
+  // paste cannot be held in memory in full. A CR at a cut might be the first
+  // half of a CRLF, so the cut moves back a character rather than letting the
+  // pair normalize to two newlines instead of one.
+  const spill = (out: InputEvent[]): void => {
+    while ((paste as string).length >= maxPaste) {
+      const text = paste as string;
+      let cut = maxPaste;
+      if (cut > 1 && text.charCodeAt(cut - 1) === 13) cut -= 1;
+      paste = text.slice(cut);
+      emit(out, text.slice(0, cut));
+    }
+  };
+
+  const drainPaste = (out: InputEvent[]): boolean => {
+    const at = buf.indexOf(PASTE_END);
+    if (at !== -1) {
+      const text = (paste as string) + buf.slice(0, at);
+      buf = buf.slice(at + PASTE_END.length);
+      paste = text;
+      spill(out);
+      const rest = paste as string;
+      paste = null;
+      emit(out, rest);
+      return true;
+    }
+    // The end marker may be split across chunks, so keep back enough of the
+    // tail that it can still be recognized once the rest arrives.
+    const hold = PASTE_END.length - 1;
+    if (buf.length > hold) {
+      paste = (paste as string) + buf.slice(0, buf.length - hold);
+      buf = buf.slice(buf.length - hold);
+    }
+    spill(out);
+    return false;
+  };
+
+  // Take one complete sequence off the front of `buf`. Returns false when what
+  // is there is a prefix of something longer and we should wait.
+  const step = (out: InputEvent[], forced: boolean): boolean => {
+    if (buf === '') return false;
+
+    if (buf[0] !== '\x1b') {
+      if (!forced && endsWithLoneHighSurrogate(buf) && buf.length === 1) return false;
+      const cp = String.fromCodePoint(buf.codePointAt(0) ?? 0);
+      buf = buf.slice(cp.length);
+      out.push(classify(cp));
+      return true;
+    }
+
+    // A lone ESC is either the Escape key or the first byte of a sequence that
+    // has not finished arriving. Only a flush can tell them apart.
+    if (buf.length === 1) {
+      if (!forced) return false;
+      buf = '';
+      out.push(classify('\x1b'));
+      return true;
+    }
+
+    const next = buf[1] as string;
+
+    if (next === '\x1b') {
+      buf = buf.slice(1);
+      out.push(classify('\x1b'));
+      return true;
+    }
+
+    if (next === '[') {
+      let j = 2;
+      while (j < buf.length && !isFinalByte(buf[j] as string)) j++;
+      if (j >= buf.length) {
+        // Unterminated. Wait for the rest, unless it has grown past anything a
+        // terminal would send, or a flush says to stop waiting.
+        if (!forced && buf.length <= maxPending) return false;
+        out.push({ type: 'key', key: parseKey(buf) });
+        buf = '';
+        return true;
+      }
+      const sequence = buf.slice(0, j + 1);
+      buf = buf.slice(j + 1);
+      if (sequence === PASTE_START) {
+        paste = '';
+        return true;
+      }
+      out.push(classify(sequence));
+      return true;
+    }
+
+    if (next === 'O') {
+      if (buf.length < 3) {
+        if (!forced) return false;
+        out.push({ type: 'key', key: parseKey(buf) });
+        buf = '';
+        return true;
+      }
+      const sequence = buf.slice(0, 3);
+      buf = buf.slice(3);
+      out.push(classify(sequence));
+      return true;
+    }
+
+    // Alt/Meta-prefixed key: ESC plus one whole code point.
+    if (!forced && endsWithLoneHighSurrogate(buf)) return false;
+    const cp = String.fromCodePoint(buf.codePointAt(1) ?? 0);
+    const sequence = `\x1b${cp}`;
+    buf = buf.slice(sequence.length);
+    out.push(classify(sequence));
+    return true;
+  };
+
+  const run = (forced: boolean): InputEvent[] => {
+    const out: InputEvent[] = [];
+    for (;;) {
+      if (paste !== null) {
+        if (!drainPaste(out)) {
+          if (!forced) break;
+          // A flush mid-paste: the terminal will not be sending the end
+          // marker, so hand over what there is rather than holding it.
+          const text = (paste as string) + buf;
+          buf = '';
+          paste = null;
+          emit(out, text);
+          break;
+        }
+        continue;
+      }
+      if (!step(out, forced)) break;
+    }
+    return out;
+  };
+
+  return {
+    feed(chunk: string): InputEvent[] {
+      if (typeof chunk !== 'string' || chunk === '') return [];
+      buf += chunk;
+      return run(false);
+    },
+
+    pending(): string {
+      return paste !== null ? (paste as string) + buf : buf;
+    },
+
+    flush(): InputEvent[] {
+      return run(true);
+    },
+
+    reset(): void {
+      buf = '';
+      paste = null;
+    },
+
+    get pasting(): boolean {
+      return paste !== null;
+    },
+  };
+};
+
+// ─────────────────────────────────────────────
 //  Keymap (v1.9.3)
 // ─────────────────────────────────────────────
 
@@ -427,26 +955,15 @@ export interface Keymap {
 // land in the same slot instead of silently registering three times.
 // Returns null when the binding has no single key part.
 const normalizeBinding = (binding: string): string | null => {
-  if (typeof binding !== 'string') return null;
-  const b = binding.trim().toLowerCase();
-  if (b === '') return null;
-  const parts = b === '+' ? ['+'] : b.split('+').map((s) => s.trim()).filter((s) => s !== '');
-
-  let wantCtrl = false, wantMeta = false, wantShift = false;
-  const names: string[] = [];
-  for (const p of parts) {
-    if (isCtrlToken(p)) wantCtrl = true;
-    else if (isMetaToken(p)) wantMeta = true;
-    else if (p === 'shift') wantShift = true;
-    else names.push(KEY_ALIAS[p] ?? p);
-  }
-  if (names.length !== 1) return null;
-
+  const parsed = parseBinding(binding);
+  if (parsed === null) return null;
   const mods: string[] = [];
-  if (wantCtrl) mods.push('ctrl');
-  if (wantMeta) mods.push('meta');
-  if (wantShift) mods.push('shift');
-  return [...mods, names[0]].join('+');
+  if (parsed.ctrl) mods.push('ctrl');
+  if (parsed.meta) mods.push('meta');
+  if (parsed.super) mods.push('super');
+  if (parsed.hyper) mods.push('hyper');
+  if (parsed.shift) mods.push('shift');
+  return [...mods, parsed.key].join('+');
 };
 
 /**

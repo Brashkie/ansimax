@@ -108,6 +108,10 @@ export { createCommandPalette } from './widgets/palette.js';
 export type {
   Command, CommandPalette, CommandPaletteOptions, PaletteMatch,
 } from './widgets/palette.js';
+
+// ── v1.12.1 — the tree, and the input layer the widgets sit on ─────────
+export { createTree } from './widgets/tree.js';
+export type { Tree, TreeItem, TreeOptions, TreeSelection } from './widgets/tree.js';
 export type { MouseMode } from './app.js';
 export type { NodeGestureEvent } from './component.js';
 
@@ -117,6 +121,7 @@ import { createDataTable as _dataTable } from './widgets/table.js';
 import { createTextArea as _textArea } from './widgets/textarea.js';
 import { createModal as _modal, createTabs as _tabs } from './widgets/tabs.js';
 import { createCommandPalette as _palette } from './widgets/palette.js';
+import { createTree as _tree } from './widgets/tree.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
@@ -147,4 +152,6 @@ export const tui = {
   tabs: _tabs,
   modal: _modal,
   palette: _palette,
+  // v1.12.1
+  tree: _tree,
 };

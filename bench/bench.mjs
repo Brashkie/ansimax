@@ -174,6 +174,25 @@ const paletteCommands = Array.from({ length: 400 }, (_, i) => ({
 const bigPalette = lib.createCommandPalette({ commands: paletteCommands, limit: 10 });
 const paletteQueries = vary((i) => ['cmd', 'nmb', 'does', 'thing'][i % 4]);
 
+
+// v1.12.1 — the input layer. The reader replaced `parseKeys` on the app's hot
+// path, so its cost is measured against it rather than assumed to be free.
+const typingChunks = vary((i) => 'abcdefghij'[i % 10]);
+const arrowChunks = vary((i) => ['\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D'][i % 4]);
+const benchReader = lib.createInputReader();
+const pasteChunk = `\x1b[200~${'line of pasted text\r'.repeat(50)}\x1b[201~`;
+
+// v1.12.1 — the tree. 100 branches of 1,000 leaves, so the flattening and the
+// window are measured on a structure where the difference shows.
+const treeRoots = Array.from({ length: 100 }, (_, b) => ({
+  id: `b${b}`,
+  label: `branch-${b}`,
+  children: Array.from({ length: 1000 }, (_, l) => ({ id: `b${b}/l${l}`, label: `file-${l}.ts` })),
+}));
+const bigTree = lib.createTree({ roots: treeRoots, height: 20, width: 40 });
+bigTree.expandAll();
+const closedTree = lib.createTree({ roots: treeRoots, height: 20, width: 40 });
+
 const styleQueries = vary((i) => ({
   type: `w${i % 4}`,
   classes: i % 3 === 0 ? ['muted'] : [],
@@ -413,6 +432,20 @@ const cases = [
   ['dataTable/sort-100k', () => { bigTable.sortBy('size', 'asc'); return 1; }, once, 40],
   ['palette/query-400-commands', (q) => { bigPalette.setQuery(q); return bigPalette.matches.length; },
     paletteQueries, 2_000],
+
+  // v1.12.1 — the reader holds state between chunks; these are the two shapes
+  // a terminal actually sends, a character at a time and a whole sequence.
+  ['inputReader/typing', (c) => benchReader.feed(c).length, typingChunks, 200_000],
+  ['inputReader/arrow-keys', (c) => benchReader.feed(c).length, arrowChunks, 200_000],
+  ['parseKeys/typing', (c) => lib.parseKeys(c).length, typingChunks, 200_000],
+  ['parseKeys/arrow-keys', (c) => lib.parseKeys(c).length, arrowChunks, 200_000],
+  ['inputReader/paste-50-lines', () => benchReader.feed(pasteChunk).length, once, 20_000],
+
+  // v1.12.1 — the tree. The window must cost the window: `render` over 100,100
+  // rows and over 100 are the same work.
+  ['tree/render-window-100k', () => bigTree.render().length, once, 20_000],
+  ['tree/render-window-collapsed', () => closedTree.render().length, once, 20_000],
+  ['tree/expand-100k', () => { bigTree.collapseAll(); bigTree.expandAll(); return 1; }, once, 40],
 
   // Phase 14 — the stylesheet (v1.11.0). `resolve` runs once per node per
   // redraw, so what matters is that it does not grow with the SHEET: these

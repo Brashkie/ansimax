@@ -2398,3 +2398,310 @@ attempted rather than claiming it was copied.
 
 ---
 
+
+## Reading a terminal that does not send whole sequences (v1.12.1)
+
+A terminal writes escape sequences to a pipe, and a pipe splits wherever it
+wants to. `parseKeys` tokenizes one chunk at a time, which is correct exactly
+when a chunk holds whole sequences — and nothing promises that. Hold an arrow
+key, drag the mouse quickly, or paste more than the buffer takes, and the
+split lands mid-sequence.
+
+```js
+import { createInputReader, parseKeys } from 'ansimax';
+
+// Stateless: the two halves of one arrow key become two wrong answers.
+console.log(parseKeys('\x1b[').map((k) => k.name));   // [ 'unknown' ]
+console.log(parseKeys('A').map((k) => k.name));       // [ 'A' ]  ← typed into your document
+
+// Stateful: the first half is held until the rest arrives.
+const reader = createInputReader();
+console.log(reader.feed('\x1b['));
+console.log(reader.feed('A').map((e) => e.key.name));
+```
+
+```
+[ 'unknown' ]
+[ 'A' ]
+[]
+[ 'up' ]
+```
+
+The reader also owns the two things a chunk-at-a-time decoder cannot do:
+bracketed paste and focus reporting.
+
+```js
+import { createInputReader } from 'ansimax';
+
+const reader = createInputReader();
+
+// A paste is one event, and its text is never matched against bindings —
+// which is the entire point of the protocol.
+console.log(reader.feed('\x1b[200~line one\rline two\x1b[201~'));
+
+// Focus in, focus out.
+console.log(reader.feed('\x1b[I\x1b[O').map((e) => e.focused));
+```
+
+```
+[ { type: 'paste', text: 'line one\nline two' } ]
+[ true, false ]
+```
+
+A lone trailing `ESC` is the one genuinely ambiguous input: the Escape key, or
+the first byte of a sequence still arriving. The reader holds it rather than
+guessing, and `flush()` is how time resolves it.
+
+```js
+import { createInputReader } from 'ansimax';
+
+const reader = createInputReader();
+console.log(reader.feed('\x1b'), reader.pending().length);
+console.log(reader.flush().map((e) => e.key.name));
+```
+
+```
+[] 1
+[ 'escape' ]
+```
+
+`createApp` wires that flush to a 25 ms timer, which `escapeDelay` changes and
+`escapeDelay: 0` removes. Half a CSI is never flushed on a timer, because it
+is not ambiguous — only unfinished.
+
+---
+
+## Telling Ctrl+Shift+K from Ctrl+K (v1.12.1)
+
+Before the kitty keyboard protocol, it could not be done. `Ctrl+K` and
+`Ctrl+Shift+K` send the same byte, `Ctrl+Enter` sends nothing at all, and a
+lone `ESC` is indistinguishable from the start of a sequence. Every editor
+that wants those keys has had to pick a terminal and hope.
+
+```js
+import { parseKey } from 'ansimax';
+
+// The code point is always the UNSHIFTED key, so a binding does not have to
+// know the layout: Ctrl+Shift+A is `CSI 97;6u`, never `CSI 65`.
+console.log(parseKey('\x1b[97;6u'));
+console.log(parseKey('\x1b[13;5u').name, parseKey('\x1b[13;5u').ctrl);
+console.log(parseKey('\x1b[97;1:3u').kind);
+console.log(parseKey('\x1b[57376u').name);
+```
+
+```
+{
+  name: 'a',
+  shift: true,
+  meta: false,
+  ctrl: true,
+  sequence: '\x1B[97;6u'
+}
+return true
+release
+f13
+```
+
+Ask for it on the app, which pushes the flags and pops them again on the way
+out:
+
+```js
+import { createApp } from 'ansimax';
+
+createApp({
+  root: { view: () => 'press something' },
+  // 1 disambiguate, 2 press/repeat/release, 4 alternate keys,
+  // 8 every key as an escape code, 16 the text a key produced.
+  keyboard: 3,
+  stopWithoutTTY: true,
+});
+```
+
+Two rules make this safe to turn on. `matchKey` never matches a release —
+with event reporting on, every key produces a press *and* a release, and
+matching both fires every binding twice. And it ignores Caps Lock and Num
+Lock, which are states rather than held keys:
+
+```js
+import { matchKey, parseKey } from 'ansimax';
+
+console.log(matchKey(parseKey('\x1b[97;1:3u'), 'a'));   // a release
+console.log(matchKey(parseKey('\x1b[97;1:2u'), 'a'));   // a repeat
+console.log(matchKey(parseKey('\x1b[97;65u'), 'a'));    // Caps Lock on
+console.log(matchKey(parseKey('\x1b[97;9u'), 'cmd+a')); // Super held
+```
+
+```
+false
+true
+true
+true
+```
+
+---
+
+## A tree whose cost is the window, not the tree (v1.12.1)
+
+Every other widget knows how many rows it has. A tree does not: the answer
+depends on what is expanded, and it changes every time a branch opens. So the
+structure is flattened to the rows visible under the current expansion,
+cached, and the render reads only the window out of that array.
+
+```js
+import { createTree } from 'ansimax';
+
+const files = createTree({
+  roots: [
+    {
+      id: 'src',
+      label: 'src',
+      children: [
+        { id: 'src/index.ts', label: 'index.ts' },
+        {
+          id: 'src/tui',
+          label: 'tui',
+          children: [{ id: 'src/tui/app.ts', label: 'app.ts' }],
+        },
+        { id: 'src/utils', label: 'utils', children: [{ id: 'src/utils/h.ts', label: 'h.ts' }] },
+      ],
+    },
+    { id: 'docs', label: 'docs', children: [{ id: 'docs/readme', label: 'README.md' }] },
+  ],
+  expanded: ['src', 'src/tui'],
+  height: 10,
+  width: 26,
+});
+
+console.log(files.render().map((row) => row.trimEnd()).join('\n'));
+```
+
+```
+▾ src
+├─ index.ts
+├─ ▾ tui
+│  └─ app.ts
+└─ ▸ utils
+▸ docs
+```
+
+The guide bars have to know, for every ancestor of a row, whether that
+ancestor has a later sibling — otherwise a branch's vertical bar stops early
+or runs past its end. Each row stores its parent's index and the prefix is
+walked at draw time, which is O(depth) for the rows on screen and nothing for
+the rest.
+
+Right opens a branch and then descends into it; Left closes it and then climbs
+to the parent. One axis, four operations.
+
+```js
+import { createTree } from 'ansimax';
+
+const tree = createTree({
+  roots: [{ id: 'a', label: 'a', children: [{ id: 'a/b', label: 'b' }] }],
+  height: 5,
+  width: 20,
+});
+const key = (name) => ({ name, ctrl: false, meta: false, shift: false, sequence: '' });
+
+console.log(tree.rows, tree.value.id);
+tree.handleKey(key('right'));             // opens
+console.log(tree.rows, tree.value.id);
+tree.handleKey(key('right'));             // descends
+console.log(tree.value.id);
+tree.handleKey(key('left'));              // climbs
+console.log(tree.value.id);
+```
+
+```
+1 a
+2 a
+a/b
+a
+```
+
+`reveal(id)` opens every branch on the way to a node, which is what a "jump to
+this file" command needs:
+
+```js
+import { createTree } from 'ansimax';
+
+const tree = createTree({
+  roots: [{
+    id: 'a', label: 'a',
+    children: [{ id: 'a/b', label: 'b', children: [{ id: 'a/b/c', label: 'c' }] }],
+  }],
+  height: 6,
+  width: 20,
+});
+
+console.log(tree.reveal('a/b/c'), tree.value.id, tree.expandedIds().sort());
+```
+
+```
+true a/b/c [ 'a', 'a/b' ]
+```
+
+---
+
+## A dialog that Tab cannot escape (v1.12.1)
+
+`createModal` declares `trapsFocus` and deliberately does nothing with it: the
+focus ring belongs to the application, and a widget reaching into it is how
+two widgets end up fighting over it. Put that declaration on a node and the
+application honours it.
+
+```js
+import { createApp, signal } from 'ansimax';
+
+const open = signal(false);
+const field = (id) => ({ id, focusable: true, view: () => id });
+
+const app = createApp({
+  root: {
+    children: [
+      field('name'),
+      field('email'),
+      {
+        id: 'dialog',
+        get trapsFocus() { return open.get(); },
+        get children() { return open.get() ? [field('ok'), field('cancel')] : []; },
+      },
+    ],
+  },
+  width: 20,
+  height: 6,
+  stopWithoutTTY: false,
+  // The frame is not the point here, so it goes nowhere: paste this as it is
+  // and the only thing on your terminal is the five lines below.
+  output: { write() {} },
+});
+
+console.log(app.focused());
+app.focusNext();
+console.log(app.focused());
+
+open.set(true);
+app.redraw();
+console.log(app.focused());      // focus moved into the dialog
+app.focusNext();
+app.focusNext();
+console.log(app.focused());      // and Tab cannot leave it
+
+open.set(false);
+app.redraw();
+console.log(app.focused());      // closing puts it back where it was
+app.stop();
+```
+
+```
+name
+email
+ok
+ok
+email
+```
+
+The innermost trap wins, so a confirmation inside a dialog keeps focus to
+itself and returns it to the dialog rather than all the way out. A trap with
+nothing focusable inside is ignored: Tab doing nothing at all is the worse
+failure.

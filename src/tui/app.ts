@@ -24,9 +24,9 @@
  */
 
 import { renderFrame } from '../buffer/index.js';
-import { matchKey, parseKeys, parseMouse } from '../input/index.js';
+import { createInputReader, matchKey } from '../input/index.js';
 import { cursor } from '../utils/ansi.js';
-import type { KeyEvent } from '../input/index.js';
+import type { InputEvent, KeyEvent, MouseEvent } from '../input/index.js';
 import { effect, flushEffects } from './signal.js';
 import { layoutTree, nodeAt, walkSpecs } from './component.js';
 import { createGestureTracker, type Gesture, type GestureOptions } from './gestures.js';
@@ -170,6 +170,90 @@ export interface AppOptions {
    * @since 1.10.4
    */
   scroll?: boolean;
+  /**
+   * Ask the terminal to wrap pasted text in markers, and deliver a paste as
+   * one event instead of as the keys it looks like. Default `true`.
+   *
+   * Without this a 50-line paste arrives as 50 Enter presses and an app runs
+   * them as 50 commands — the reason the protocol exists. The text reaches
+   * `onPaste` on the focused node, then {@link AppOptions.onPaste}, and is
+   * never matched against bindings, so a pasted `\x03` stays text.
+   *
+   * @since 1.12.1
+   */
+  paste?: boolean;
+  /**
+   * Called with pasted text that no node handled.
+   *
+   * The focused node's `onPaste` is offered the text first and bubbles to the
+   * root; this is the fallback, not a filter, because the common case is a
+   * focused text field and an app-level handler that ran first would swallow
+   * every paste before it got there.
+   *
+   * @since 1.12.1
+   */
+  // biome-ignore lint/suspicious/noConfusingVoidType: `undefined` rejects `() => { work(); }`
+  onPaste?: (text: string) => boolean | void;
+  /**
+   * Ask the terminal to report when its window gains or loses focus, and call
+   * this when it does. Default off — enabling it costs nothing, but an app
+   * that does not ask for it should not have `\x1b[I` land in its key stream.
+   *
+   * This is what lets an app stop animating what nobody is looking at.
+   *
+   * @since 1.12.1
+   */
+  onFocusChange?: (focused: boolean) => void;
+  /**
+   * How long to wait, in milliseconds, before deciding that a lone `ESC` was
+   * the Escape key and not the start of a sequence still arriving. Default 25.
+   *
+   * A terminal usually writes a whole sequence at once, but it does not
+   * promise to: hold an arrow key and the stream can split after the `ESC`.
+   * Guessing immediately turns that into Escape followed by a literal `[A`.
+   * Set it to `0` to decide immediately and accept that — which is what a test
+   * driving the app chunk by chunk wants, since it needs no timer to fire.
+   *
+   * @since 1.12.1
+   */
+  escapeDelay?: number;
+  /**
+   * Wrap each frame in the synchronized-output markers (`?2026`), so a
+   * terminal that supports them shows the frame whole instead of mid-redraw.
+   * Default `true`.
+   *
+   * Terminals that do not support it ignore the markers, which is why this is
+   * on: the cost is four bytes a frame and the alternative is tearing on a
+   * full repaint.
+   *
+   * @since 1.12.1
+   */
+  synchronized?: boolean;
+  /**
+   * Ask the terminal for the kitty keyboard protocol. Default `false`.
+   *
+   * Every terminal before it had the same hole: `Ctrl+Shift+K` and `Ctrl+K`
+   * send identical bytes, `Ctrl+Enter` sends nothing at all, and a lone `ESC`
+   * is indistinguishable from the start of a sequence. With this on, a key
+   * arrives as `CSI code ; modifiers : event u` and every one of those is
+   * answerable — which also makes {@link AppOptions.escapeDelay} pointless,
+   * since Escape arrives as `CSI 27u`.
+   *
+   * `true` asks for flag 1, *disambiguate escape codes*, which is the one
+   * worth having and the one that changes nothing else. Pass a number for
+   * the full flag set: `1` disambiguate, `2` report press/repeat/release,
+   * `4` alternate keys, `8` report every key as an escape code, `16` report
+   * the text a key produced. `3` is the usual choice for an editor that
+   * wants key releases.
+   *
+   * Off by default because it changes what a terminal sends: with it on,
+   * `Ctrl+I` stops arriving as Tab and `Ctrl+M` stops arriving as Enter,
+   * which is correct and is still a change. A terminal that does not know
+   * the protocol ignores the request, so asking costs nothing.
+   *
+   * @since 1.12.1
+   */
+  keyboard?: boolean | number;
 }
 
 /** A running application. */
@@ -264,6 +348,18 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   const trackingMode = mouseMode === 'motion' ? '1003' : mouseMode === 'drag' ? '1002' : '1000';
   const gestures = createGestureTracker(opts.gestures ?? {});
   const clock = typeof opts.now === 'function' ? opts.now : Date.now;
+  const wantsPaste = opts.paste !== false;
+  const wantsFocusReports = typeof opts.onFocusChange === 'function';
+  const synchronized = opts.synchronized !== false;
+  const escapeDelay = Number.isFinite(opts.escapeDelay)
+    ? Math.max(0, opts.escapeDelay as number)
+    : 25;
+  const reader = createInputReader();
+  // The flags are pushed onto the terminal's own stack and popped on the way
+  // out, so an app that embeds another does not clobber its settings.
+  const keyboardFlags = opts.keyboard === true ? 1
+    : opts.keyboard === false || opts.keyboard === undefined ? 0
+    : Math.max(0, Math.floor(opts.keyboard as number));
   const interactive = input.isTTY === true;
   // With no terminal the app renders once and finishes, so the escapes that
   // hide the cursor, enable mouse reporting and erase the frame have nothing
@@ -278,6 +374,14 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   let stopRender: Dispose | null = null;
   let listener: ((...args: unknown[]) => void) | null = null;
   let resizeListener: (() => void) | null = null;
+  let escapeTimer: ReturnType<typeof setTimeout> | null = null;
+  // The focus ring as it was last frame, by id. When the focused node leaves
+  // the tree, this is the only record of where it stood.
+  let focusOrder: string[] = [];
+  // The trap holding the ring right now, and what held focus when each one
+  // opened, so closing one puts focus back rather than leaving it inside.
+  let trapNow: NodeSpec | null = null;
+  const trapStack: { spec: NodeSpec; focus: string | null }[] = [];
   const mountTeardowns: Dispose[] = [];
   // Assigned by the executor below, which `new Promise` runs synchronously —
   // so this is assigned before anything can reach it, and a placeholder
@@ -303,34 +407,53 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
    * also where the frame's dependencies are collected.
    */
   const draw = (): void => {
+    // Kept before the layout replaces it: a node that has just left the tree
+    // is not in the new one, and it is the node whose `onBlur` is owed.
+    const before = laidOut;
     const result = layoutTree(opts.root, { width, height }, focusedId);
     laidOut = result.nodes;
-    focusableNodes = result.focusable;
+    const narrowed = withinTrap(result.nodes, result.focusable);
+    focusableNodes = narrowed.ring;
+    const restore = trackTrap(narrowed.trap);
 
-    // Focus has to land somewhere before the first key arrives, and the tree
-    // is the only thing that knows what is focusable.
-    if (focusedId === null && focusableNodes.length > 0) {
-      const first = focusableNodes[0] as LaidOutNode;
-      if (typeof first.spec.id === 'string') {
-        focusedId = first.spec.id;
-        // Re-lay out, so the node that just took focus draws as focused.
-        const refocused = layoutTree(opts.root, { width, height }, focusedId);
-        laidOut = refocused.nodes;
-        focusableNodes = refocused.focusable;
-        result.lines = refocused.lines;
-      }
+    // Focus has to land somewhere, and the tree is the only thing that knows
+    // where. Three cases need it moved: nothing is focused yet; the focused
+    // node has left the tree; or a trap opened and focus is outside it.
+    const next = resolveFocus(restore);
+    if (next !== focusedId) {
+      const leaving = before.find((n) => n.spec.id === focusedId) ?? nodeById(focusedId);
+      const arriving = focusableNodes.find((n) => n.spec.id === next) ?? null;
+      focusedId = next;
+      if (leaving && typeof leaving.spec.onBlur === 'function') leaving.spec.onBlur();
+      if (arriving && typeof arriving.spec.onFocus === 'function') arriving.spec.onFocus();
+      // Re-lay out, so the node that just took focus draws as focused.
+      const refocused = layoutTree(opts.root, { width, height }, focusedId);
+      laidOut = refocused.nodes;
+      focusableNodes = withinTrap(refocused.nodes, refocused.focusable).ring;
+      result.lines = refocused.lines;
     }
+
+    focusOrder = focusableNodes
+      .map((n) => n.spec.id)
+      .filter((id): id is string => typeof id === 'string');
 
     // In snapshot mode the frame is text in a file, not an update to a
     // screen: `renderFrame` would emit cursor moves to place each row, which
     // mean nothing to a stream and everything to whoever reads it back.
-    emit(snapshot
-      ? result.lines.join('\n')
-      : renderFrame(previous, result.lines, { scroll: opts.scroll === true }));
+    if (snapshot) {
+      emit(result.lines.join('\n'));
+    } else {
+      const body = renderFrame(previous, result.lines, { scroll: opts.scroll === true });
+      // A frame that changed nothing emits nothing, and wrapping nothing in
+      // the synchronized markers is two escapes asking the terminal to hold
+      // still while we do not draw.
+      emit(synchronized && body !== '' ? `\x1b[?2026h${body}\x1b[?2026l` : body);
+    }
     previous = result.lines;
   };
 
   const teardown = (): void => {
+    clearEscapeTimer();
     if (stopRender) {
       stopRender();
       stopRender = null;
@@ -364,6 +487,14 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       return;
     }
     if (wantsMouse) emit(`\x1b[?${trackingMode}l\x1b[?1006l`);
+    // Leaving bracketed paste on would have the next program's shell receive
+    // markers it does not understand, which is how a terminal ends up typing
+    // `[200~` at a prompt.
+    if (wantsPaste) emit('\x1b[?2004l');
+    if (wantsFocusReports) emit('\x1b[?1004l');
+    // Pop rather than clear: the flags came off a stack that may not have
+    // been empty, and whatever pushed before us expects its own back.
+    if (keyboardFlags > 0) emit('\x1b[<u');
     try {
       input.setRawMode?.(false);
     } catch {
@@ -441,9 +572,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     }));
   };
 
-  const routeMouse = (sequence: string): boolean => {
-    const event = parseMouse(sequence);
-    if (event === null) return false;
+  const routeMouse = (event: MouseEvent): boolean => {
     // Mouse reports are 1-based, and everything here is 0-based.
     const x = event.x - 1;
     const y = event.y - 1;
@@ -463,59 +592,194 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     return handled;
   };
 
+  const nodeById = (id: string | null): LaidOutNode | null =>
+    id === null ? null : (laidOut.find((n) => n.spec.id === id) ?? null);
+
+  /**
+   * Follow traps opening and closing, and say where focus is owed back.
+   *
+   * Opening a dialog moves focus into it; closing one should put focus back
+   * where it was, not leave it on the dialog's last button. So each trap that
+   * opens records what held focus at that moment, and the stack unwinds in
+   * order — which is what makes a dialog inside a dialog return through both.
+   */
+  const trackTrap = (trap: NodeSpec | null): string | null => {
+    if (trap === trapNow) return null;
+    const previously = trapNow;
+    trapNow = trap;
+
+    if (trap !== null) {
+      const already = trapStack.findIndex((entry) => entry.spec === trap);
+      if (already >= 0) {
+        // Back to a trap further out: what is owed is the focus saved by the
+        // trap just *inside* this one — the one that has closed — not this
+        // one's own, which is owed only when this one closes too.
+        const owed = trapStack[already + 1]?.focus ?? null;
+        trapStack.length = already + 1;
+        return owed;
+      }
+      trapStack.push({ spec: trap, focus: focusedId });
+      return null;
+    }
+
+    // Every trap released. The outermost one holds the focus that existed
+    // before any of this opened.
+    //
+    // Both halves of the guard are unreachable and kept as a shape rather
+    // than a check: `trap` differing from `trapNow` while `trap` is null
+    // means `trapNow` was not, and a trap being tracked at all means
+    // something was pushed for it.
+    /* istanbul ignore next -- @preserve: unreachable, see above */
+    if (previously === null || trapStack.length === 0) return null;
+    const outermost = trapStack[0] as { spec: NodeSpec; focus: string | null };
+    trapStack.length = 0;
+    return outermost.focus;
+  };
+
+  /**
+   * Where focus belongs this frame.
+   *
+   * Returns the current holder when it is still in the ring. Otherwise it
+   * resumes from where that node *stood*, walking forward through the previous
+   * order and then backward — closing a row should leave focus on its
+   * neighbour, not back at the first field — and falls back to the first node
+   * in the ring when nothing survives.
+   */
+  const resolveFocus = (restore: string | null): string | null => {
+    if (focusableNodes.length === 0) return null;
+    const ids = focusableNodes.map((n) => n.spec.id);
+    // A trap has just released: focus goes back where it was before the trap
+    // took it, which is what closing a dialog is expected to do.
+    if (restore !== null && ids.includes(restore)) return restore;
+    if (focusedId !== null && ids.includes(focusedId)) return focusedId;
+
+    const was = focusedId === null ? -1 : focusOrder.indexOf(focusedId);
+    if (was >= 0) {
+      for (let i = was + 1; i < focusOrder.length; i++) {
+        if (ids.includes(focusOrder[i])) return focusOrder[i] as string;
+      }
+      for (let i = was - 1; i >= 0; i--) {
+        if (ids.includes(focusOrder[i])) return focusOrder[i] as string;
+      }
+    }
+    const first = focusableNodes[0] as LaidOutNode;
+    return typeof first.spec.id === 'string' ? first.spec.id : null;
+  };
+
+  // Fire onBlur on the node losing focus and onFocus on the one taking it. A
+  // text field needs the second to show a cursor and the first to commit.
+  const setFocus = (id: string | null): void => {
+    if (id === focusedId) return;
+    const leaving = nodeById(focusedId);
+    focusedId = id;
+    const arriving = nodeById(id);
+    if (leaving && typeof leaving.spec.onBlur === 'function') leaving.spec.onBlur();
+    if (arriving && typeof arriving.spec.onFocus === 'function') arriving.spec.onFocus();
+    redraw();
+  };
+
   const focusAt = (index: number): void => {
     if (focusableNodes.length === 0) return;
     const count = focusableNodes.length;
     const wrapped = ((index % count) + count) % count;
     const target = focusableNodes[wrapped] as LaidOutNode;
     const id = target.spec.id;
-    if (typeof id !== 'string' || id === focusedId) return;
-    focusedId = id;
-    redraw();
+    if (typeof id !== 'string') return;
+    setFocus(id);
   };
 
   const currentFocusIndex = (): number =>
     focusableNodes.findIndex((n) => n.spec.id === focusedId);
 
-  const handleChunk = (chunk: string): void => {
-    if (settled) return;
-    for (const sequence of splitForMouse(chunk)) {
-      if (settled) return;
-      if (wantsMouse && isMouseReport(sequence)) {
-        routeMouse(sequence);
-        continue;
-      }
-      for (const event of parseKeys(sequence)) {
-        if (settled) return;
-        if (exitOnCtrlC && event.ctrl && event.name === 'c') {
-          settle(undefined);
-          return;
-        }
-        // The application's own bindings come first: a quit key has to work
-        // even when a widget would otherwise swallow it.
-        let handled = false;
-        const appKeys = opts.keys;
-        if (appKeys) {
-          for (const binding of Object.keys(appKeys)) {
-            if (!matchKey(event, binding)) continue;
-            const handler = appKeys[binding];
-            if (typeof handler !== 'function') continue;
-            if (handler(event) === true) {
-              handled = true;
-              break;
-            }
-            handled = true; // an app binding that matched consumed the key
-            break;
-          }
-        }
-        if (handled) continue;
-        if (routeKey(event)) continue;
-        if (tabFocus && event.name === 'tab') {
-          if (event.shift) focusPrevious();
-          else focusNext();
-        }
+  const routePaste = (text: string): void => {
+    const handled = bubble(
+      nodeById(focusedId),
+      (node) => node.spec.onPaste as ((event: never) => EventResult) | undefined,
+      () => text,
+    );
+    if (handled) return;
+    const fallback = opts.onPaste;
+    if (typeof fallback === 'function') fallback(text);
+  };
+
+  const handleKey = (event: KeyEvent): void => {
+    if (exitOnCtrlC && event.ctrl && event.name === 'c') {
+      settle(undefined);
+      return;
+    }
+    // The application's own bindings come first: a quit key has to work
+    // even when a widget would otherwise swallow it.
+    const appKeys = opts.keys;
+    if (appKeys) {
+      for (const binding of Object.keys(appKeys)) {
+        if (!matchKey(event, binding)) continue;
+        const handler = appKeys[binding];
+        if (typeof handler !== 'function') continue;
+        handler(event); // an app binding that matched consumed the key
+        return;
       }
     }
+    if (routeKey(event)) return;
+    if (tabFocus && event.name === 'tab') {
+      if (event.shift) focusPrevious();
+      else focusNext();
+    }
+  };
+
+  const drain = (events: InputEvent[]): void => {
+    for (const event of events) {
+      if (settled) return;
+      if (event.type === 'mouse') {
+        if (wantsMouse) routeMouse(event.mouse);
+      } else if (event.type === 'paste') {
+        routePaste(event.text);
+      } else if (event.type === 'focus') {
+        opts.onFocusChange?.(event.focused);
+      } else {
+        handleKey(event.key);
+      }
+    }
+  };
+
+  // A lone trailing ESC is held by the reader because it may be the first byte
+  // of a sequence still arriving. Only time can tell the two apart.
+  const clearEscapeTimer = (): void => {
+    if (escapeTimer !== null) {
+      clearTimeout(escapeTimer);
+      escapeTimer = null;
+    }
+  };
+
+  const scheduleFlush = (): void => {
+    clearEscapeTimer();
+    // Only a lone ESC is ambiguous. Anything longer that is still held — half
+    // a CSI, half a mouse report — is not waiting on time but on bytes, and
+    // flushing it would decode it as `unknown` and then take the rest of the
+    // sequence for typing: `\x1b[` + `A` would become Escape and a capital A.
+    // The reader gives up on its own if one never finishes (`maxPending`).
+    if (reader.pending() !== '\x1b') return;
+    if (escapeDelay === 0) {
+      drain(reader.flush());
+      flushEffects();
+      return;
+    }
+    // No `settled` check in here: `teardown` clears the timer before anything
+    // else, so a stopped app has no callback left to run.
+    const timer = setTimeout(() => {
+      escapeTimer = null;
+      drain(reader.flush());
+      flushEffects();
+    }, escapeDelay);
+    // A key that was never finished must not be a reason for the process to
+    // stay alive.
+    (timer as unknown as { unref?: () => void }).unref?.();
+    escapeTimer = timer;
+  };
+
+  const handleChunk = (chunk: string): void => {
+    if (settled) return;
+    drain(reader.feed(chunk));
+    if (!settled) scheduleFlush();
     flushEffects();
   };
 
@@ -544,6 +808,9 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   if (!snapshot) {
     emit(cursor.hide());
     if (wantsMouse) emit(`\x1b[?${trackingMode}h\x1b[?1006h`);
+    if (wantsPaste) emit('\x1b[?2004h');
+    if (wantsFocusReports) emit('\x1b[?1004h');
+    if (keyboardFlags > 0) emit(`\x1b[>${keyboardFlags}u`);
   }
 
   // One effect around the whole layout pass: the frame's dependencies are
@@ -634,35 +901,38 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   };
 };
 
-/** `\x1b[<` starts an SGR mouse report; `M` or `m` ends it. */
-const isMouseReport = (sequence: string): boolean =>
-  sequence.startsWith('\x1b[<') && /[Mm]$/.test(sequence);
+const isDescendant = (node: LaidOutNode, ancestor: LaidOutNode): boolean => {
+  let at: LaidOutNode | null = node;
+  while (at !== null) {
+    if (at === ancestor) return true;
+    at = at.parent;
+  }
+  return false;
+};
 
 /**
- * Split a chunk so mouse reports come out whole.
+ * Narrow the focus ring to an open trap.
  *
- * `splitSequences` already keeps a CSI sequence intact, and an SGR mouse
- * report is one. Routing wants them separated from key sequences, so this
- * reuses that tokenizer and lets the caller tell the two apart.
+ * A modal that declares `trapsFocus` is saying Tab must not reach the form
+ * behind it. The innermost trap wins, so a confirmation inside a dialog keeps
+ * focus to itself; on a tie the later one does, which is the one drawn on top.
+ *
+ * A trap with nothing focusable inside is ignored rather than honoured: Tab
+ * doing nothing at all is a worse failure than focus escaping, and the trap is
+ * reported as absent so focus is not saved and restored around nothing.
  */
-const splitForMouse = (chunk: string): string[] => {
-  if (!chunk.includes('\x1b[<')) return [chunk];
-  const out: string[] = [];
-  let at = 0;
-  while (at < chunk.length) {
-    const start = chunk.indexOf('\x1b[<', at);
-    if (start < 0) {
-      out.push(chunk.slice(at));
-      break;
-    }
-    if (start > at) out.push(chunk.slice(at, start));
-    const match = /^\x1b\[<[0-9;]*[Mm]/.exec(chunk.slice(start));
-    if (match === null) {
-      out.push(chunk.slice(start));
-      break;
-    }
-    out.push(match[0]);
-    at = start + match[0].length;
+const withinTrap = (
+  nodes: LaidOutNode[],
+  focusable: LaidOutNode[],
+): { ring: LaidOutNode[]; trap: NodeSpec | null } => {
+  let trap: LaidOutNode | null = null;
+  for (const node of nodes) {
+    if (node.spec.trapsFocus !== true) continue;
+    if (trap === null || node.depth >= trap.depth) trap = node;
   }
-  return out.filter((part) => part !== '');
+  if (trap === null) return { ring: focusable, trap: null };
+  const inside = focusable.filter((n) => isDescendant(n, trap as LaidOutNode));
+  return inside.length > 0
+    ? { ring: inside, trap: trap.spec }
+    : { ring: focusable, trap: null };
 };

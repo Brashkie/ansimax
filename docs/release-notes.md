@@ -8,6 +8,180 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.12.1 — The input layer: three bugs, and the protocol that ends them
+
+A patch release that began as "add the kitty keyboard protocol" and turned up
+three defects in 1.12.0 on the way. Each was found by *running* the thing
+rather than reading it, and each had been shipped.
+
+`npm run verify:algos` compares this build against the published **1.12.0**
+over **1,696,960** inputs and reports zero differing — including every key
+the old build recognized, and every one of 18 bindings against each of them.
+It also reports the fix as a number: **1,127 inputs that 1.12.0 called
+`unknown` now parse.**
+
+#### Fixed — a 50-line paste ran as 50 commands
+
+`splitSequences` is stateless, and a terminal does not promise that one
+`data` event holds whole sequences. Nothing asked for bracketed paste, so
+pasted text arrived as the keys it looks like:
+
+```
+paste 3 lines, before   unknown, l,i,n,e,a,1, return, ..., unknown   (3x Enter)
+paste 3 lines, after    one paste event, text 'linea1\nlinea2\nlinea3'
+```
+
+In a list that activated three rows. In an editor it ran three commands.
+
+#### Fixed — a held arrow key typed a capital A into your document
+
+The same statelessness, and the worse of the two. Split a sequence across
+chunks — a held arrow, a fast drag, a full pipe buffer — and the old decoder
+reported `unknown` for the `\x1b[` half and then **the letter `A`** for the
+rest:
+
+```
+chunk '\x1b['  ->  unknown        chunk 'A'  ->  the letter A
+```
+
+#### Fixed — no emoji could be typed at all
+
+`parseKey` tested `sequence.length === 1`, and an astral code point is two
+UTF-16 units. Every emoji, every rarer CJK ideograph and every musical
+symbol parsed as `unknown`, so a text field silently dropped it. Verified
+against 1.12.0: `parseKey('😀').name` was `'unknown'`, and is now `'😀'`.
+
+#### `createInputReader` — the piece all three needed
+
+One decoder that holds state between chunks. It completes a split sequence
+when the rest arrives, delivers a paste as a single `paste` event whose text
+is never matched against bindings — so a pasted `\x03` stays text — and
+decodes the focus reports `\x1b[I` and `\x1b[O`.
+
+A lone trailing `ESC` is genuinely ambiguous: the Escape key, or the first
+byte of something still arriving. It is held rather than guessed at, and
+`flush()` resolves it; `createApp` wires that to a 25 ms timer you can change
+with `escapeDelay`. Half a CSI is *not* ambiguous — merely unfinished — so it
+is never flushed on a timer, which was a bug in this release's own first
+draft: `escapeDelay: 0` reintroduced the stray capital A.
+
+Statefulness came out free. The reader was 19% slower per arrow key than the
+stateless path until the cause showed up in a profile — `classify` was
+running the SGR mouse regex on every keystroke — and a two-byte prefix check
+removed it:
+
+```
+                        parseKeys   createInputReader
+typing                  0.125 µs    0.121 µs
+arrow keys              0.154 µs    0.147 µs
+paste, 50 lines                 —   2.24 µs
+```
+
+Parity, within noise, and correct across a chunk boundary.
+
+#### Added — the kitty keyboard protocol
+
+The hole every terminal had before it: `Ctrl+Shift+K` and `Ctrl+K` send
+identical bytes, `Ctrl+Enter` sends nothing, and `ESC` cannot be told from
+the start of a sequence. `createApp({ keyboard: true })` asks for it and
+pops the flags off the terminal's own stack on the way out.
+
+`parseKey` reads the full form — `CSI code:alternates ; modifiers:event ;
+text u` — and `KeyEvent` gains `super`, `hyper`, `capsLock`, `numLock`,
+`kind` (`'press' | 'repeat' | 'release'`) and `text`, all optional, so no
+existing type breaks. The functional key numbers come from the
+specification, not from memory: F13 starts at **57376** rather than
+continuing the previous block, which is exactly what a reasonable guess gets
+wrong.
+
+Two consequences worth knowing. `matchKey` never matches a release — with
+event reporting on, every key produces both, and matching each would fire
+every binding twice. And it *ignores* Caps Lock and Num Lock, which are
+states rather than held keys: a binding must not stop working because Caps
+Lock is on.
+
+Off by default, because it changes what the terminal sends: with it on,
+`Ctrl+I` stops arriving as Tab and `Ctrl+M` stops arriving as Enter. Correct,
+and still a change.
+
+#### Fixed — `trapsFocus` was a declaration nobody read
+
+`createModal` has declared `trapsFocus` since 1.12.0 on the stated grounds
+that the focus ring belongs to the application. The application never looked
+at it: `grep trapsFocus src/tui/app.ts` returned nothing, so Tab inside an
+open dialog walked straight into the form behind it.
+
+The app now honours it, innermost trap first, and ignores a trap with nothing
+focusable inside — Tab doing nothing at all is the worse failure. Closing a
+trap **puts focus back where it was**, through nested dialogs in order, which
+is what every toolkit does and what 1.12.0 did not.
+
+#### Fixed — focus pointed at nodes that had left the tree
+
+`app.focused()` kept naming a node after it was gone, and the next Tab
+started over from the top. Focus now moves to the nearest survivor, forward
+through the previous ring and then backward, so closing a row leaves focus
+on its neighbour. `NodeSpec` gains `onFocus` and `onBlur`, which the render
+pass cannot replace: `focused` in `ViewContext` says what is true now, not
+that it just changed.
+
+#### Added — `createTree`
+
+The widget the gallery was most obviously missing, and the only one in the
+set that needs an algorithm rather than a layout: how many rows a tree has
+depends on what is expanded.
+
+The structure is flattened to the rows visible under the current expansion,
+cached until something invalidates it, and the render reads only the window
+out of that array.
+
+```
+100 branches x 1,000 leaves       collapsed    expanded
+rows                                     100     100,100
+render a 20-row window              12.6 µs     16.5 µs
+render height 5 / height 200          2.5 µs      100 µs
+```
+
+The window, not the tree. Guide lines (`├─ └─ │`) are walked from each row's
+parent at draw time — O(depth) for the rows on screen, 26.6 µs for 20 rows at
+depth 60 — rather than cached per row, which would be a string per row and
+180 bytes times every row at that depth to save microseconds on the twenty
+being looked at.
+
+Keys are one navigation axis: Right opens then descends, Left closes then
+climbs. Space toggles, Enter activates, a click on the twisty toggles and a
+double click activates. `reveal(id)` opens every branch on the way to a node.
+Lazy branches declare `expandable` and are asked for their children once.
+
+#### Added — synchronized output and focus reporting
+
+Each frame is wrapped in `?2026` so a terminal that supports it shows the
+frame whole instead of mid-redraw; one that does not ignores the markers.
+A frame that changed nothing emits nothing, markers included.
+`onFocusChange` asks for `?1004` and tells an app when its window lost focus,
+so it can stop animating what nobody is looking at.
+
+#### Cleaned up
+
+`splitForMouse` and `isMouseReport` are gone from `app.ts` — the reader
+classifies a mouse report itself, so the app no longer re-tokenizes the chunk
+to find them. `matchKey` and the keymap's canonical form now share one
+binding parser instead of two copies that drifted the moment one learned a
+new modifier. `createTree` grew the same three-line "put the selection back"
+block in three methods and it is one `restructure()` now.
+
+#### Verification
+
+```
+tsc, biome                 clean, 172 files
+jest                       5,133 tests / 64 suites
+coverage                   100% statements, functions, lines
+verify:docs                example blocks, links, claims
+verify:algos               1,696,960 comparisons vs 1.12.0, 0 differing
+```
+
+---
+
 ### v1.12.0 — Phase 15 closed: interaction, widgets, and a 64x frame
 
 The release that makes ansimax something you build an app *in* rather than

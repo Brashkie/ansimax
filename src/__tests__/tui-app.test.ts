@@ -1,4 +1,4 @@
-import { createApp, signal, computed, viewport } from '../tui/index.js';
+import { createApp, signal, computed, viewport, flushEffects, createModal } from '../tui/index.js';
 import { stripAnsi } from '../utils/helpers.js';
 import type { AppInput, AppOutput, NodeSpec } from '../tui/index.js';
 
@@ -696,7 +696,9 @@ describe('createApp — stopping (v1.10.2)', () => {
     expect(app.frame()).toEqual([]);
     h.clear();
     app.stop();
-    expect(h.written()).toBe('\x1b[?25h');
+    // Bracketed paste is on by default, so leaving it enabled for whatever
+    // runs next is the one other thing stopping has to undo.
+    expect(h.written()).toBe('\x1b[?2004l\x1b[?25h');
   });
 
   it('survives a stdin that refuses to restore cooked mode', () => {
@@ -1228,11 +1230,13 @@ describe('createApp — edges (v1.10.2)', () => {
     h.type('x');
     expect(hits).toEqual(['a:x']);
 
-    // a real app that rebuilds its own tree can leave focus pointing at a node
-    // that is no longer there; the next key must be dropped, not thrown on
+    // A real app rebuilds its own tree, and v1.12.0 left focus pointing at a
+    // node that was no longer there: `focused()` kept naming it and the next
+    // Tab started over from the top. Focus now moves to a surviving node, and
+    // to nothing at all when — as here — there is none.
     children.length = 0;
     app.redraw();
-    expect(app.focused()).toBe('a');
+    expect(app.focused()).toBeNull();
     expect(() => h.type('x')).not.toThrow();
     expect(hits).toEqual(['a:x']);
     app.stop();
@@ -1522,5 +1526,661 @@ describe('createApp — scrolling (v1.10.4)', () => {
     expect(text(scrolled.written())).toContain('14 —');
     a.stop(); b.stop();
     await Promise.all([a.done, b.done]);
+  });
+});
+
+// ── v1.12.1 — the input layer, and focus that survives the tree changing ──
+
+describe('createApp — bracketed paste (v1.12.1)', () => {
+  it('asks for the mode, and gives it back on the way out', () => {
+    const h = harness();
+    const app = createApp({ input: h.input, output: h.output, root: { view: () => 'x' } });
+    expect(h.written()).toContain('\x1b[?2004h');
+    h.clear();
+    app.stop();
+    // Left enabled, the next program's shell receives markers it does not
+    // understand and types `[200~` at a prompt.
+    expect(h.written()).toContain('\x1b[?2004l');
+  });
+
+  it('does not ask when it was told not to', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input, output: h.output, root: { view: () => 'x' }, paste: false,
+    });
+    expect(h.written()).not.toContain('\x1b[?2004h');
+    app.stop();
+  });
+
+  it('delivers a paste to the focused node, whole', () => {
+    const h = harness();
+    const got: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: { id: 'f', focusable: true, view: () => 'f', onPaste: (t) => { got.push(t); return true; } },
+    });
+    h.type('\x1b[200~one\rtwo\x1b[201~');
+    expect(got).toEqual(['one\ntwo']);
+    app.stop();
+  });
+
+  it('does not run a pasted newline as Enter', () => {
+    // The bug the protocol exists for: three lines pasted into a list used to
+    // be three Enter presses, so three rows were activated.
+    const h = harness();
+    let enters = 0;
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { return: () => { enters += 1; return true; } },
+      },
+    });
+    h.type('\x1b[200~a\rb\rc\x1b[201~');
+    expect(enters).toBe(0);
+    app.stop();
+  });
+
+  it('does not quit on a pasted Ctrl+C', () => {
+    const h = harness();
+    let alive = true;
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: { id: 'f', focusable: true, view: () => 'f', onPaste: () => true },
+    });
+    void app.done.then(() => { alive = false; });
+    h.type('\x1b[200~\x03\x1b[201~');
+    expect(alive).toBe(true);
+    app.stop();
+  });
+
+  it('bubbles an unhandled paste to the parent and then to the app', () => {
+    const h = harness();
+    const seen: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        onPaste: (t) => { seen.push(`parent:${t}`); return true; },
+        children: [{ id: 'f', focusable: true, view: () => 'f' }],
+      },
+    });
+    h.type('\x1b[200~hi\x1b[201~');
+    expect(seen).toEqual(['parent:hi']);
+    app.stop();
+
+    const i = harness();
+    const fallback: string[] = [];
+    const second = createApp({
+      input: i.input,
+      output: i.output,
+      root: { id: 'f', focusable: true, view: () => 'f' },
+      onPaste: (t) => { fallback.push(t); },
+    });
+    i.type('\x1b[200~hi\x1b[201~');
+    expect(fallback).toEqual(['hi']);
+    second.stop();
+  });
+
+  it('drops a paste that nothing wants', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input, output: h.output, root: { id: 'f', focusable: true, view: () => 'f' },
+    });
+    expect(() => h.type('\x1b[200~hi\x1b[201~')).not.toThrow();
+    app.stop();
+  });
+});
+
+describe('createApp — split sequences (v1.12.1)', () => {
+  it('completes a key split across two chunks', () => {
+    // v1.12.0 reported `unknown` for the `\x1b[` half and then the letter `A`.
+    const h = harness();
+    const hits: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { up: () => { hits.push('up'); return true; }, A: () => { hits.push('A'); return true; } },
+      },
+    });
+    h.type('\x1b[', 'A');
+    expect(hits).toEqual(['up']);
+    app.stop();
+  });
+
+  it('resolves a lone Escape once the delay passes', async () => {
+    const h = harness();
+    const hits: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      escapeDelay: 1,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { escape: () => { hits.push('escape'); return true; } },
+      },
+    });
+    h.type('\x1b');
+    expect(hits).toEqual([]);
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    expect(hits).toEqual(['escape']);
+    app.stop();
+  });
+
+  it('resolves it at once when the delay is zero', () => {
+    const h = harness();
+    const hits: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      escapeDelay: 0,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { escape: () => { hits.push('escape'); return true; } },
+      },
+    });
+    h.type('\x1b');
+    expect(hits).toEqual(['escape']);
+    app.stop();
+  });
+
+  it('still holds half a sequence when the delay is zero', () => {
+    // A lone ESC is ambiguous; half a CSI is merely unfinished. Flushing the
+    // second would decode `unknown` and then take `A` for typing.
+    const h = harness();
+    const hits: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      escapeDelay: 0,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { up: () => { hits.push('up'); return true; } },
+      },
+    });
+    h.type('\x1b[');
+    expect(hits).toEqual([]);
+    h.type('A');
+    expect(hits).toEqual(['up']);
+    app.stop();
+  });
+
+  it('does not fire a held Escape after the app has stopped', async () => {
+    const h = harness();
+    const hits: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      escapeDelay: 1,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { escape: () => { hits.push('escape'); return true; } },
+      },
+    });
+    h.type('\x1b');
+    app.stop();
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    expect(hits).toEqual([]);
+  });
+});
+
+describe('createApp — terminal focus and synchronized output (v1.12.1)', () => {
+  it('asks for focus reports only when something is listening', () => {
+    const quiet = harness();
+    const a = createApp({ input: quiet.input, output: quiet.output, root: { view: () => 'x' } });
+    expect(quiet.written()).not.toContain('\x1b[?1004h');
+    a.stop();
+
+    const loud = harness();
+    const seen: boolean[] = [];
+    const b = createApp({
+      input: loud.input, output: loud.output, root: { view: () => 'x' },
+      onFocusChange: (f) => seen.push(f),
+    });
+    expect(loud.written()).toContain('\x1b[?1004h');
+    loud.type('\x1b[I\x1b[O');
+    expect(seen).toEqual([true, false]);
+    loud.clear();
+    b.stop();
+    expect(loud.written()).toContain('\x1b[?1004l');
+  });
+
+  it('wraps a frame in the synchronized markers', () => {
+    const h = harness();
+    const text = signal('a');
+    const app = createApp({ input: h.input, output: h.output, root: { view: () => text.get() } });
+    h.clear();
+    text.set('b');
+    flushEffects();
+    expect(h.written().startsWith('\x1b[?2026h')).toBe(true);
+    expect(h.written().endsWith('\x1b[?2026l')).toBe(true);
+    app.stop();
+  });
+
+  it('wraps nothing when nothing changed', () => {
+    const h = harness();
+    const text = signal('a');
+    const app = createApp({ input: h.input, output: h.output, root: { view: () => text.get() } });
+    h.clear();
+    text.set('a');
+    flushEffects();
+    expect(h.written()).toBe('');
+    app.stop();
+  });
+
+  it('leaves the markers off when asked', () => {
+    const h = harness();
+    const text = signal('a');
+    const app = createApp({
+      input: h.input, output: h.output, synchronized: false, root: { view: () => text.get() },
+    });
+    h.clear();
+    text.set('b');
+    flushEffects();
+    expect(h.written()).not.toContain('\x1b[?2026');
+    app.stop();
+  });
+});
+
+describe('createApp — the kitty keyboard protocol (v1.12.1)', () => {
+  it('pushes the flags and pops them again', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input, output: h.output, root: { view: () => 'x' }, keyboard: true,
+    });
+    expect(h.written()).toContain('\x1b[>1u');
+    h.clear();
+    app.stop();
+    // Pop, not clear: the flags came off a stack that may not have been empty.
+    expect(h.written()).toContain('\x1b[<u');
+  });
+
+  it('takes a flag set', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input, output: h.output, root: { view: () => 'x' }, keyboard: 3,
+    });
+    expect(h.written()).toContain('\x1b[>3u');
+    app.stop();
+  });
+
+  it('asks for nothing by default', () => {
+    const h = harness();
+    const app = createApp({ input: h.input, output: h.output, root: { view: () => 'x' } });
+    expect(h.written()).not.toContain('u');
+    app.stop();
+  });
+
+  it('routes a key reported in the new form', () => {
+    const h = harness();
+    const hits: string[] = [];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      keyboard: 3,
+      root: {
+        id: 'f', focusable: true, view: () => 'f',
+        keys: { 'ctrl+shift+a': () => { hits.push('hit'); return true; } },
+      },
+    });
+    h.type('\x1b[97;6u');
+    expect(hits).toEqual(['hit']);
+    // The matching release must not fire it a second time.
+    h.type('\x1b[97;6:3u');
+    expect(hits).toEqual(['hit']);
+    app.stop();
+  });
+});
+
+describe('createApp — focus traps (v1.12.1)', () => {
+  const focusable = (id: string): NodeSpec => ({ id, focusable: true, view: () => id });
+
+  it('keeps Tab inside an open trap', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          focusable('a'),
+          focusable('b'),
+          { id: 'dialog', trapsFocus: true, children: [focusable('ok'), focusable('cancel')] },
+        ],
+      },
+    });
+    const seen = [app.focused()];
+    for (let i = 0; i < 3; i++) {
+      h.type('\t');
+      seen.push(app.focused());
+    }
+    expect(seen).toEqual(['ok', 'cancel', 'ok', 'cancel']);
+    app.stop();
+  });
+
+  it('moves focus into a trap when it opens, and out when it closes', () => {
+    const h = harness();
+    const open = signal(false);
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          focusable('a'),
+          { id: 'dialog', get trapsFocus() { return open.get(); }, children: [focusable('ok')] },
+        ],
+      },
+    });
+    expect(app.focused()).toBe('a');
+    open.set(true);
+    flushEffects();
+    expect(app.focused()).toBe('ok');
+    // Closing it puts focus back where it was, rather than leaving it on the
+    // dialog's last button.
+    open.set(false);
+    flushEffects();
+    expect(app.focused()).toBe('a');
+    app.stop();
+  });
+
+  it('gives the innermost trap the ring', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [{
+          id: 'outer',
+          trapsFocus: true,
+          children: [
+            focusable('a'),
+            { id: 'inner', trapsFocus: true, children: [focusable('yes'), focusable('no')] },
+          ],
+        }],
+      },
+    });
+    const seen = [app.focused()];
+    h.type('\t');
+    seen.push(app.focused());
+    h.type('\t');
+    seen.push(app.focused());
+    expect(seen).toEqual(['yes', 'no', 'yes']);
+    app.stop();
+  });
+
+  it('ignores a trap with nothing focusable inside it', () => {
+    // Tab doing nothing at all is a worse failure than focus escaping.
+    const h = harness();
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          focusable('a'),
+          focusable('b'),
+          { id: 'empty', trapsFocus: true, view: () => 'nothing here' },
+        ],
+      },
+    });
+    expect(app.focused()).toBe('a');
+    h.type('\t');
+    expect(app.focused()).toBe('b');
+    app.stop();
+  });
+
+  it('honours what createModal declares, without the modal touching focus', () => {
+    const h = harness();
+    const dialog = createModal({ width: 20, title: 'Delete?', content: () => 'Sure?' });
+    const open = signal(false);
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          focusable('background'),
+          {
+            id: 'modal',
+            get trapsFocus() { return open.get() && dialog.trapsFocus; },
+            children: [focusable('yes'), focusable('no')],
+          },
+        ],
+      },
+    });
+    expect(app.focused()).toBe('background');
+    dialog.open();
+    open.set(true);
+    flushEffects();
+    expect(app.focused()).toBe('yes');
+    h.type('\t');
+    expect(app.focused()).toBe('no');
+    dialog.close();
+    open.set(false);
+    flushEffects();
+    expect(app.focused()).toBe('background');
+    app.stop();
+  });
+});
+
+describe('createApp — focus when the tree changes (v1.12.1)', () => {
+  const focusable = (id: string): NodeSpec => ({ id, focusable: true, view: () => id });
+
+  it('moves focus to the next survivor when the focused node leaves', () => {
+    // v1.12.0 kept naming a node that was no longer there, and the next Tab
+    // started over from the top.
+    const h = harness();
+    const kids: (NodeSpec | null)[] = [focusable('a'), focusable('b'), focusable('c')];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: { get children() { return kids.filter((k): k is NodeSpec => k !== null); } },
+    });
+    h.type('\t');
+    expect(app.focused()).toBe('b');
+    kids[1] = null;
+    app.redraw();
+    expect(app.focused()).toBe('c');
+    app.stop();
+  });
+
+  it('walks backward when there is nothing after it', () => {
+    const h = harness();
+    const kids: (NodeSpec | null)[] = [focusable('a'), focusable('b'), focusable('c')];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: { get children() { return kids.filter((k): k is NodeSpec => k !== null); } },
+    });
+    h.type('\t', '\t');
+    expect(app.focused()).toBe('c');
+    kids[2] = null;
+    app.redraw();
+    expect(app.focused()).toBe('b');
+    app.stop();
+  });
+
+  it('tells a node it took focus, and that it lost it', () => {
+    const h = harness();
+    const log: string[] = [];
+    const watched = (id: string): NodeSpec => ({
+      id, focusable: true, view: () => id,
+      onFocus: () => log.push(`+${id}`),
+      onBlur: () => log.push(`-${id}`),
+    });
+    const app = createApp({
+      input: h.input, output: h.output, root: { children: [watched('a'), watched('b')] },
+    });
+    expect(log).toEqual(['+a']);
+    h.type('\t');
+    expect(log).toEqual(['+a', '-a', '+b']);
+    app.focus('a');
+    expect(log).toEqual(['+a', '-a', '+b', '-b', '+a']);
+    app.stop();
+  });
+
+  it('tells a node it lost focus when it leaves the tree', () => {
+    const h = harness();
+    const log: string[] = [];
+    const kids: (NodeSpec | null)[] = [
+      { id: 'a', focusable: true, view: () => 'a', onBlur: () => log.push('-a') },
+      { id: 'b', focusable: true, view: () => 'b', onFocus: () => log.push('+b') },
+    ];
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: { get children() { return kids.filter((k): k is NodeSpec => k !== null); } },
+    });
+    kids[0] = null;
+    app.redraw();
+    expect(log).toEqual(['-a', '+b']);
+    app.stop();
+  });
+});
+
+describe('createApp — focus restored when a trap closes (v1.12.1)', () => {
+  const focusable = (id: string): NodeSpec => ({ id, focusable: true, view: () => id });
+
+  it('returns focus through nested traps in order', () => {
+    const h = harness();
+    const outer = signal(false);
+    const inner = signal(false);
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          focusable('a'),
+          focusable('b'),
+          {
+            id: 'dialog',
+            get trapsFocus() { return outer.get(); },
+            children: [
+              focusable('ok'),
+              { id: 'confirm', get trapsFocus() { return inner.get(); }, children: [focusable('sure')] },
+            ],
+          },
+        ],
+      },
+    });
+    app.focus('b');
+    expect(app.focused()).toBe('b');
+
+    outer.set(true);
+    flushEffects();
+    expect(app.focused()).toBe('ok');
+
+    inner.set(true);
+    flushEffects();
+    expect(app.focused()).toBe('sure');
+
+    // The inner dialog closes: focus goes back to the outer one's own node,
+    // not all the way out.
+    inner.set(false);
+    flushEffects();
+    expect(app.focused()).toBe('ok');
+
+    outer.set(false);
+    flushEffects();
+    expect(app.focused()).toBe('b');
+    app.stop();
+  });
+
+  it('does not restore focus to a node that has gone', () => {
+    const h = harness();
+    const open = signal(false);
+    const present = signal(true);
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        get children() {
+          return [
+            ...(present.get() ? [focusable('a')] : []),
+            focusable('b'),
+            // A closed dialog draws nothing, so its buttons leave the tree
+            // with it — which is what leaves focus with nowhere to go back to.
+            {
+              id: 'dialog',
+              get trapsFocus() { return open.get(); },
+              get children() { return open.get() ? [focusable('ok')] : []; },
+            },
+          ];
+        },
+      },
+    });
+    expect(app.focused()).toBe('a');
+    open.set(true);
+    flushEffects();
+    expect(app.focused()).toBe('ok');
+    present.set(false);
+    open.set(false);
+    flushEffects();
+    expect(app.focused()).toBe('b');
+    app.stop();
+  });
+
+  it('does not save focus around a trap it ignored', () => {
+    const h = harness();
+    const open = signal(false);
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          focusable('a'),
+          focusable('b'),
+          { id: 'empty', get trapsFocus() { return open.get(); }, view: () => 'nothing' },
+        ],
+      },
+    });
+    app.focus('b');
+    open.set(true);
+    flushEffects();
+    expect(app.focused()).toBe('b');
+    open.set(false);
+    flushEffects();
+    expect(app.focused()).toBe('b');
+    app.stop();
+  });
+});
+
+describe('createApp — a focusable node with no id (v1.12.1)', () => {
+  it('leaves focus on nothing rather than inventing an id', () => {
+    // Focus is addressed by id, so a node that is focusable and nameless can
+    // be in the ring and still not be focusable in practice.
+    const h = harness();
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: { children: [{ focusable: true, view: () => 'nameless' }] },
+    });
+    expect(app.focused()).toBeNull();
+    h.type('\t');
+    expect(app.focused()).toBeNull();
+    app.focusNext();
+    app.focusPrevious();
+    expect(app.focused()).toBeNull();
+    app.stop();
+  });
+
+  it('skips past one to reach a node that can hold focus', () => {
+    const h = harness();
+    const app = createApp({
+      input: h.input,
+      output: h.output,
+      root: {
+        children: [
+          { focusable: true, view: () => 'nameless' },
+          { id: 'named', focusable: true, view: () => 'named' },
+        ],
+      },
+    });
+    expect(app.focused()).toBeNull();
+    expect(app.focus('named')).toBe(true);
+    expect(app.focused()).toBe('named');
+    app.stop();
   });
 });

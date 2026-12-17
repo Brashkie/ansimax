@@ -217,6 +217,8 @@ export {
   // v1.12.0 — Phase 15: interaction and the widget gallery
   createGestureTracker, createScrollable, reportChange,
   createDataTable, createTextArea, createTabs, createModal, createCommandPalette,
+  // v1.12.1 — the tree
+  createTree,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
@@ -236,6 +238,8 @@ export type {
   TextArea, TextAreaOptions,
   Tabs, TabsOptions, TabItem, Modal, ModalOptions,
   Command, CommandPalette, CommandPaletteOptions, PaletteMatch,
+  // v1.12.1
+  Tree, TreeItem, TreeOptions, TreeSelection,
 } from './tui/index.js';
 // v1.10.3 — Phase 14: constraint-based layout
 export {
@@ -309,11 +313,16 @@ export type {
 // v1.9.0 — Phase 9: keyboard & mouse input parsing
 export { parseKey, parseMouse } from './input/index.js';
 export type { KeyEvent, MouseEvent, MouseButton, MouseAction } from './input/index.js';
+export type { KeyKind } from './input/index.js';
 // v1.9.1 — Phase 9: keybinding matcher
 export { matchKey } from './input/index.js';
 // v1.9.3 — Phase 9: chunk splitting + keymap dispatcher
 export { splitSequences, parseKeys, createKeymap } from './input/index.js';
 export type { KeyHandler, Keymap } from './input/index.js';
+
+// v1.12.1 — stateful reading: chunk boundaries, bracketed paste, focus reports
+export { createInputReader } from './input/index.js';
+export type { InputEvent, InputReader, InputReaderOptions } from './input/index.js';
 // v1.8.0 — Phase 13: ordered plugin pipeline
 export { createPipeline } from './pipeline/index.js';
 export type { Stage, Pipeline } from './pipeline/index.js';
@@ -620,10 +629,12 @@ const pipelineNs = { create: _createPipeline };
 import {
   parseKey as _parseKey, parseMouse as _parseMouse, matchKey as _matchKey,
   splitSequences as _splitSequences, parseKeys as _parseKeys, createKeymap as _createKeymap,
+  createInputReader as _createInputReader,
 } from './input/index.js';
 const inputNs = {
   parseKey: _parseKey, parseMouse: _parseMouse, matchKey: _matchKey,
   splitSequences: _splitSequences, parseKeys: _parseKeys, createKeymap: _createKeymap,
+  reader: _createInputReader,
 };
 
 // v1.4.12 — logger namespace, mirroring the other feature namespaces

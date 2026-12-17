@@ -11,7 +11,7 @@ Ansimax is being built toward a **full terminal rendering platform** — a Node-
 
 The roadmap intentionally targets — and aims to surpass — gaps that even mature Python TUI libraries haven't fully solved: live-diff renderers, animated gradients, terminal image protocols, and a true reactive layer.
 
-It is worth naming where the comparison cuts the other way. Phase 15 closed in v1.12.0 — full mouse reporting, gestures, a selection model, and a data table, text area, tabs, modal and command palette — so the gap is no longer that the furniture does not exist. It is that **Textual's gallery is still far broader**, and that Textual can serve the same application to a browser, which ansimax cannot do at all. The second of those is an ecosystem package rather than a phase, for the reason given under Phase 15.
+It is worth naming where the comparison cuts the other way. Phase 15 closed in v1.12.0 — full mouse reporting, gestures, a selection model, and a data table, text area, tabs, modal and command palette — so the gap is no longer that the furniture does not exist. It is that **Textual's gallery is still far broader**, and that Textual can serve the same application to a browser, which ansimax cannot do at all. v1.12.1 added a tree view, which was the most conspicuous omission, and brought the input layer up to the kitty keyboard protocol and bracketed paste — but a tree is one widget, not a gallery. The second of those is an ecosystem package rather than a phase, for the reason given under Phase 15.
 
 ### ✅ Phase 1 — Core foundation
 - [x] Styling engine — ANSI 16 / 256 / truecolor with adaptive fallback
@@ -249,6 +249,18 @@ nobody can drag, hover or select from is a picture of a table.
 - [x] **`Tabs` and `Modal`** — both are mostly already possible: the router switches panes and `compositeLayers` gives z-order. What is missing is focus trapping, a defined escape path, and the layering being declarative rather than assembled by hand
 - [x] **Command palette** — fuzzy search over registered commands, which is `fuzzySearch({ rank: true })` plus a component; the matching half shipped in 1.11.0
 - [x] **A widget contract** — what every widget agrees to: how it takes focus, which keys it claims, how it reports a change, how a stylesheet addresses it. Written before the gallery grows, not after, because retrofitting one is how a widget set becomes inconsistent (v1.12.0)
+
+**Improved in v1.12.1.** Three defects in this phase's own input layer, found
+by running it rather than reading it: a paste arrived as the keys it looks
+like, a sequence split across chunks reported `unknown` and then typed a
+literal letter, and no emoji parsed at all. `createInputReader` holds state
+between chunks and fixes all three. `trapsFocus`, declared by `createModal`
+in v1.12.0, is now honoured by the application — innermost trap first, with
+focus restored to where it was when the trap closes. The kitty keyboard
+protocol is available with `createApp({ keyboard: true })`, which is what
+makes `Ctrl+Shift+K`, `Ctrl+Enter` and key releases answerable at all. And
+the gallery gained `createTree`, the one widget here that needed an algorithm
+rather than a layout.
 
 > **On the web target.** `textual serve` runs the same app in a browser, and
 > ansimax can get there: an app is already a pure function from state to
