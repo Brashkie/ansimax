@@ -109,7 +109,10 @@ for (const rel of files) {
       printed = execFileSync(process.execPath, [file], {
         stdio: 'pipe', timeout: 20000, encoding: 'utf8',
       });
-    } catch {
+    } catch (error) {
+      if (process.env.ANSIMAX_VERBOSE) {
+        console.log(`  not runnable ${rel}:${line}: ${String(error.stderr ?? error.message).slice(0, 160)}`);
+      }
       // A block the example checker classifies as a fragment is not a
       // transcript claim either. It is already reported there.
       unrunnable++;

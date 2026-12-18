@@ -9,11 +9,9 @@
 // ─────────────────────────────────────────────
 
 import {
-  cursor,
   write, writeAsync,
   FRAME_MS,
   supportsColor,
-  hideCursor, showCursor,
 } from '../utils/ansi.js';
 import { hexToRgb, type RGB } from '../utils/helpers.js';
 
@@ -59,94 +57,20 @@ export const canAnimate = (): boolean =>
   !isNonInteractive() && !isColorless();
 
 // ─────────────────────────────────────────────
-//  Reference-counted cursor visibility
+//  Cursor visibility
 //
-//  Multiple animations running in parallel each call hide()/show() —
-//  without ref counting, the inner one calling show() reveals the
-//  cursor while the outer animation still wants it hidden.
-//  Ref counting makes hide/show idempotent across overlapping calls.
-//
-//  Crash safety: process.exit/SIGINT/SIGTERM handlers force-restore
-//  the cursor even if a finally block can't run.
+//  One reference count, shared with `frames` and `loaders` — see
+//  utils/cursor-owner. Each of the three kept its own until v1.12.2, which
+//  meant a spinner finishing revealed the cursor an animation still wanted
+//  hidden.
 // ─────────────────────────────────────────────
 
-let _cursorHiddenCount = 0;
-
-export const hideCursorSafe = (): void => {
-  // First acquire emits the hide escape; subsequent acquires only count
-  if (_cursorHiddenCount === 0) {
-    try { hideCursor(); } catch { /* stdout may be torn down — best-effort */ }
-  }
-  _cursorHiddenCount++;
-};
-
-export const showCursorSafe = (): void => {
-  if (_cursorHiddenCount > 0) _cursorHiddenCount--;
-  if (_cursorHiddenCount === 0) {
-    try { showCursor(); } catch { /* best-effort */ }
-  }
-};
-
-/** For tests — reset the cursor counter back to zero. */
-export const resetCursorRefCount = (): void => {
-  _cursorHiddenCount = 0;
-};
-
-// ─────────────────────────────────────────────
-//  Crash cleanup — force-restore cursor on unexpected exit
-//
-//  Registered exactly once on first animation use. Even if the process
-//  dies mid-animation (uncaught exception, SIGINT, SIGTERM), the
-//  cursor escape is written directly to stdout so the user isn't left
-//  with an invisible cursor in their shell.
-// ─────────────────────────────────────────────
-
-let _crashHandlersRegistered = false;
-
-/**
- * Detect if we're running inside a test runner. Jest sets JEST_WORKER_ID
- * and NODE_ENV=test; Vitest sets VITEST. In these environments we skip
- * registering process listeners, since they keep the worker alive past
- * test completion and trigger "force exited" warnings.
- */
-const isTestEnv = (): boolean => {
-  /* istanbul ignore next — env detection has many branches */
-  return (
-    process.env['JEST_WORKER_ID'] !== undefined ||
-    process.env['VITEST'] !== undefined ||
-    process.env['NODE_ENV'] === 'test'
-  );
-};
-
-/* istanbul ignore next — crash handler body fires only on real exit/SIGINT/SIGTERM */
-const installCrashHandlersImpl = (): void => {
-  const restore = (): void => {
-    if (_cursorHiddenCount > 0) {
-      try {
-        // Direct write — bypasses any async layer that may be torn down
-        if (process.stdout && typeof process.stdout.write === 'function') {
-          process.stdout.write(cursor.show());
-        }
-      } catch { /* nothing we can do at this point */ }
-      _cursorHiddenCount = 0;
-    }
-  };
-  process.on('exit', restore);
-  // SIGINT/SIGTERM: restore then re-raise default behavior
-  process.on('SIGINT',  () => { restore(); process.exit(130); });
-  process.on('SIGTERM', () => { restore(); process.exit(143); });
-};
-
-export const registerCrashHandlers = (): void => {
-  if (_crashHandlersRegistered) return;
-  /* istanbul ignore next — guards against worker/sandbox without process.on */
-  if (!process || typeof process.on !== 'function') return;
-  _crashHandlersRegistered = true;
-  // Skip in test environments — listeners keep the worker alive
-  if (isTestEnv()) return;
-  /* istanbul ignore next — unreachable in test env */
-  installCrashHandlersImpl();
-};
+export {
+  acquireCursor as hideCursorSafe,
+  releaseCursor as showCursorSafe,
+  resetCursorOwner as resetCursorRefCount,
+  registerCrashHandlers,
+} from '../utils/cursor-owner.js';
 
 // ─────────────────────────────────────────────
 //  Shared helpers

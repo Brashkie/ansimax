@@ -5,13 +5,12 @@
 //  renders text using their glyphs (kerning, hardblank, trim).
 // ─────────────────────────────────────────────
 
+import { codedError } from '../utils/helpers.js';
 import type { FigletFont, FigletOptions } from './types.js';
 
 export const parseFiglet = (flfContent: string): FigletFont => {
   if (typeof flfContent !== 'string' || flfContent.length === 0) {
-    const err = new TypeError('parseFiglet: input must be a non-empty string');
-    (err as Error & { code?: string }).code = 'ANSIMAX_INVALID_FIGLET_INPUT';
-    throw err;
+    throw codedError('ANSIMAX_INVALID_FIGLET_INPUT', 'parseFiglet: input must be a non-empty string');
   }
 
   const lines = flfContent.split(/\r?\n/);
@@ -26,20 +25,14 @@ export const parseFiglet = (flfContent: string): FigletFont => {
   if (!m) {
     // v1.2.7: include a snippet of what we saw to help debugging
     const snippet = header.length > 60 ? header.slice(0, 60) + '…' : header;
-    const err = new TypeError(
-      `parseFiglet: invalid FIGfont header. Expected "flf2a$..." prefix, got: "${snippet}"`,
-    );
-    (err as Error & { code?: string }).code = 'ANSIMAX_INVALID_FIGLET_HEADER';
-    throw err;
+    throw codedError('ANSIMAX_INVALID_FIGLET_HEADER', `parseFiglet: invalid FIGfont header. Expected "flf2a$..." prefix, got: "${snippet}"`,);
   }
   const hardblank   = m[1] as string;
   const height      = parseInt(m[2] as string, 10);
   const commentLines = parseInt(m[6] as string, 10);
 
   if (!Number.isFinite(height) || height <= 0) {
-    const err = new TypeError(`parseFiglet: invalid height ${m[2]} (must be positive integer)`);
-    (err as Error & { code?: string }).code = 'ANSIMAX_INVALID_FIGLET_HEIGHT';
-    throw err;
+    throw codedError('ANSIMAX_INVALID_FIGLET_HEIGHT', `parseFiglet: invalid height ${m[2]} (must be positive integer)`);
   }
 
   // Skip header + comment lines

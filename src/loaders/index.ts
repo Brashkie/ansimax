@@ -18,7 +18,6 @@ import {
   cursor, screen,
   write, writeln,
   sleep, FRAME_MS,
-  hideCursor, showCursor,
   reset, sgr, FG,
   supportsColor,
   getTerminalWidth,
@@ -94,75 +93,27 @@ const isUnicodeCapable = (): boolean => {
 };
 
 // ─────────────────────────────────────────────
-//  Cursor ownership manager
+//  Cursor ownership
 //
-//  Multiple concurrent loaders each call hideCursor()/showCursor().
-//  Without coordination, the first one to finish reveals the cursor
-//  while others are still running. We track the count globally:
-//  hide on first acquire, show on last release.
-//
-//  This is reused from animations/index.ts pattern but scoped here
-//  since loaders and animations may both run independently.
+//  One reference count, shared with `animations` and `frames` — see
+//  utils/cursor-owner. Each of the three kept its own until v1.12.2, and the
+//  comment that used to sit here argued for the split the wrong way round:
+//  that loaders and animations may both run independently is exactly why the
+//  count has to be shared, not why it should be scoped.
 // ─────────────────────────────────────────────
 
-let _cursorRefCount = 0;
-
-const acquireCursor = (): void => {
-  if (_cursorRefCount === 0) hideCursor();
-  _cursorRefCount++;
-};
-
-const releaseCursor = (): void => {
-  if (_cursorRefCount > 0) _cursorRefCount--;
-  if (_cursorRefCount === 0) showCursor();
-};
+import {
+  acquireCursor,
+  registerCrashHandlers,
+  releaseCursor,
+  resetCursorOwner,
+} from '../utils/cursor-owner.js';
 
 /** For tests — reset the cursor counter. */
 export const resetLoaderCursorCount = (): void => {
-  _cursorRefCount = 0;
+  resetCursorOwner();
 };
 
-// ─────────────────────────────────────────────
-//  Crash cleanup — ensure cursor restored on unexpected exit
-//
-//  Registered exactly once on first loader use. The handlers are
-//  idempotent and fire on `exit`, `SIGINT`, `SIGTERM`. They write
-//  the show-cursor escape directly via stdout (bypassing our normal
-//  writeAsync since the event loop may already be tearing down).
-// ─────────────────────────────────────────────
-
-let _crashHandlersRegistered = false;
-
-/* istanbul ignore next — env detection has many branches */
-const isTestEnv = (): boolean => (
-  process.env['JEST_WORKER_ID'] !== undefined ||
-  process.env['VITEST'] !== undefined ||
-  process.env['NODE_ENV'] === 'test'
-);
-
-/* istanbul ignore next — crash handler body fires only on real exit/SIGINT/SIGTERM */
-const installCrashHandlersImpl = (): void => {
-  const restore = (): void => {
-    if (process.stdout && typeof process.stdout.write === 'function') {
-      try { process.stdout.write(cursor.show()); }
-      catch { /* nothing we can do at this point */ }
-    }
-  };
-  process.on('exit', restore);
-  process.on('SIGINT',  () => { restore(); process.exit(130); });
-  process.on('SIGTERM', () => { restore(); process.exit(143); });
-};
-
-const registerCrashHandlers = (): void => {
-  if (_crashHandlersRegistered) return;
-  /* istanbul ignore next — guards against worker/sandbox without process.on */
-  if (!process || typeof process.on !== 'function') return;
-  _crashHandlersRegistered = true;
-  // Skip in test environments — listeners keep the worker alive
-  if (isTestEnv()) return;
-  /* istanbul ignore next — unreachable in test env */
-  installCrashHandlersImpl();
-};
 
 // ─────────────────────────────────────────────
 //  Width normalization

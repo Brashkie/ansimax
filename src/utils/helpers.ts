@@ -1201,6 +1201,9 @@ export const visibleLen = (str: string): number => {
 //  is duplicated; this is the public "width detection" surface.
 // ─────────────────────────────────────────────
 
+
+
+
 /**
  * Public alias for the ANSI-aware, grapheme-aware display width of a string
  * (the number of terminal cells it occupies). Wide CJK and emoji count as 2,
@@ -2089,3 +2092,80 @@ export const readableTextColor = (background: RGB): RGB => {
  */
 export const meetsContrast = (a: RGB, b: RGB, threshold = 4.5): boolean =>
   contrastRatio(a, b) >= threshold;
+
+/**
+ * The size a caller gave, else the one the stream reports, else nothing.
+ *
+ * The rule two places needed and each wrote out: an explicit value wins, a
+ * stream that knows its own width comes second, and anything that is not a
+ * finite positive number is not an answer. `createApp` wants a fallback after
+ * that and the plugin renderer wants `undefined`, which is the only way the
+ * two ever differed — so this answers the shared question and each caller
+ * says what "nothing" means for it.
+ *
+ * @example
+ * ```js
+ * import { pickSize } from 'ansimax';
+ *
+ * pickSize(100, 80);          // 100 — the caller decided
+ * pickSize(undefined, 80);    // 80  — the stream knows
+ * pickSize(undefined, 0);     // undefined — a zero-column stream knows nothing
+ * pickSize(12.7, 80);         // 12  — truncated, never rounded up past the edge
+ * ```
+ *
+ * @since 1.12.2
+ */
+export const pickSize = (
+  given: number | undefined,
+  fromStream: number | undefined,
+): number | undefined => {
+  for (const candidate of [given, fromStream]) {
+    if (Number.isFinite(candidate) && (candidate as number) > 0) {
+      return Math.trunc(candidate as number);
+    }
+  }
+  return undefined;
+};
+
+/**
+ * An unsubscribe function that removes an item from a list, once.
+ *
+ * The three parts that matter and that three call sites each wrote out: it is
+ * idempotent, so calling it twice does not remove a later identical handler;
+ * it looks the index up at call time, so handlers registered after it still
+ * detach correctly; and it does nothing when the item has already gone.
+ *
+ * @since 1.12.2
+ */
+export const detachOnce = <T>(list: T[], item: T): (() => void) => {
+  let live = true;
+  return (): void => {
+    if (!live) return;
+    live = false;
+    const at = list.indexOf(item);
+    if (at >= 0) list.splice(at, 1);
+  };
+};
+
+/**
+ * An error carrying one of this library's `ANSIMAX_*` codes.
+ *
+ * The three lines this replaces — build it, cast it, attach the code, throw —
+ * were written out at five call sites, and the cast is the part worth having
+ * in one place: `Error` has no `code` in the DOM lib, so every site had to
+ * widen the type itself and every site did it slightly differently.
+ *
+ * `kind` picks the constructor, so a bad argument stays a `TypeError` and a
+ * refused operation stays an `Error`. Both are what a caller already catches.
+ *
+ * @since 1.12.2
+ */
+export const codedError = (
+  code: string,
+  message: string,
+  kind: 'type' | 'plain' = 'type',
+): Error => {
+  const err = kind === 'type' ? new TypeError(message) : new Error(message);
+  (err as Error & { code?: string }).code = code;
+  return err;
+};

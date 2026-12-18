@@ -262,6 +262,15 @@ makes `Ctrl+Shift+K`, `Ctrl+Enter` and key releases answerable at all. And
 the gallery gained `createTree`, the one widget here that needed an algorithm
 rather than a layout.
 
+**Cleaned up in v1.12.2.** The widget's tree connectors are the renderer's
+connectors now — `trees/chars.ts` holds the one table, so `createTree` draws
+four cells wide and gains the `rounded`, `heavy` and `ascii` styles with it.
+Three box-drawing tables across `ascii/table`, `components` and `ascii/shapes`
+became one in `utils/box-chars.ts`; two of them had held the same glyphs under
+different key names and disagreed on which styles exist. And
+`createCommandPalette` and `createTextArea` now call the `reportChange` this
+phase's own widget contract exports, instead of each writing it out.
+
 > **On the web target.** `textual serve` runs the same app in a browser, and
 > ansimax can get there: an app is already a pure function from state to
 > frame, and `renderFrame` emits ANSI with damage tracking, which is exactly

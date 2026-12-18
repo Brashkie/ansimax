@@ -645,12 +645,140 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.12.1 — La capa de entrada: tres bugs, y el protocolo que los termina
+### v1.12.2 — Un cursor, una caja, un árbol
 
 > La entrada completa, con cada medición, está en
 > **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
 
 <details open>
+<summary><strong>🖱️ Un spinner mostraba el cursor que una animación quería escondido</strong></summary>
+
+Tres módulos tenían cada uno su propio contador de referencias para la
+visibilidad del cursor. Dentro de un módulo eso funciona; entre ellos no.
+Medido en la 1.12.1, con una animación y un spinner corriendo a la vez:
+
+```
+animación esconde     HIDE   ← contador de animations 0 -> 1
+spinner arranca       HIDE   ← contador de loaders 0 -> 1, esconde otra vez
+spinner para          SHOW   ← ¡y lo muestra, a mitad de la animación!
+animación suelta      SHOW
+```
+
+El comentario junto a una de esas copias argumentaba la separación al revés
+—*"scoped here since loaders and animations may both run independently"*—
+cuando que corran a la vez es justamente por qué el contador tiene que ser
+compartido. Con un solo dueño es `HIDE`, nada, nada, `SHOW`.
+
+Una cuarta copia del bloque de handlers vivía en `utils/ansi.ts`, y esa ya
+corre en el primer `hideCursor()`, así que los otros tres instalaban un
+segundo juego idéntico encima:
+
+```
+1.12.1   exit=3  SIGINT=3  SIGTERM=3
+1.12.2   exit=1  SIGINT=1  SIGTERM=1
+```
+
+</details>
+
+<details>
+<summary><strong>🌳 El widget de árbol dibuja lo que dibuja el renderizador</strong></summary>
+
+`renderTree` y `createTree` dibujaban árboles los dos y cada uno llevaba sus
+propios glifos. Cuatro celdas contra tres, en una misma librería, para la
+misma forma:
+
+```
+renderTree        createTree (1.12.1)
+├── index.ts      ├─ index.ts
+│   └── app.ts    │  └─ app.ts
+```
+
+Ahora una sola tabla en `trees/chars.ts` que leen los dos — así que
+`createTree` dibuja cuatro celdas de ancho, y con eso gana los otros tres
+estilos:
+
+```js
+import { createTree } from 'ansimax';
+
+const tree = createTree({
+  roots: [{ id: 'src', label: 'src', children: [{ id: 'src/a', label: 'a.ts' }] }],
+  expanded: ['src'],
+  height: 4,
+  width: 20,
+  style: 'ascii',
+});
+
+console.log(tree.render().map((r) => r.trimEnd()).join('\n'));
+```
+
+```
+v src
+`-- a.ts
+```
+
+Los marcadores siguen al estilo, porque una terminal que no puede dibujar
+`├──` tampoco dibuja `▾`. Un estilo desconocido cae a `normal`.
+
+</details>
+
+<details>
+<summary><strong>📦 Una tabla de bordes, no tres</strong></summary>
+
+`ascii/table.ts`, `components/index.ts` y `ascii/shapes.ts` llevaban cada uno
+los glifos. Dos de ellos tenían los mismos cuatro estilos bajo nombres de
+clave distintos —`ml` por `teeRight`, `cx` por `cross`— que es por qué comparar
+los literales no lo veía y comparar los *valores* sí.
+
+Y además no coincidían en qué estilos existen: `components` no tenía borde
+`ascii`, así que la misma librería podía dibujar una tabla ASCII y no un panel
+ASCII, y eso no lo decidió nadie. `utils/box-chars.ts` tiene los seis estilos y
+el juego completo de uniones; la unión de estilos pública de cada módulo queda
+igual.
+
+</details>
+
+<details>
+<summary><strong>🔍 Duplicación, medida y no estimada a ojo</strong></summary>
+
+`.verify/find-duplication.mjs` normaliza cada cuerpo de función a su forma
+—identificadores a `_`, números a `0`, contenido de cadenas vaciado— y lo
+hashea, así que dos copias que solo difieren en nombres o mensajes siguen
+coincidiendo. Compara tablas literales, y compara los valores de una tabla
+*ignorando sus claves*, que es la única forma en que las copias de bordes eran
+visibles.
+
+**17 duplicaciones entre archivos al empezar, 4 al terminar**, y las cuatro
+están triadas en el propio checker con la razón por la que se quedan: dos
+bucles de color más cercano en espacios distintos, dos funciones `unregisterX`
+de tres líneas sobre registros sin relación, y dos bucles sobre un arreglo de
+anchos. Una duplicación *nueva* hace fallar el check; esas cuatro no, que es lo
+único que hace que un número como "quedan 4" signifique algo.
+
+</details>
+
+<details>
+<summary><strong>🧹 Y las más chicas</strong></summary>
+
+`gridHasAlpha` y `hasTransparency` eran una función con dos nombres, en los dos
+codificadores que tienen que coincidir sobre qué significa un píxel ausente.
+`createCommandPalette` y `createTextArea` escribían cada uno la lógica que
+`widget.ts` ya exporta como `reportChange` — la duplicación que vuelve
+orientativo a un contrato. El cierre de desuscripción idempotente de
+`tui/bus.ts` y `tui/router.ts` es `detachOnce`. `dimension` y `size` eran una
+regla con dos respuestas para "nada", y `pickSize` responde la parte
+compartida. El patrón de error con código, en cinco sitios, es `codedError`.
+
+Verificado contra la 1.12.1 publicada sobre **1.718.624** entradas, cero
+diferencias, con secciones nuevas para cada módulo que la limpieza tocó.
+
+</details>
+
+### v1.12.1 — La capa de entrada: tres bugs, y el protocolo que los termina
+
+> La entrada completa, con cada medición, está en
+> **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**.
+
+<details>
 <summary><strong>📋 Pegar 50 líneas ejecutaba 50 comandos</strong></summary>
 
 Nada le pedía bracketed paste a la terminal, así que el texto pegado llegaba
@@ -819,7 +947,7 @@ const files = createTree({
 });
 
 files.render();
-// [ '▾ src', '├─ index.ts', '└─ ▾ tui', '   └─ app.ts', ... ]
+// [ '▾ src', '├── index.ts', '└── ▾ tui', '    └── app.ts', ... ]
 ```
 
 La estructura se aplana a las filas visibles bajo la expansión actual y el

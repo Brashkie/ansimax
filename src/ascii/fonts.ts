@@ -7,6 +7,7 @@
 //  registry (registerFont/listFonts/hasFont).
 // ─────────────────────────────────────────────
 
+import { codedError } from '../utils/helpers.js';
 import type { Glyph, FontMap, RegisterFontOptions } from './types.js';
 
 //  Built-in fonts
@@ -360,16 +361,14 @@ export const registerFont = (
   opts: RegisterFontOptions = {},
 ): void => {
   if (typeof name !== 'string' || !name.length) {
-    const err = new TypeError('ascii.registerFont: name must be a non-empty string');
-    (err as Error & { code?: string }).code = 'ANSIMAX_INVALID_FONT_NAME';
-    throw err;
+    throw codedError('ANSIMAX_INVALID_FONT_NAME', 'ascii.registerFont: name must be a non-empty string');
   }
   if (RESERVED_FONT_NAMES.has(name) && !opts.force) {
-    const err = new Error(
+    throw codedError(
+      'ANSIMAX_RESERVED_FONT_NAME',
       `Font name "${name}" is reserved. Pass { force: true } to override.`,
+      'plain',
     );
-    (err as Error & { code?: string }).code = 'ANSIMAX_RESERVED_FONT_NAME';
-    throw err;
   }
   const safeMap = ensureFontMap(fontMap, name);
   validateFont(name, safeMap);

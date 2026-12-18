@@ -8,6 +8,135 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.12.2 — Un cursor, una caja, un árbol
+
+Una release de limpieza. Sin API nueva, sin comportamiento nuevo — salvo donde
+dos copias de la misma cosa no coincidían, que resultó ser la parte
+interesante.
+
+Las duplicaciones se encontraron midiendo y no leyendo:
+`.verify/find-duplication.mjs` normaliza cada cuerpo de función a su forma y lo
+hashea, compara tablas literales, y compara los *valores* de una tabla
+ignorando sus claves. **17 duplicaciones entre archivos** al empezar, **4** al
+terminar, y esas cuatro están triadas en el propio checker con la razón por la
+que cada una se queda.
+
+`npm run verify:algos` compara este build contra la **1.12.1** publicada sobre
+**1.718.624** entradas y reporta cero diferencias — con secciones nuevas para
+cada módulo que la limpieza tocó: `ascii.box` en los seis estilos,
+`ascii.table` en los seis bordes, `components.table`, `renderTree` en los
+cuatro estilos sobre cinco formas, y `encodePNG` sobre rejillas irregulares y
+transparentes.
+
+#### Arreglado — un spinner mostraba el cursor que una animación quería escondido
+
+Tres módulos tenían cada uno su propio contador de referencias para la
+visibilidad del cursor. Dentro de un módulo eso funciona. Entre ellos no, y
+`loaders` llevaba un comentario que argumentaba la separación al revés:
+*"scoped here since loaders and animations may both run independently"* — que
+es el argumento para compartir el contador, no para copiarlo.
+
+Medido en la 1.12.1, una animación y un spinner corriendo a la vez:
+
+```
+animación esconde     HIDE   ← contador de animations 0 -> 1
+spinner arranca       HIDE   ← contador de loaders 0 -> 1, esconde otra vez
+spinner para          SHOW   ← y lo muestra, a mitad de la animación
+animación suelta      SHOW
+```
+
+Con un solo dueño eso es `HIDE`, nada, nada, `SHOW`.
+
+`utils/cursor-owner.ts` tiene el contador. `resetCursorRefCount`,
+`resetFramesCursorCount` y `resetLoaderCursorCount` siguen existiendo los tres
+y los tres resetean el único contador, que es lo que los hace coincidir.
+
+#### Arreglado — nueve listeners de proceso restaurando un cursor
+
+Una cuarta copia del bloque de handlers vivía en `utils/ansi.ts`, y esa ya
+corre en el primer `hideCursor()`. Así que los tres módulos instalaban un
+segundo juego idéntico encima de handlers que ya estaban puestos. Medido, tras
+un spinner y una reproducción de frames:
+
+```
+1.12.1   exit=3  SIGINT=3  SIGTERM=3
+1.12.2   exit=1  SIGINT=1  SIGTERM=1
+```
+
+Node empieza a avisar a los once.
+
+#### Cambiado — el widget de árbol dibuja los conectores del renderizador
+
+`renderTree` y `createTree` dibujaban árboles los dos y cada uno llevaba sus
+propios glifos. No coincidían:
+
+```
+renderTree        createTree (1.12.1)
+├── index.ts      ├─ index.ts
+│   └── app.ts    │  └─ app.ts
+```
+
+Cuatro celdas contra tres, en una librería, para una forma. `trees/chars.ts`
+tiene ahora la tabla y los dos la leen, así que **`createTree` dibuja cuatro
+celdas de ancho** — un cambio visible, y la razón por la que cae una release
+después de que el widget salió y no más tarde.
+
+Con eso el widget gana los otros tres estilos:
+
+```js
+createTree({ roots, style: 'ascii' });
+// v src
+// +-- index.ts
+// `-- > tui
+```
+
+Los marcadores siguen al estilo, porque una terminal que no puede dibujar
+`├──` tampoco dibuja `▾`: `ascii` da `v` y `>`. Un estilo desconocido cae a
+`normal` en vez de no dibujar nada.
+
+#### Cambiado — una tabla de bordes, no tres
+
+`ascii/table.ts`, `components/index.ts` y `ascii/shapes.ts` llevaban cada uno
+los glifos. Los dos primeros tenían los mismos cuatro estilos bajo nombres de
+clave distintos (`ml` por `teeRight`, `cx` por `cross`), que es por qué la
+comparación de literales no lo veía y la de valores sí. Y además **no
+coincidían en qué estilos existen**: `components` no tenía borde `ascii`, así
+que la misma librería podía dibujar una tabla ASCII y no un panel ASCII, y eso
+no lo decidió nadie.
+
+`utils/box-chars.ts` tiene los seis estilos y el juego completo de uniones. La
+unión de estilos pública de cada módulo queda igual — ensanchar una superficie
+pública es una decisión para otra release, no un efecto secundario de quitar
+una copia.
+
+#### Limpieza
+
+- `gridHasAlpha` y `hasTransparency` eran la misma función con dos nombres, en
+  los dos codificadores que tienen que coincidir sobre qué significa un píxel
+  ausente. Ahora una sola, en `images/pixels.ts`.
+- `createCommandPalette` y `createTextArea` escribían cada uno la lógica de
+  reportar cambios que `widget.ts` ya exporta como `reportChange` — la
+  duplicación que vuelve orientativo a un contrato. Los dos lo llaman.
+- El cierre de desuscripción idempotente de `tui/bus.ts` y `tui/router.ts` es
+  `detachOnce`. El bus conserva una variante sobre Map de listas y dice por qué.
+- `dimension` en `tui/app.ts` y `size` en `plugins/renderer.ts` eran una regla
+  con dos respuestas para "nada". `pickSize` responde la parte compartida.
+- El patrón de error con código —construir, castear, poner `code`, lanzar—
+  estaba escrito en cinco sitios. `codedError` lo hace.
+
+#### Verificación
+
+```
+tsc, biome                 limpios, 177 archivos
+jest                       5.143 tests / 65 suites
+coverage                   100% sentencias, funciones, líneas
+verify:docs                ejemplos, enlaces, salidas documentadas, claims
+find-duplication           17 -> 4, las cuatro triadas con su razón
+verify:algos               1.718.624 comparaciones vs 1.12.1, 0 diferencias
+```
+
+---
+
 ### v1.12.1 — La capa de entrada: tres bugs, y el protocolo que los termina
 
 Una release de parche que empezó como "agregar el protocolo de teclado de

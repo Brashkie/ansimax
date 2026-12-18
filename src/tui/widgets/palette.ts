@@ -22,7 +22,7 @@ import type { KeyEvent } from '../../input/index.js';
 import { ALIGN_DEFAULTS, alignScore } from '../../fuzzy/index.js';
 import type { AlignWeights } from '../../fuzzy/index.js';
 import type { NodeSpec } from '../component.js';
-import type { Widget, WidgetOptions } from '../widget.js';
+import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
 
 /** Something the palette can run. @since 1.12.0 */
 export interface Command {
@@ -159,11 +159,12 @@ export const createCommandPalette = (options: CommandPaletteOptions): CommandPal
   const selected = (): Command | null => matches[cursor]?.command ?? null;
   let lastReported = selected();
 
+  // `reportChange` is the widget contract's own answer to this — these two
+  // widgets each wrote it out instead of calling it, which is the kind of
+  // duplication that makes a contract advisory.
   const announce = (): void => {
     const next = selected();
-    if (next === lastReported) return;
-    lastReported = next;
-    if (typeof options.onChange === 'function') options.onChange(next);
+    if (reportChange(lastReported, next, options.onChange)) lastReported = next;
   };
 
   const render = (): string[] => {

@@ -16,6 +16,8 @@
  * @since 1.10.3
  */
 
+import { pickSize } from '../utils/helpers.js';
+
 /** Somewhere a frame can be written. */
 export interface Renderer {
   /** Write a chunk. */
@@ -52,16 +54,6 @@ export interface StreamRendererOptions {
   rows?: number;
 }
 
-const size = (
-  given: number | undefined, fromStream: number | undefined,
-): number | undefined => {
-  for (const candidate of [given, fromStream]) {
-    if (Number.isFinite(candidate) && (candidate as number) > 0) {
-      return Math.trunc(candidate as number);
-    }
-  }
-  return undefined;
-};
 
 /**
  * A renderer that writes to any writable-like target.
@@ -113,10 +105,10 @@ export const streamRenderer = (
       target.write(text);
     },
     get columns(): number | undefined {
-      return size(opts.columns, target.columns);
+      return pickSize(opts.columns, target.columns);
     },
     get rows(): number | undefined {
-      return size(opts.rows, target.rows);
+      return pickSize(opts.rows, target.rows);
     },
   };
   return renderer;
@@ -165,8 +157,8 @@ export interface StringRendererOptions {
  * @since 1.10.3
  */
 export const stringRenderer = (opts: StringRendererOptions = {}): StringRenderer => {
-  const columns = size(opts.columns, undefined) ?? 80;
-  const rows = size(opts.rows, undefined) ?? 24;
+  const columns = pickSize(opts.columns, undefined) ?? 80;
+  const rows = pickSize(opts.rows, undefined) ?? 24;
   const limit = Number.isFinite(opts.limit) && (opts.limit as number) > 0
     ? Math.trunc(opts.limit as number)
     : null;

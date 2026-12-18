@@ -33,6 +33,7 @@
  * @since 1.10.4
  */
 
+import { detachOnce } from '../utils/helpers.js';
 import type { Dispose } from './signal.js';
 
 /** Payloads keyed by event name. The default is an untyped bus. @since 1.10.4 */
@@ -154,9 +155,10 @@ export const createEventBus = <E extends EventMap = EventMap>(
     else list.push(handler);
     let live = true;
     return (): void => {
-      // Idempotent: calling the unsubscribe twice must not remove whatever
-      // took the slot in between, which is why this is a flag and not a
-      // bare `indexOf` + `splice`.
+      // `detachOnce` over a Map of lists: the list has to be looked up again
+      // at call time, because a type whose last handler left is deleted from
+      // the Map entirely. The idempotency flag is there for the reason given
+      // on `detachOnce`.
       if (!live) return;
       live = false;
       const current = handlers.get(type);
@@ -184,13 +186,7 @@ export const createEventBus = <E extends EventMap = EventMap>(
 
     any(handler) {
       wildcard.push(handler);
-      let live = true;
-      return (): void => {
-        if (!live) return;
-        live = false;
-        const i = wildcard.indexOf(handler);
-        if (i >= 0) wildcard.splice(i, 1);
-      };
+      return detachOnce(wildcard, handler);
     },
 
     emit(type, payload) {

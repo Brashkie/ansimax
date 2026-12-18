@@ -17,6 +17,7 @@
 
 import { crc32, deflate, inflate } from '../deflate/index.js';
 import type { Pixel, PixelGrid } from './index.js';
+import { gridHasAlpha } from './pixels.js';
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
@@ -553,26 +554,6 @@ const byteOf = (v: number): number => {
   return Math.min(255, Math.max(0, Math.round(v)));
 };
 
-/**
- * Whether the grid needs an alpha channel.
- *
- * A row shorter than the widest counts: the writer pads those cells as
- * transparent, so without this the pad would come out as opaque black in a
- * colour-type-2 file — the detection and the writer have to agree on what a
- * missing pixel means.
- */
-const gridHasAlpha = (pixels: PixelGrid, width: number): boolean => {
-  for (const row of pixels) {
-    if (!Array.isArray(row)) return true;
-    if (row.length < width) return true;
-    for (const px of row) {
-      if (px === null || px === undefined) return true;
-      const a = (px as { a?: number }).a;
-      if (typeof a === 'number' && a < 1) return true;
-    }
-  }
-  return false;
-};
 
 /**
  * Apply the filter that compresses best, or a forced one.

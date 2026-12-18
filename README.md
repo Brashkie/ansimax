@@ -643,12 +643,136 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
 
-### v1.12.1 — The input layer: three bugs, and the protocol that ends them
+### v1.12.2 — One cursor, one box, one tree
 
 > The full entry, with every measurement, is in
 > **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**.
 
 <details open>
+<summary><strong>🖱️ A spinner revealed the cursor an animation still wanted hidden</strong></summary>
+
+Three modules each kept their own reference count for cursor visibility.
+Inside one module that works; between them it does not. Measured on 1.12.1,
+with an animation and a spinner running together:
+
+```
+animation hides      HIDE   ← animations' counter 0 -> 1
+spinner starts       HIDE   ← loaders' counter 0 -> 1, hides again
+spinner stops        SHOW   ← and reveals it, mid-animation
+animation releases   SHOW
+```
+
+The comment beside one of those copies argued for the split the wrong way
+round — *"scoped here since loaders and animations may both run
+independently"* — when running independently is exactly why the count has to
+be shared. With one owner it is `HIDE`, nothing, nothing, `SHOW`.
+
+A fourth copy of the crash-handler block lived in `utils/ansi.ts`, and that
+one already runs on the first `hideCursor()`, so the other three were
+installing a second identical set on top:
+
+```
+1.12.1   exit=3  SIGINT=3  SIGTERM=3
+1.12.2   exit=1  SIGINT=1  SIGTERM=1
+```
+
+</details>
+
+<details>
+<summary><strong>🌳 The tree widget now draws what the tree renderer draws</strong></summary>
+
+`renderTree` and `createTree` both drew trees and each carried its own glyphs.
+Four cells against three, in one library, for one shape:
+
+```
+renderTree        createTree (1.12.1)
+├── index.ts      ├─ index.ts
+│   └── app.ts    │  └─ app.ts
+```
+
+One table in `trees/chars.ts` now, which both read — so `createTree` renders
+four cells wide, and gains the other three styles with it:
+
+```js
+import { createTree } from 'ansimax';
+
+const tree = createTree({
+  roots: [{ id: 'src', label: 'src', children: [{ id: 'src/a', label: 'a.ts' }] }],
+  expanded: ['src'],
+  height: 4,
+  width: 20,
+  style: 'ascii',
+});
+
+console.log(tree.render().map((r) => r.trimEnd()).join('\n'));
+```
+
+```
+v src
+`-- a.ts
+```
+
+The markers follow the style, because a terminal that cannot draw `├──`
+cannot draw `▾` either. An unknown style falls back to `normal`.
+
+</details>
+
+<details>
+<summary><strong>📦 One box-drawing table, not three</strong></summary>
+
+`ascii/table.ts`, `components/index.ts` and `ascii/shapes.ts` each carried the
+glyphs. Two of them held the same four styles under different key names — `ml`
+for `teeRight`, `cx` for `cross` — which is why comparing the literals could
+not see it and comparing the *values* could.
+
+They also disagreed on which styles exist: `components` had no `ascii` border,
+so the same library could draw an ASCII table and not an ASCII panel, and
+nobody decided that. `utils/box-chars.ts` holds all six styles and the full
+junction set; every module's own style union is unchanged.
+
+</details>
+
+<details>
+<summary><strong>🔍 Duplication, measured rather than eyeballed</strong></summary>
+
+`.verify/find-duplication.mjs` normalizes every function body to its shape —
+identifiers to `_`, numbers to `0`, string contents emptied — and hashes it, so
+two copies that differ only in names or messages still match. It compares
+literal tables, and compares a table's values *ignoring its keys*, which is the
+only way the box-drawing copies were visible at all.
+
+**17 cross-file duplications at the start, 4 at the end**, and the four are
+triaged in the checker with the reason each stays — two nearest-colour loops in
+different colour spaces, two three-line `unregisterX` functions over unrelated
+registries, and two loops over a widths array. A *new* duplication fails the
+check; those four do not, which is the only thing that makes a number like
+"4 remaining" mean anything.
+
+</details>
+
+<details>
+<summary><strong>🧹 And the smaller ones</strong></summary>
+
+`gridHasAlpha` and `hasTransparency` were one function under two names, in the
+two encoders that have to agree about what a missing pixel means.
+`createCommandPalette` and `createTextArea` each wrote out the logic that
+`widget.ts` already exports as `reportChange` — the duplication that makes a
+contract advisory. The idempotent unsubscribe closure in `tui/bus.ts` and
+`tui/router.ts` is `detachOnce`. `dimension` and `size` were one rule with two
+answers for "nothing", and `pickSize` answers the shared part. The coded-error
+pattern at five call sites is `codedError`.
+
+Verified against the published 1.12.1 over **1,718,624** inputs, zero
+differing, with new sections for every module the cleanup touched.
+
+</details>
+
+### v1.12.1 — The input layer: three bugs, and the protocol that ends them
+
+> The full entry, with every measurement, is in
+> **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**.
+
+<details>
 <summary><strong>📋 A 50-line paste ran as 50 commands</strong></summary>
 
 Nothing asked the terminal for bracketed paste, so pasted text arrived as the
@@ -817,7 +941,7 @@ const files = createTree({
 });
 
 files.render();
-// [ '▾ src', '├─ index.ts', '└─ ▾ tui', '   └─ app.ts', ... ]
+// [ '▾ src', '├── index.ts', '└── ▾ tui', '    └── app.ts', ... ]
 ```
 
 The structure is flattened to the rows visible under the current expansion

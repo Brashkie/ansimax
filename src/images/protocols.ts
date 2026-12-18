@@ -17,6 +17,7 @@
 
 import { encodePNG } from './png.js';
 import type { Pixel, PixelGrid } from './index.js';
+import { gridHasAlpha } from './pixels.js';
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -137,23 +138,6 @@ const gridSize = (pixels: PixelGrid): [number, number] => {
   return [width, pixels.length];
 };
 
-/**
- * Whether the grid needs an alpha channel. A row shorter than the widest
- * counts, because {@link rawPixels} pads those cells as transparent — without
- * this they would be sent as opaque black in an `f=24` stream.
- */
-const hasTransparency = (pixels: PixelGrid, width: number): boolean => {
-  for (const row of pixels) {
-    if (!Array.isArray(row)) return true;
-    if (row.length < width) return true;
-    for (const px of row) {
-      if (px === null || px === undefined) return true;
-      const a = (px as { a?: number }).a;
-      if (typeof a === 'number' && a < 1) return true;
-    }
-  }
-  return false;
-};
 
 const byteOf = (v: number): number => {
   if (!Number.isFinite(v)) return 0;
@@ -211,7 +195,7 @@ const rawPixels = (pixels: PixelGrid, width: number, height: number, alpha: bool
  */
 export const encodeKittyImage = (pixels: PixelGrid, opts: KittyImageOptions = {}): string => {
   const [width, height] = gridSize(pixels);
-  const alpha = opts.alpha ?? hasTransparency(pixels, width);
+  const alpha = opts.alpha ?? gridHasAlpha(pixels, width);
   const usePng = opts.png === true;
 
   const payload = base64Encode(

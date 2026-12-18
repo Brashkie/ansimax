@@ -26,6 +26,7 @@
 import { renderFrame } from '../buffer/index.js';
 import { createInputReader, matchKey } from '../input/index.js';
 import { cursor } from '../utils/ansi.js';
+import { pickSize } from '../utils/helpers.js';
 import type { InputEvent, KeyEvent, MouseEvent } from '../input/index.js';
 import { effect, flushEffects } from './signal.js';
 import { layoutTree, nodeAt, walkSpecs } from './component.js';
@@ -286,16 +287,11 @@ export interface App<T = void> {
 const DEFAULT_WIDTH = 80;
 const DEFAULT_HEIGHT = 24;
 
+// The "given, else the stream's, else nothing" rule is shared with the plugin
+// renderer — see `pickSize`. All this adds is what "nothing" means here.
 const dimension = (
   given: number | undefined, fromStream: number | undefined, fallback: number,
-): number => {
-  for (const candidate of [given, fromStream]) {
-    if (Number.isFinite(candidate) && (candidate as number) > 0) {
-      return Math.trunc(candidate as number);
-    }
-  }
-  return fallback;
-};
+): number => pickSize(given, fromStream) ?? fallback;
 
 /**
  * Mount a component tree, draw it, and keep it in step with its state.

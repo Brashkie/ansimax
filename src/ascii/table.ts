@@ -24,36 +24,11 @@ import { color } from '../colors/index.js';
 export type TableBorderStyle =
   | 'single' | 'double' | 'rounded' | 'heavy' | 'ascii' | 'none';
 
-/** Full box-drawing set for tables (includes T-junctions + crosses). */
-interface TableChars {
-  tl: string; tr: string; bl: string; br: string;   // corners
-  h: string; v: string;                             // edges
-  tDown: string; tUp: string; tLeft: string; tRight: string; // T-junctions
-  cross: string;                                    // ┼
-}
+// The glyphs live in utils/box-chars, shared with `components` and
+// `ascii/shapes`. Until v1.12.2 each of the three carried its own copy.
+import { BOX_CHARS } from '../utils/box-chars.js';
 
-const TABLE_STYLES: Record<Exclude<TableBorderStyle, 'none'>, TableChars> = {
-  single: {
-    tl: '┌', tr: '┐', bl: '└', br: '┘', h: '─', v: '│',
-    tDown: '┬', tUp: '┴', tLeft: '┤', tRight: '├', cross: '┼',
-  },
-  double: {
-    tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║',
-    tDown: '╦', tUp: '╩', tLeft: '╣', tRight: '╠', cross: '╬',
-  },
-  rounded: {
-    tl: '╭', tr: '╮', bl: '╰', br: '╯', h: '─', v: '│',
-    tDown: '┬', tUp: '┴', tLeft: '┤', tRight: '├', cross: '┼',
-  },
-  heavy: {
-    tl: '┏', tr: '┓', bl: '┗', br: '┛', h: '━', v: '┃',
-    tDown: '┳', tUp: '┻', tLeft: '┫', tRight: '┣', cross: '╋',
-  },
-  ascii: {
-    tl: '+', tr: '+', bl: '+', br: '+', h: '-', v: '|',
-    tDown: '+', tUp: '+', tLeft: '+', tRight: '+', cross: '+',
-  },
-};
+const TABLE_STYLES = BOX_CHARS;
 
 export type TableAlign = 'left' | 'center' | 'right';
 
@@ -324,9 +299,9 @@ export const table = (data: unknown[][], opts: TableOptions = {}): string => {
   const rule = (kind: 'top' | 'mid' | 'bottom'): string => {
     const S = TABLE_STYLES[borderStyle as Exclude<TableBorderStyle, 'none'>];
     const segs = widths.map((w) => S.h.repeat(w + padding * 2));
-    const left  = kind === 'top' ? S.tl : kind === 'bottom' ? S.bl : S.tRight;
-    const mid   = kind === 'top' ? S.tDown : kind === 'bottom' ? S.tUp : S.cross;
-    const right = kind === 'top' ? S.tr : kind === 'bottom' ? S.br : S.tLeft;
+    const left  = kind === 'top' ? S.tl : kind === 'bottom' ? S.bl : S.teeRight;
+    const mid   = kind === 'top' ? S.teeDown : kind === 'bottom' ? S.teeUp : S.cross;
+    const right = kind === 'top' ? S.tr : kind === 'bottom' ? S.br : S.teeLeft;
     return left + segs.join(mid) + right;
   };
 

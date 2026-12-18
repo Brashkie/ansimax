@@ -264,6 +264,16 @@ estaba al cerrarlo. El protocolo de teclado de Kitty está disponible con
 `Ctrl+Shift+K`, `Ctrl+Enter` y los releases. Y la galería ganó `createTree`,
 el único widget de aquí que necesitaba un algoritmo en vez de un layout.
 
+**Limpiado en v1.12.2.** Los conectores del widget son los del renderizador —
+`trees/chars.ts` tiene la única tabla, así que `createTree` dibuja cuatro
+celdas de ancho y con eso gana los estilos `rounded`, `heavy` y `ascii`. Tres
+tablas de bordes repartidas entre `ascii/table`, `components` y `ascii/shapes`
+quedaron en una sola en `utils/box-chars.ts`; dos de ellas tenían los mismos
+glifos bajo nombres de clave distintos y no coincidían en qué estilos existen.
+Y `createCommandPalette` y `createTextArea` ahora llaman al `reportChange` que
+exporta el contrato de widgets de esta misma fase, en vez de escribirlo cada
+uno.
+
 > **Sobre el objetivo web.** `textual serve` corre la misma app en un
 > navegador, y ansimax puede llegar ahí: una app ya es una función pura de
 > estado a frame, y `renderFrame` emite ANSI con damage tracking, que es

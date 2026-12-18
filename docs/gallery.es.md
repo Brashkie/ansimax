@@ -2399,10 +2399,10 @@ console.log(files.render().map((row) => row.trimEnd()).join('\n'));
 
 ```
 ▾ src
-├─ index.ts
-├─ ▾ tui
-│  └─ app.ts
-└─ ▸ utils
+├── index.ts
+├── ▾ tui
+│   └── app.ts
+└── ▸ utils
 ▸ docs
 ```
 
@@ -2526,3 +2526,99 @@ email
 Gana el trap más interno, así que una confirmación dentro de un diálogo se
 queda el foco y se lo devuelve al diálogo y no hasta afuera del todo. Un trap
 sin nada enfocable dentro se ignora: que el Tab no haga nada es el fallo peor.
+
+---
+
+## Una tabla de conectores, cuatro estilos (v1.12.2)
+
+Dos módulos dibujan árboles: el estático `renderTree` y el interactivo
+`createTree`. Hasta la v1.12.2 cada uno llevaba sus propios glifos, y no
+coincidían — cuatro celdas contra tres, en la misma librería, para la misma
+forma. Los *datos* duplicados fallan exactamente así: una función duplicada
+hace lo mismo dos veces, mientras que dos copias de una tabla pueden estar
+simplemente mal en una de ellas, y nada lo dice.
+
+```js
+import { createTree, renderTree } from 'ansimax';
+
+const data = {
+  label: 'src',
+  children: [
+    { label: 'index.ts' },
+    { label: 'tui', children: [{ label: 'app.ts' }] },
+  ],
+};
+
+const roots = [{
+  id: 'src',
+  label: 'src',
+  children: [
+    { id: 'a', label: 'index.ts' },
+    { id: 'b', label: 'tui', children: [{ id: 'c', label: 'app.ts' }] },
+  ],
+}];
+
+console.log(renderTree(data).trimEnd());
+console.log('—');
+console.log(createTree({ roots, expanded: ['src', 'b'], height: 6, width: 24 })
+  .render().map((row) => row.trimEnd()).join('\n'));
+```
+
+```
+src
+├── index.ts
+└── tui
+    └── app.ts
+—
+▾ src
+├── index.ts
+└── ▾ tui
+    └── app.ts
+```
+
+El widget agrega el twisty, que es lo que lo vuelve interactivo. Todo lo demás
+son los mismos glifos de la misma tabla.
+
+Compartir la tabla le dio al widget los otros tres estilos gratis, y uno de
+ellos se gana su lugar: una terminal sin soporte de box drawing dibuja `├──`
+como mojibake.
+
+```js
+import { createTree } from 'ansimax';
+
+const roots = [{
+  id: 'r',
+  label: 'proyecto',
+  children: [{ id: 'a', label: 'src' }, { id: 'b', label: 'docs' }],
+}];
+
+for (const style of ['normal', 'rounded', 'heavy', 'ascii']) {
+  const tree = createTree({ roots, expanded: ['r'], height: 4, width: 20, style });
+  console.log(`${style}:`);
+  console.log(tree.render().map((row) => `  ${row.trimEnd()}`).join('\n'));
+}
+```
+
+```
+normal:
+  ▾ proyecto
+  ├── src
+  └── docs
+rounded:
+  ▾ proyecto
+  ├── src
+  ╰── docs
+heavy:
+  ▾ proyecto
+  ┣━━ src
+  ┗━━ docs
+ascii:
+  v proyecto
+  +-- src
+  `-- docs
+```
+
+Fíjate en que `ascii` cambió también el twisty. Una terminal que no puede
+dibujar `├──` tampoco dibuja `▾`, así que un estilo que cambiara solo los
+conectores habría dejado el mojibake un carácter a la izquierda — y por eso los
+marcadores viven en la misma tabla que los conectores y no en el widget.

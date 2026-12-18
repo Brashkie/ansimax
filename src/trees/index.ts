@@ -36,21 +36,11 @@ import type { ColorFn } from '../colors/index.js';
 //  Guide-line glyphs per style
 // ─────────────────────────────────────────────
 
-export type TreeStyle = 'normal' | 'rounded' | 'heavy' | 'ascii';
-
-interface TreeChars {
-  branch: string; // tee + horizontal — for non-last child
-  last:   string; // corner + horizontal — for last child
-  vert:   string; // vertical continuation through deeper levels
-  space:  string; // padding when parent had no continuation
-}
-
-const STYLES: Record<TreeStyle, TreeChars> = {
-  normal:  { branch: '├── ', last: '└── ', vert: '│   ', space: '    ' },
-  rounded: { branch: '├── ', last: '╰── ', vert: '│   ', space: '    ' },
-  heavy:   { branch: '┣━━ ', last: '┗━━ ', vert: '┃   ', space: '    ' },
-  ascii:   { branch: '+-- ', last: '`-- ', vert: '|   ', space: '    ' },
-};
+// The connectors live in `./chars.js`, shared with the interactive widget in
+// tui/widgets/tree.ts. Until v1.12.2 each module carried its own copy and the
+// two disagreed on width.
+export type { TreeChars, TreeStyle } from './chars.js';
+import { TREE_CHARS as STYLES, type TreeStyle } from './chars.js';
 
 // ─────────────────────────────────────────────
 //  Validation helpers

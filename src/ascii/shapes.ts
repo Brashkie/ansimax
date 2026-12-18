@@ -8,19 +8,14 @@
 import { termSize, center, visibleLen, truncateAnsi, padEnd } from '../utils/helpers.js';
 import { ensureString } from './fonts.js';
 import { big, stageRender } from './render.js';
-import type { BoxStyle, BoxOptions, DividerOptions, LogoOptions, Dimensions, FontName } from './types.js';
+import type { BoxOptions, DividerOptions, LogoOptions, Dimensions, FontName } from './types.js';
 
-// ── Box-drawing character sets ──
-interface BoxChars { tl: string; tr: string; bl: string; br: string; h: string; v: string }
+// The glyphs live in utils/box-chars, shared with `ascii/table` and
+// `components`. Until v1.12.2 each of the three carried its own copy; this one
+// uses the corners and edges and leaves the junctions to the table.
+import { BOX_CHARS } from '../utils/box-chars.js';
 
-const BOX_STYLES: Record<BoxStyle, BoxChars> = {
-  single:  { tl: '┌', tr: '┐', bl: '└', br: '┘', h: '─', v: '│' },
-  double:  { tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║' },
-  rounded: { tl: '╭', tr: '╮', bl: '╰', br: '╯', h: '─', v: '│' },
-  heavy:   { tl: '┏', tr: '┓', bl: '┗', br: '┛', h: '━', v: '┃' },
-  dashed:  { tl: '┌', tr: '┐', bl: '└', br: '┘', h: '╌', v: '╎' },
-  ascii:   { tl: '+', tr: '+', bl: '+', br: '+', h: '-', v: '|' },
-};
+const BOX_STYLES = BOX_CHARS;
 
 export const boxStyleNames = Object.keys(BOX_STYLES) as Array<keyof typeof BOX_STYLES>;
 

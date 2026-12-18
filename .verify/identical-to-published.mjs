@@ -21,7 +21,7 @@ import { dirname, resolve, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const REFERENCE = process.argv[2] ?? '1.12.0';
+const REFERENCE = process.argv[2] ?? '1.12.1';
 const fetchReference = (version) => {
   if (existsSync(version)) return resolve(version);
   const work = mkdtempSync(join(tmpdir(), 'ansimax-ref-'));
@@ -463,6 +463,113 @@ const check = (name, count, differing, note) => {
     if (want.length === 1 && got.length === 1 && want[0] !== 'unknown' && got[0] !== want[0]) rdiff++;
   }
   check('createInputReader vs parseKeys', rcount, rdiff, 'same answer on whole sequences');
+}
+
+// ── v1.12.2: the cleanup must not have moved a single glyph ──────────────
+//
+// Three box-drawing tables became one, two tree-connector tables became one,
+// and a pixel predicate that existed twice became one. Every module that drew
+// with those copies has to draw exactly what it drew before — which the suite
+// checks for the cases it covers and this checks for the rest.
+{
+  const styles = ['single', 'double', 'rounded', 'heavy', 'ascii', 'dashed'];
+  const treeStyles = ['normal', 'rounded', 'heavy', 'ascii'];
+
+  // `ascii.box`, every style, several shapes and widths.
+  let count = 0;
+  let differing = 0;
+  for (const style of styles) {
+    for (const width of [10, 24, 40]) {
+      for (const text of ['hi', 'a longer line that will wrap somewhere', '']) {
+        for (const padding of [0, 1, 2]) {
+          count++;
+          const args = [text, { style, width, padding }];
+          if (JSON.stringify(NEW.ascii.box(...args)) !== JSON.stringify(REF.ascii.box(...args))) {
+            differing++;
+          }
+        }
+      }
+    }
+  }
+  check('ascii.box, every style', count, differing, 'three glyph tables became one');
+
+  // `ascii.table`, every border style, with and without a header.
+  count = 0;
+  differing = 0;
+  const rows = [['Name', 'Size'], ['index.ts', '4096'], ['app.ts', '128']];
+  for (const style of ['single', 'double', 'rounded', 'heavy', 'ascii', 'none']) {
+    for (const header of [true, false]) {
+      for (const align of ['left', 'center', 'right']) {
+        count++;
+        const args = [rows, { border: style, header, align }];
+        if (JSON.stringify(NEW.ascii.table(...args)) !== JSON.stringify(REF.ascii.table(...args))) {
+          differing++;
+        }
+      }
+    }
+  }
+  check('ascii.table, every border', count, differing, 'junction glyphs renamed, not changed');
+
+  // The component table, which held the copy that was missing a style.
+  count = 0;
+  differing = 0;
+  for (const border of ['single', 'double', 'rounded', 'heavy']) {
+    for (const header of [true, false]) {
+      count++;
+      const args = [rows, { border, header }];
+      if (JSON.stringify(NEW.components.table(...args)) !== JSON.stringify(REF.components.table(...args))) {
+        differing++;
+      }
+    }
+  }
+  check('components.table', count, differing, 'the copy that had no ascii style');
+
+  // `renderTree`, every style, over shapes that exercise every connector.
+  count = 0;
+  differing = 0;
+  const shapes = [
+    { label: 'r' },
+    { label: 'r', children: [{ label: 'a' }] },
+    { label: 'r', children: [{ label: 'a' }, { label: 'b' }] },
+    {
+      label: 'r',
+      children: [
+        { label: 'a', children: [{ label: 'a1' }, { label: 'a2' }] },
+        { label: 'b', children: [{ label: 'b1', children: [{ label: 'b2' }] }] },
+        { label: 'c' },
+      ],
+    },
+    { label: 'r', children: [{ label: 'multi\nline' }, { label: 'last' }] },
+  ];
+  for (const style of treeStyles) {
+    for (const shape of shapes) {
+      for (const indent of [0, 2]) {
+        count++;
+        const args = [shape, { style, indent }];
+        if (NEW.renderTree(...args) !== REF.renderTree(...args)) differing++;
+      }
+    }
+  }
+  check('renderTree, every style', count, differing, 'the connectors the widget now shares');
+
+  // The PNG and terminal-protocol encoders shared an alpha predicate under two
+  // names. Grids with ragged rows and null cells are the cases it answers.
+  count = 0;
+  differing = 0;
+  const grids = [
+    [[{ r: 1, g: 2, b: 3 }]],
+    [[{ r: 1, g: 2, b: 3, a: 1 }], [{ r: 4, g: 5, b: 6, a: 1 }]],
+    [[{ r: 1, g: 2, b: 3, a: 0.5 }]],
+    [[{ r: 1, g: 2, b: 3 }, { r: 4, g: 5, b: 6 }], [{ r: 7, g: 8, b: 9 }]],
+    [[{ r: 1, g: 2, b: 3 }, null]],
+  ];
+  for (const pixels of grids) {
+    count++;
+    const a = NEW.encodePNG(pixels);
+    const b = REF.encodePNG(pixels);
+    if (Buffer.from(a).toString('base64') !== Buffer.from(b).toString('base64')) differing++;
+  }
+  check('encodePNG, ragged and transparent', count, differing, 'one alpha predicate, was two');
 }
 
 let total = 0;

@@ -14,6 +14,14 @@
  *  1. CONSUME THE RESULT. V8 deletes work whose result is never used. An
  *     earlier hand-rolled run showed cache *misses* beating cache *hits*,
  *     which was pure dead-code elimination.
+ *  2a. DO NOT A/B TWO BUILDS THROUGH ONE CALL SITE. Loading the published
+ *     build and this one into the same process and timing them alternately
+ *     makes the call site megamorphic, and the module loaded *second* pays
+ *     for it. Measured on v1.12.2: `visibleLen` on a short ASCII word came
+ *     out 1.47x slower for the new build, and 1.45x slower for the published
+ *     one when the load order was swapped — on a function whose compiled
+ *     source was byte-identical between the two. Compare builds in separate
+ *     processes, or compare the compiled function first and save the time.
  *  2. ROTATE THE INPUT. With a constant argument and a pure function, V8
  *     hoists the call out of the loop (loop-invariant code motion) and you
  *     end up timing one call amortized over N iterations — we measured an

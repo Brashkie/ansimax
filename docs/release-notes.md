@@ -8,6 +8,130 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.12.2 — One cursor, one box, one tree
+
+A cleanup release. No new API, no new behaviour — except where two copies of
+the same thing disagreed, which turned out to be the interesting part.
+
+The duplications were found by measuring rather than by reading:
+`.verify/find-duplication.mjs` normalizes every function body to its shape and
+hashes it, compares literal tables, and compares a table's *values* ignoring
+its keys. **17 cross-file duplications** at the start, **4** at the end, and
+those four are triaged in the checker itself with the reason each one stays.
+
+`npm run verify:algos` compares this build against the published **1.12.1**
+over **1,718,624** inputs and reports zero differing — with new sections for
+every module the cleanup touched: `ascii.box` in all six styles,
+`ascii.table` in all six borders, `components.table`, `renderTree` in all four
+styles over five shapes, and `encodePNG` over ragged and transparent grids.
+
+#### Fixed — a spinner revealed the cursor an animation still wanted hidden
+
+Three modules each kept their own reference count for cursor visibility.
+Inside one module that works. Between them it does not, and `loaders` carried
+a comment arguing for the split the wrong way round: *"scoped here since
+loaders and animations may both run independently"* — which is the argument
+for sharing the count, not for copying it.
+
+Measured on 1.12.1, an animation and a spinner running together:
+
+```
+animation hides      HIDE   ← animations' counter 0 -> 1
+spinner starts       HIDE   ← loaders' counter 0 -> 1, hides again
+spinner stops        SHOW   ← and reveals it, mid-animation
+animation releases   SHOW
+```
+
+With one owner that is `HIDE`, nothing, nothing, `SHOW`.
+
+`utils/cursor-owner.ts` holds the count. `resetCursorRefCount`,
+`resetFramesCursorCount` and `resetLoaderCursorCount` all still exist and all
+now reset the one counter, which is what makes them agree.
+
+#### Fixed — nine process listeners restoring one cursor
+
+A fourth copy of the crash-handler block lived in `utils/ansi.ts`, and that
+one already runs on the first `hideCursor()`. So the three modules were
+installing a second, identical set on top of handlers that were already there.
+Measured, after a spinner and a frame playback:
+
+```
+1.12.1   exit=3  SIGINT=3  SIGTERM=3
+1.12.2   exit=1  SIGINT=1  SIGTERM=1
+```
+
+Node starts warning at eleven.
+
+#### Changed — the tree widget draws the connectors the renderer draws
+
+`renderTree` and `createTree` both drew trees and each carried its own glyphs.
+They disagreed:
+
+```
+renderTree        createTree (1.12.1)
+├── index.ts      ├─ index.ts
+│   └── app.ts    │  └─ app.ts
+```
+
+Four cells against three, in one library, for one shape. `trees/chars.ts` now
+holds the table and both read it, so **`createTree` renders four cells wide**
+— a visible change, and the reason it lands one release after the widget
+shipped rather than later.
+
+The widget gains the other three styles with it:
+
+```js
+createTree({ roots, style: 'ascii' });
+// v src
+// +-- index.ts
+// `-- > tui
+```
+
+The markers follow the style, because a terminal that cannot draw `├──`
+cannot draw `▾` either: `ascii` gives `v` and `>`. An unknown style falls back
+to `normal` rather than drawing nothing.
+
+#### Changed — one box-drawing table, not three
+
+`ascii/table.ts`, `components/index.ts` and `ascii/shapes.ts` each carried the
+glyphs. The first two held the same four styles under different key names
+(`ml` for `teeRight`, `cx` for `cross`), which is why the literal comparison
+could not see it and the value comparison could. They also **disagreed on
+which styles exist**: `components` had no `ascii` border, so the same library
+could draw an ASCII table and not an ASCII panel, and nobody decided that.
+
+`utils/box-chars.ts` holds all six styles and the full junction set. Every
+module's own style union is unchanged — widening a public surface is a
+decision for another release, not a side effect of removing a copy.
+
+#### Cleaned up
+
+- `gridHasAlpha` and `hasTransparency` were the same function under two names,
+  in the two encoders that have to agree about what a missing pixel means.
+  One of them now, in `images/pixels.ts`.
+- `createCommandPalette` and `createTextArea` each wrote out the change-report
+  logic that `widget.ts` already exports as `reportChange` — the duplication
+  that makes a contract advisory. Both call it now.
+- The idempotent unsubscribe closure in `tui/bus.ts` and `tui/router.ts` is
+  `detachOnce`. The bus keeps a Map-of-lists variant and says why.
+- `dimension` in `tui/app.ts` and `size` in `plugins/renderer.ts` were one
+  rule with two answers for "nothing". `pickSize` answers the shared part.
+- The coded-error pattern — build, cast, attach `code`, throw — was written
+  out at five call sites. `codedError` does it.
+
+#### Verification
+
+```
+tsc, biome                 clean, 177 files
+jest                       5,143 tests / 65 suites
+coverage                   100% statements, functions, lines
+verify:docs                examples, links, documented outputs, claims
+find-duplication           17 -> 4, all four triaged with a reason
+verify:algos               1,718,624 comparisons vs 1.12.1, 0 differing
+```
+
+---
+
 ### v1.12.1 — The input layer: three bugs, and the protocol that ends them
 
 A patch release that began as "add the kitty keyboard protocol" and turned up

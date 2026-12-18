@@ -94,12 +94,12 @@ describe('createTree — guides (v1.12.1)', () => {
     });
     expect(tree.render().map((r) => r.trimEnd())).toEqual([
       '▾ src',
-      '├─ index.ts',
-      '├─ ▾ tui',
-      '│  ├─ app.ts',
-      '│  └─ ▾ widgets',
-      '│     └─ tree.ts',
-      '└─ ▸ utils',
+      '├── index.ts',
+      '├── ▾ tui',
+      '│   ├── app.ts',
+      '│   └── ▾ widgets',
+      '│       └── tree.ts',
+      '└── ▸ utils',
       '▸ docs',
     ]);
   });
@@ -423,10 +423,10 @@ describe('createTree — in a tree of nodes (v1.12.1)', () => {
 
   it('toggles when the twisty itself is clicked', () => {
     const tree = createTree({ roots: fileTree(), expanded: ['src'], height: 10, width: 20 });
-    // Row 2 is `├─ ▸ tui`: the mark sits right after the three-cell connector.
-    tree.spec.onClick?.(click(3, 2));
+    // Row 2 is `├── ▸ tui`: the mark sits right after the four-cell connector.
+    tree.spec.onClick?.(click(4, 2));
     expect(tree.isExpanded('src/tui')).toBe(true);
-    tree.spec.onClick?.(click(3, 2));
+    tree.spec.onClick?.(click(4, 2));
     expect(tree.isExpanded('src/tui')).toBe(false);
   });
 
@@ -486,5 +486,63 @@ describe('createTree — corners (v1.12.1)', () => {
       width: 20,
     });
     expect(tree.reveal('buried')).toBe(false);
+  });
+});
+
+describe('createTree — one table of connectors (v1.12.2)', () => {
+  it('draws the same connectors the static renderer does', () => {
+    // Two modules drew trees and each carried its own glyphs: four cells in
+    // `renderTree`, three in the widget, in the same library.
+    const tree = createTree({
+      roots: [{ id: 'r', label: 'r', children: [
+        { id: 'a', label: 'a' },
+        { id: 'b', label: 'b', children: [{ id: 'c', label: 'c' }] },
+      ] }],
+      expanded: ['r', 'b'],
+      height: 6,
+      width: 20,
+    });
+    expect(tree.render().map((r) => r.trimEnd())).toEqual([
+      '▾ r',
+      '├── a',
+      '└── ▾ b',
+      '    └── c',
+    ]);
+  });
+
+  it('takes every style the static renderer takes', () => {
+    const roots = [{ id: 'r', label: 'r', children: [{ id: 'a', label: 'a' }] }];
+    const rows = (style: 'normal' | 'rounded' | 'heavy' | 'ascii'): string[] =>
+      createTree({ roots, expanded: ['r'], height: 4, width: 14, style })
+        .render().map((r) => r.trimEnd());
+
+    expect(rows('normal')).toEqual(['▾ r', '└── a']);
+    expect(rows('rounded')).toEqual(['▾ r', '╰── a']);
+    expect(rows('heavy')).toEqual(['▾ r', '┗━━ a']);
+    // The markers follow the style: a terminal that cannot draw `└──` cannot
+    // draw `▾` either, so `ascii` has to change both or it changes nothing.
+    expect(rows('ascii')).toEqual(['v r', '`-- a']);
+  });
+
+  it('falls back to normal for a style it does not know', () => {
+    const tree = createTree({
+      roots: [{ id: 'r', label: 'r', children: [{ id: 'a', label: 'a' }] }],
+      expanded: ['r'],
+      height: 4,
+      width: 14,
+      style: 'neon' as unknown as 'normal',
+    });
+    expect(tree.render().map((r) => r.trimEnd())).toEqual(['▾ r', '└── a']);
+  });
+
+  it('still lets a caller override the markers', () => {
+    const tree = createTree({
+      roots: [{ id: 'r', label: 'r', children: [{ id: 'a', label: 'a' }] }],
+      height: 4,
+      width: 14,
+      style: 'ascii',
+      markers: { open: '-', closed: '+' },
+    });
+    expect(tree.render()[0]?.trimEnd()).toBe('+ r');
   });
 });

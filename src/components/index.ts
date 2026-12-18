@@ -19,6 +19,7 @@ import {
   // v1.4.2 — further consolidation
   ensureString, clampNonNeg, clampPositiveInt as clampPositive,
 } from '../utils/helpers.js';
+import { BOX_CHARS, type BoxCharSet } from '../utils/box-chars.js';
 import { ascii } from '../ascii/index.js';
 import { gradient as gradientFn } from '../colors/index.js';
 
@@ -74,18 +75,11 @@ export interface TableOptions {
   maxColWidth?: number | null;
 }
 
-interface TableBorderChars {
-  tl: string; tr: string; bl: string; br: string;
-  h: string; v: string; ml: string; mr: string;
-  mt: string; mb: string; cx: string;
-}
-
-const TABLE_BORDERS: Record<TableBorderStyle, TableBorderChars> = {
-  single:  { tl: '┌', tr: '┐', bl: '└', br: '┘', h: '─', v: '│', ml: '├', mr: '┤', mt: '┬', mb: '┴', cx: '┼' },
-  double:  { tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║', ml: '╠', mr: '╣', mt: '╦', mb: '╩', cx: '╬' },
-  rounded: { tl: '╭', tr: '╮', bl: '╰', br: '╯', h: '─', v: '│', ml: '├', mr: '┤', mt: '┬', mb: '┴', cx: '┼' },
-  heavy:   { tl: '┏', tr: '┓', bl: '┗', br: '┛', h: '━', v: '┃', ml: '┣', mr: '┫', mt: '┳', mb: '┻', cx: '╋' },
-};
+// The glyphs live in utils/box-chars, shared with `ascii/table` and
+// `ascii/shapes`. This module's own style union stays as it was — the shared
+// table offers more styles than this surface does, and widening it is a
+// decision for another release, not a side effect of removing a copy.
+const TABLE_BORDERS: Record<TableBorderStyle, BoxCharSet> = BOX_CHARS;
 
 /**
  * Render a 2D array of strings as a bordered table.
@@ -199,14 +193,14 @@ export const table = (rows: string[][], opts: TableOptions = {}): string => {
   };
 
   const lines: string[] = [];
-  lines.push(rowSep(b.tl, b.mt, b.tr, b.h));
+  lines.push(rowSep(b.tl, b.teeDown, b.tr, b.h));
   processedRows.forEach((row, ri) => {
     lines.push(renderRow(row, ri === 0 && header));
     if (ri === 0 && header && processedRows.length > 1) {
-      lines.push(rowSep(b.ml, b.cx, b.mr, b.h));
+      lines.push(rowSep(b.teeRight, b.cross, b.teeLeft, b.h));
     }
   });
-  lines.push(rowSep(b.bl, b.mb, b.br, b.h));
+  lines.push(rowSep(b.bl, b.teeUp, b.br, b.h));
   return lines.join('\n');
 };
 

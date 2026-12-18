@@ -32,7 +32,7 @@ import type { Selection, SelectionPoint } from '../../buffer/selection.js';
 import { normalizeSelection } from '../../buffer/selection.js';
 import { graphemes } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
-import type { Widget, WidgetOptions } from '../widget.js';
+import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
 
 /** How a {@link createTextArea} behaves. @since 1.12.0 */
 export interface TextAreaOptions extends WidgetOptions<string> {
@@ -194,11 +194,12 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
     return { x: snap(line, x), y };
   };
 
+  // `reportChange` is the widget contract's own answer to this — these two
+  // widgets each wrote it out instead of calling it, which is the kind of
+  // duplication that makes a contract advisory.
   const announce = (): void => {
     const next = text();
-    if (next === lastReported) return;
-    lastReported = next;
-    if (typeof options.onChange === 'function') options.onChange(next);
+    if (reportChange(lastReported, next, options.onChange)) lastReported = next;
   };
 
   const snapshot = (): Snapshot => ({

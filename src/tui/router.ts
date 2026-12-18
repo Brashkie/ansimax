@@ -27,6 +27,7 @@
  * @since 1.10.4
  */
 
+import { detachOnce } from '../utils/helpers.js';
 import { signal } from './signal.js';
 import type { Dispose, Readable } from './signal.js';
 
@@ -413,13 +414,7 @@ export const createRouter = <T = unknown>(
     beforeEach(guard) {
       if (typeof guard !== 'function') return () => {};
       guards.push(guard);
-      let live = true;
-      return (): void => {
-        if (!live) return;
-        live = false;
-        const i = guards.indexOf(guard);
-        if (i >= 0) guards.splice(i, 1);
-      };
+      return detachOnce(guards, guard);
     },
     routes: ordered,
   };

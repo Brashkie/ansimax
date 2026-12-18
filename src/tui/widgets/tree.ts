@@ -35,6 +35,7 @@
  */
 
 import type { KeyEvent } from '../../input/index.js';
+import { TREE_INDENT, treeChars, type TreeStyle } from '../../trees/chars.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
@@ -83,8 +84,18 @@ export interface TreeOptions<T = unknown> extends WidgetOptions<TreeSelection<T>
   height?: number;
   /** Total width in cells. Default `40`. */
   width?: number;
-  /** Cells per level. Default `2`. Ignored while `guides` is on, which uses 2. */
+  /** Cells per level when the guides are off. Default `2`. */
   indent?: number;
+  /**
+   * Which connectors to draw, from the same table the static `renderTree`
+   * uses. Default `'normal'`.
+   *
+   * `'ascii'` is the one worth knowing about: a terminal with no box-drawing
+   * support renders `├──` as mojibake, and this is the way out.
+   *
+   * @since 1.12.2
+   */
+  style?: TreeStyle;
   /**
    * Draw `├─`, `└─` and `│` connectors. Default `true`.
    *
@@ -97,7 +108,10 @@ export interface TreeOptions<T = unknown> extends WidgetOptions<TreeSelection<T>
   expanded?: readonly string[];
   /** Rows of context kept beyond the cursor. Default `0`. */
   margin?: number;
-  /** Marks for an open and a closed branch. Default `'▾'` and `'▸'`. */
+  /**
+   * Marks for an open and a closed branch. Default the style's own — `'▾'`
+   * and `'▸'`, or `'v'` and `'>'` under `'ascii'`.
+   */
   markers?: { readonly open?: string; readonly closed?: string };
   /** Called when a branch opens or closes. */
   onToggle?: (node: TreeItem<T>, expanded: boolean) => void;
@@ -194,12 +208,12 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
   const height = Math.max(1, whole(options?.height, 10));
   const width = Math.max(1, whole(options?.width, 40));
   const guides = options?.guides !== false;
-  // With guides on the indentation *is* the connector — an elbow, a dash and
-  // the space that keeps the label off it — so it is three cells and letting
-  // it be configured would draw `├─ ` into a channel too narrow for it.
-  const indent = guides ? 3 : Math.max(1, whole(options?.indent, 2));
-  const open = typeof options?.markers?.open === 'string' ? options.markers.open : '▾';
-  const closed = typeof options?.markers?.closed === 'string' ? options.markers.closed : '▸';
+  const chars = treeChars(options?.style);
+  // With guides on the indentation *is* the connector, so its width is the
+  // table's and not the caller's: a narrower channel would cut `├── ` in half.
+  const indent = guides ? TREE_INDENT : Math.max(1, whole(options?.indent, 2));
+  const open = typeof options?.markers?.open === 'string' ? options.markers.open : chars.open;
+  const closed = typeof options?.markers?.closed === 'string' ? options.markers.closed : chars.closed;
 
   let roots: readonly TreeItem<T>[] = Array.isArray(options?.roots) ? options.roots : [];
   const expanded = new Set<string>(
@@ -353,12 +367,12 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
     if (row.depth === 0) return '';
     if (!guides) return ' '.repeat(row.depth * indent);
 
-    const parts: string[] = [row.last ? '└─ ' : '├─ '];
+    const parts: string[] = [row.last ? chars.last : chars.branch];
     let parent = row.parent;
     while (parent >= 0) {
       const up = all[parent] as Row<T>;
       if (up.depth === 0) break;
-      parts.push(up.last ? '   ' : '│  ');
+      parts.push(up.last ? chars.space : chars.vert);
       parent = up.parent;
     }
     return parts.reverse().join('');

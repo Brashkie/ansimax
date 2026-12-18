@@ -26,7 +26,6 @@
 import {
   cursor, screen,
   write, writeln,
-  hideCursor, showCursor,
   sleep, FRAME_MS,
   stripAnsi,
   supportsColor,
@@ -112,71 +111,24 @@ const clampFps = (fps: unknown, fallback: number): number => {
 //  hidden. Ref-counted helpers keep hide/show idempotent across
 //  overlapping ranges.
 // ─────────────────────────────────────────────
+//  Cursor visibility
+//
+//  One reference count, shared with `animations` and `loaders` — see
+//  utils/cursor-owner. Each of the three kept its own until v1.12.2, which
+//  meant whichever finished first revealed the cursor the others still
+//  wanted hidden.
+// ─────────────────────────────────────────────
 
-let _cursorHiddenCount = 0;
-
-const hideCursorSafe = (): void => {
-  if (_cursorHiddenCount === 0) {
-    try { hideCursor(); } catch { /* stream torn down — best-effort */ }
-  }
-  _cursorHiddenCount++;
-};
-
-const showCursorSafe = (): void => {
-  if (_cursorHiddenCount > 0) _cursorHiddenCount--;
-  if (_cursorHiddenCount === 0) {
-    try { showCursor(); } catch { /* best-effort */ }
-  }
-};
+import {
+  acquireCursor as hideCursorSafe,
+  registerCrashHandlers,
+  releaseCursor as showCursorSafe,
+  resetCursorOwner,
+} from '../utils/cursor-owner.js';
 
 /** For tests — reset cursor ref count. */
 export const resetFramesCursorCount = (): void => {
-  _cursorHiddenCount = 0;
-};
-
-// ─────────────────────────────────────────────
-//  Crash-safe cursor restore
-//
-//  If the app dies mid-playback (uncaught exception, SIGINT, SIGTERM),
-//  the cursor escape is written directly so the user's shell isn't
-//  left with an invisible cursor.
-// ─────────────────────────────────────────────
-
-let _crashHandlersRegistered = false;
-
-/* istanbul ignore next — env detection has many branches */
-const isTestEnv = (): boolean => (
-  process.env['JEST_WORKER_ID'] !== undefined ||
-  process.env['VITEST'] !== undefined ||
-  process.env['NODE_ENV'] === 'test'
-);
-
-/* istanbul ignore next — crash handler body fires only on real exit/SIGINT/SIGTERM */
-const installCrashHandlersImpl = (): void => {
-  const restore = (): void => {
-    if (_cursorHiddenCount > 0) {
-      try {
-        if (process.stdout && typeof process.stdout.write === 'function') {
-          process.stdout.write(cursor.show());
-        }
-      } catch { /* nothing to do at this point */ }
-      _cursorHiddenCount = 0;
-    }
-  };
-  process.on('exit', restore);
-  process.on('SIGINT',  () => { restore(); process.exit(130); });
-  process.on('SIGTERM', () => { restore(); process.exit(143); });
-};
-
-const registerCrashHandlers = (): void => {
-  if (_crashHandlersRegistered) return;
-  /* istanbul ignore next — guards against worker/sandbox without process.on */
-  if (!process || typeof process.on !== 'function') return;
-  _crashHandlersRegistered = true;
-  // Skip in test environments — listeners keep the worker alive
-  if (isTestEnv()) return;
-  /* istanbul ignore next — unreachable in test env */
-  installCrashHandlersImpl();
+  resetCursorOwner();
 };
 
 // ─────────────────────────────────────────────

@@ -179,7 +179,16 @@ const _installCursorRestoreImpl = (): void => {
   process.on('SIGTERM', () => { restore(); process.exit(143); });
 };
 
-const _registerCursorRestore = (): void => {
+/**
+ * Install the exit/SIGINT/SIGTERM handlers that bring the cursor back.
+ *
+ * Idempotent, and a no-op in a test runner. `hideCursor` calls it, so the
+ * common path needs nothing; it is exported for `utils/cursor-owner`, which
+ * used to install a second, identical set of handlers of its own.
+ *
+ * @since 1.12.2
+ */
+export const registerCursorRestore = (): void => {
   if (_exitHandlerRegistered) return;
   /* istanbul ignore next — guards against worker/sandbox without process.on */
   if (!process || typeof process.on !== 'function') return;
@@ -196,7 +205,7 @@ const _registerCursorRestore = (): void => {
  * leaving the user's shell in a clean state.
  */
 export const hideCursor = (): boolean => {
-  _registerCursorRestore();
+  registerCursorRestore();
   return safeStreamWrite(process.stdout, cursor.hide());
 };
 
