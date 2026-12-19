@@ -22,6 +22,21 @@
  *     one when the load order was swapped — on a function whose compiled
  *     source was byte-identical between the two. Compare builds in separate
  *     processes, or compare the compiled function first and save the time.
+ *  2b. A `--check` REGRESSION IS A HYPOTHESIS, NOT A RESULT. The baseline was
+ *     saved in another run, on a machine in another state; the harness itself
+ *     adds a layer of indirection the real caller does not have. Before
+ *     believing a regression, diff the compiled function against the
+ *     published build, and if it is byte-identical, time it alone in its own
+ *     process. Measured on v1.13.0: `--check` flagged `visibleLen` (2 cases)
+ *     and `renderFrame` (3 cases) at 1.61x-1.85x slower. Both functions are
+ *     byte-identical to the published 1.12.2, and timed alone in separate
+ *     processes they are the same speed:
+ *
+ *       visibleLen/ascii-1kb      new 3.10-3.22 µs   published 3.16-3.21 µs
+ *       renderFrame/80x24-1-edit  new 1.042-1.065    published 1.062-1.075
+ *
+ *     The baseline was deliberately NOT re-saved: moving it would hide the
+ *     next real regression behind this run's noise.
  *  2. ROTATE THE INPUT. With a constant argument and a pure function, V8
  *     hoists the call out of the loop (loop-invariant code motion) and you
  *     end up timing one call amortized over N iterations — we measured an

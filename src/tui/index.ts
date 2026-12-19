@@ -109,6 +109,36 @@ export type {
   Command, CommandPalette, CommandPaletteOptions, PaletteMatch,
 } from './widgets/palette.js';
 
+// ── v1.13.0 — Phase 17: the rest of the gallery ───────────────────────
+export { createLogView } from './widgets/log.js';
+export type { LogView, LogViewOptions } from './widgets/log.js';
+export { createSplit } from './widgets/split.js';
+export type { Split, SplitOptions, SplitSizes } from './widgets/split.js';
+export { createStatusBar, createToasts } from './widgets/chrome.js';
+export type {
+  StatusBar, StatusBarOptions, Toast, ToastKind, Toasts, ToastsOptions,
+} from './widgets/chrome.js';
+export { createMenu, createMenuBar } from './widgets/menu.js';
+export type { Menu, MenuBar, MenuBarSpec, MenuEntry, MenuSpec } from './widgets/menu.js';
+
+// ── v1.13.0 — Phase 17: controls and forms ────────────────────────────
+export { createCheckbox, createSwitch, createRadioGroup, createSlider } from './widgets/controls.js';
+export type {
+  Checkbox, CheckboxOptions, Switch, SwitchOptions,
+  RadioGroup, RadioGroupOptions, RadioOption, Slider, SliderOptions,
+} from './widgets/controls.js';
+export { createForm, validators } from './form.js';
+export type { Form, FieldSpec, FormOptions, FieldError, FieldCheck } from './form.js';
+
+// ── v1.13.0 — Phase 17: boxes before content ──────────────────────────
+export {
+  solveLayout, drawChrome, fitToBox, usesSizing, edgesOf, borderStyleOf,
+  fixedOf, fractionOf,
+} from './layout.js';
+export type {
+  Box, Edges, LayoutNodeInput, Overflow, Padding, SizingSpec, Size, SolvedBox,
+} from './layout.js';
+
 // ── v1.12.1 — the tree, and the input layer the widgets sit on ─────────
 export { createTree } from './widgets/tree.js';
 export type { Tree, TreeItem, TreeOptions, TreeSelection } from './widgets/tree.js';
@@ -122,6 +152,20 @@ import { createTextArea as _textArea } from './widgets/textarea.js';
 import { createModal as _modal, createTabs as _tabs } from './widgets/tabs.js';
 import { createCommandPalette as _palette } from './widgets/palette.js';
 import { createTree as _tree } from './widgets/tree.js';
+import {
+  createCheckbox as _checkbox, createRadioGroup as _radioGroup,
+  createSlider as _slider, createSwitch as _switch,
+} from './widgets/controls.js';
+import { createForm as _form, validators as _validators } from './form.js';
+import { createLogView as _logView } from './widgets/log.js';
+import { createSplit as _split } from './widgets/split.js';
+import { createStatusBar as _statusBar, createToasts as _toasts } from './widgets/chrome.js';
+import { createMenu as _menu, createMenuBar as _menuBar } from './widgets/menu.js';
+import {
+  borderStyleOf as _borderStyleOf, drawChrome as _drawChrome, edgesOf as _edgesOf,
+  fitToBox as _fitToBox, fixedOf as _fixedOf, fractionOf as _fractionOf,
+  solveLayout as _solveLayout, usesSizing as _usesSizing,
+} from './layout.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
@@ -154,4 +198,25 @@ export const tui = {
   palette: _palette,
   // v1.12.1
   tree: _tree,
+  // v1.13.0 — Phase 17
+  logView: _logView,
+  split: _split,
+  statusBar: _statusBar,
+  toasts: _toasts,
+  menu: _menu,
+  menuBar: _menuBar,
+  checkbox: _checkbox,
+  switch: _switch,
+  radioGroup: _radioGroup,
+  slider: _slider,
+  form: _form,
+  validators: _validators,
+  solveLayout: _solveLayout,
+  drawChrome: _drawChrome,
+  fitToBox: _fitToBox,
+  usesSizing: _usesSizing,
+  edgesOf: _edgesOf,
+  borderStyleOf: _borderStyleOf,
+  fixedOf: _fixedOf,
+  fractionOf: _fractionOf,
 };

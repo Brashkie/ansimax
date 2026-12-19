@@ -2017,14 +2017,150 @@ describe('barrel coverage — v1.11.0', () => {
     expect(reader.feed('\x1b[')).toEqual([]);
     expect(reader.feed('A')).toEqual([{ type: 'key', key: expect.objectContaining({ name: 'up' }) }]);
 
-    const tree = main.createTree({
+    const tree0 = main.createTree({
       roots: [{ id: 'a', label: 'a', children: [{ id: 'a/b', label: 'b' }] }],
       height: 4,
       width: 12,
     });
-    expect(tree.value.id).toBe('a');
-    tree.expand('a');
-    expect(tree.rows).toBe(2);
+    expect(tree0.value.id).toBe('a');
+    tree0.expand('a');
+    expect(tree0.rows).toBe(2);
+  });
+
+  it('exports the v1.13.0 layout engine', async () => {
+    const main = await import('../index.js');
+    for (const name of ['solveLayout', 'drawChrome', 'fitToBox'] as const) {
+      expect(typeof (main as Record<string, unknown>)[name]).toBe('function');
+    }
+    const tui = main.default.tui as Record<string, unknown>;
+    expect(tui.solveLayout).toBe(main.solveLayout);
+    expect(tui.drawChrome).toBe(main.drawChrome);
+    expect(tui.fitToBox).toBe(main.fitToBox);
+    expect(typeof tui.usesSizing).toBe('function');
+    expect(typeof tui.edgesOf).toBe('function');
+    expect(typeof tui.borderStyleOf).toBe('function');
+    expect(typeof tui.fixedOf).toBe('function');
+    expect(typeof tui.fractionOf).toBe('function');
+
+    // And they work through the barrel, not merely exist on it.
+    const solved = main.solveLayout(
+      {
+        spec: { layout: 'columns' },
+        children: [
+          { spec: { width: 10 }, children: [], intrinsic: { width: 0, height: 0 } },
+          { spec: { width: '1fr' }, children: [], intrinsic: { width: 0, height: 0 } },
+        ],
+        intrinsic: { width: 0, height: 0 },
+      },
+      { width: 30, height: 4 },
+    );
+    expect(solved[1]?.box.width).toBe(10);
+    expect(solved[2]?.box.width).toBe(20);
+    expect(main.drawChrome(['hi'], { width: 6, height: 3 }, { border: true })[0]).toBe('┌────┐');
+    expect(main.fitToBox(['a', 'b', 'c'], { width: 1, height: 2 }, { overflow: 'hidden' }))
+      .toEqual(['a', 'b']);
+  });
+
+  it('exports the v1.13.0 controls and form', async () => {
+    const main = await import('../index.js');
+    for (const name of [
+      'createCheckbox', 'createSwitch', 'createRadioGroup', 'createSlider', 'createForm',
+    ] as const) {
+      expect(typeof (main as Record<string, unknown>)[name]).toBe('function');
+    }
+    expect(typeof main.validators.required).toBe('function');
+
+    const tui = main.default.tui as Record<string, unknown>;
+    expect(tui.checkbox).toBe(main.createCheckbox);
+    expect(tui.switch).toBe(main.createSwitch);
+    expect(tui.radioGroup).toBe(main.createRadioGroup);
+    expect(tui.slider).toBe(main.createSlider);
+    expect(tui.form).toBe(main.createForm);
+    expect(tui.validators).toBe(main.validators);
+
+    // And they work through the barrel.
+    const agree = main.createCheckbox({ label: 'Agree' });
+    const form = main.createForm({
+      fields: [{ name: 'agree', widget: agree, validate: main.validators.required('Needed') }],
+    });
+    expect(form.submit()).toBe(false);
+    expect(form.errorOf('agree')).toBe('Needed');
+    agree.set(true);
+    expect(form.submit()).toBe(true);
+  });
+
+  it('exports the layout primitives from the main barrel too', async () => {
+    // The tui barrel has had these since 1.13.0; the main barrel re-exports
+    // them so `import { edgesOf } from 'ansimax'` works, which is where anyone
+    // writing a custom container reaches first.
+    const main = await import('../index.js');
+    expect(main.usesSizing({ width: 4 })).toBe(true);
+    expect(main.usesSizing({ padding: 1, children: [{}] })).toBe(true);
+    expect(main.usesSizing({})).toBe(false);
+    expect(main.edgesOf(1)).toEqual({ top: 1, right: 1, bottom: 1, left: 1 });
+    expect(main.borderStyleOf(true)).toBe('single');
+    expect(main.fixedOf(7)).toBe(7);
+    expect(main.fractionOf('2fr')).toBe(2);
+  });
+
+  it('exports the v1.13.0 gallery', async () => {
+    const main = await import('../index.js');
+    for (const name of [
+      'createLogView', 'createSplit', 'createStatusBar', 'createToasts',
+      'createMenu', 'createMenuBar',
+    ] as const) {
+      expect(typeof (main as Record<string, unknown>)[name]).toBe('function');
+    }
+    const tui = main.default.tui as Record<string, unknown>;
+    expect(tui.logView).toBe(main.createLogView);
+    expect(tui.split).toBe(main.createSplit);
+    expect(tui.statusBar).toBe(main.createStatusBar);
+    expect(tui.toasts).toBe(main.createToasts);
+    expect(tui.menu).toBe(main.createMenu);
+    expect(tui.menuBar).toBe(main.createMenuBar);
+
+    // And they work through the barrel.
+    const log = main.createLogView({ height: 2, width: 8 });
+    log.append('one', 'two', 'three');
+    expect(log.render().map((r) => r.trimEnd())).toEqual(['two', 'three']);
+    expect(main.createSplit({ total: 20, at: 8, min: 2 }).sizes())
+      .toEqual({ first: 8, second: 11, divider: 1 });
+    expect(main.createStatusBar({ left: ['a'] }).render(3)).toBe('a  ');
+    expect(main.createToasts({ now: () => 0 }).show('hi')).toBe(1);
+    const menu = main.createMenu({ items: [{ id: 'a', label: 'A' }] });
+    menu.openAt();
+    expect(menu.open).toBe(true);
+    expect(main.createMenuBar({ menus: [{ id: 'm', label: 'M' }] }).render(4)).toBe(' M  ');
+  });
+
+  it('exports the layout helpers from the tui barrel and its namespace', async () => {
+    const mod = await import('../tui/index.js');
+    // Both ways in: the named re-export and the namespace object.
+    expect(mod.usesSizing({ width: 4 })).toBe(true);
+    expect(mod.usesSizing({})).toBe(false);
+    expect(mod.edgesOf([1, 2])).toEqual({ top: 1, right: 2, bottom: 1, left: 2 });
+    expect(mod.borderStyleOf(true)).toBe('single');
+    expect(mod.fixedOf(12)).toBe(12);
+    expect(mod.fractionOf('3fr')).toBe(3);
+    expect(mod.tui.usesSizing).toBe(mod.usesSizing);
+    expect(mod.tui.solveLayout).toBe(mod.solveLayout);
+    expect(mod.tui.drawChrome).toBe(mod.drawChrome);
+    expect(mod.tui.fitToBox).toBe(mod.fitToBox);
+
+    // The gallery's named re-exports, which are a separate binding from the
+    // namespace object's.
+    expect(typeof mod.createLogView).toBe('function');
+    expect(typeof mod.createSplit).toBe('function');
+    expect(typeof mod.createStatusBar).toBe('function');
+    expect(typeof mod.createToasts).toBe('function');
+    expect(typeof mod.createMenu).toBe('function');
+    expect(typeof mod.createMenuBar).toBe('function');
+    expect(typeof mod.createCheckbox).toBe('function');
+    expect(typeof mod.createSwitch).toBe('function');
+    expect(typeof mod.createRadioGroup).toBe('function');
+    expect(typeof mod.createSlider).toBe('function');
+    expect(typeof mod.createForm).toBe('function');
+    expect(typeof mod.validators.required).toBe('function');
   });
 
   it('exports the Phase 14 devtools and stylesheet', async () => {

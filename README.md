@@ -509,12 +509,19 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **14** | Reactivity layer (TUI framework) | 8/8 |
 | ✅ | **15** | Interaction & widget library | 9/9 |
 | 🔵 | **16** | AXSS / AXB styling pipeline (separate project) | 0/8 |
+| ✅ | **17** | Layout engine, forms, and the rest of the gallery | 11/11 |
 
-**Phase 15 closed in v1.12.0** — full mouse reporting, gestures with pointer
-capture, a selection model, and a data table, text area, tabs, modal and
-command palette. The honest gap that remains is breadth: Textual's gallery is
-still far wider, and it can serve the same app to a browser, which ansimax
-cannot.
+**Phase 17 closed in v1.13.0** — sizing on the node (`fr`, `min`/`max`,
+padding, borders, `overflow: scroll`) solved by the `solveSizes` that was
+already there, form controls with a validation contract, and a log view,
+split, status bar, toasts and menus. It is the phase that answers phase 15's
+leftover: the widgets existed, and every one of them had to be handed a
+`width: 40` by hand.
+
+The honest gap that remains is breadth: Textual's gallery is still wider, and
+it can serve the same app to a browser, which ansimax cannot. What changed is
+that the next widget is an afternoon rather than an argument about who decides
+its width.
 
 **Phase 16 is a separate project, not a release of this package.** AXB is a
 compiled binary artifact — compact, compressed and not meant to be read by a
@@ -642,6 +649,101 @@ are in **[docs/architecture.md](https://github.com/Brashkie/ansimax/blob/main/do
 The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
+
+### v1.13.0 — Boxes first, then content
+
+Up to 1.12.2 the component tree was *content-driven*: `layout: 'rows' |
+'columns'` plus a `gap`, every node handed the whole terminal as its size, and
+a node's rect taken from whatever its `view` happened to draw. This release
+inverts it — boxes are solved first, then each node draws into its box.
+
+```js
+const { layoutTree } = require('ansimax');
+
+layoutTree({
+  id: 'root', layout: 'columns', gap: 1,
+  children: [
+    { id: 'side', width: 14, border: 'rounded', title: 'Files', view: () => ['a.ts', 'b.ts'] },
+    { id: 'main', width: '1fr', border: 'rounded', title: 'Editor', view: () => ['const x = 1;'] },
+  ],
+}, { width: 40, height: 4 }, null).lines.join('\n');
+```
+
+```
+╭ Files ─────╮ ╭ Editor ───────────────╮
+│a.ts        │ │const x = 1;           │
+│b.ts        │ │                       │
+╰────────────╯ ╰───────────────────────╯
+```
+
+`width` / `height` take a number, a fraction (`'2fr'`) or `'auto'`, with
+`minWidth` / `maxWidth` / `minHeight` / `maxHeight`, `padding`, `border` with
+a `title`, and `overflow: 'visible' | 'hidden' | 'scroll'`.
+
+**No second constraint system.** `src/solver/` has had Cassowary since phase
+11 and this does not use it. A tree layout is hierarchical — once a parent's
+box is known its children are a one-axis fitting problem, and nothing outside
+that parent can change the answer — so `solveLayout` walks parents-first and
+calls the existing `solveSizes` once per parent.
+
+With measurement in place, the controls can read their own width:
+
+```
+checkbox  "[x] Ship it           "
+switch    "Dark mode        [off]"
+slider    "Vol ━━━━━━━●─────── 50"
+radio     "( ) Fast              "
+          "(•) Small             "
+```
+
+and `createForm` can hold fields and errors without owning any layout:
+
+```js
+form.validate();      // false
+form.errors();        // { tls: 'TLS is required' }
+form.firstInvalid();  // 'tls'  ← in field order, so focus lands top-most
+```
+
+Also in this release: `createLogView` (follow mode that lets go when the
+reader scrolls up), `createSplit` (a divider dragged with pointer capture),
+`createStatusBar`, `createToasts` (expiring on read, not on a timer), and
+`createMenu` / `createMenuBar`.
+
+Two fixes worth naming. `compositeLayers` split rows with `[...row]`, so every
+character of an SGR sequence consumed a cell and `\x1b[7mabcdef\x1b[27m`
+composited as **2 visible cells of 6**. And `padding: { left: 1 }` — the long
+form, which is what everyone writes first — fell through a guard and silently
+meant *no padding*; named sides are now a fourth accepted form beside the CSS
+shorthands.
+
+A tree that declares no sizing lays out exactly as it did: `usesSizing` hands
+anything without a sizing property to the original path, and **66 `layoutTree`
+comparisons against the published 1.12.2** say so.
+
+```
+jest               5,341 tests / 68 suites
+coverage           100% statements · functions · lines
+verify:algos       1,718,737 comparisons vs 1.12.2, 0 differing
+find-duplication   4 repeated bodies, 4 triaged, 0 to answer for
+```
+
+### Measured and rejected — five regressions that were not there
+
+`npm run bench:check` flagged `visibleLen` (2 cases) and `renderFrame` (3
+cases) between 1.61x and 1.85x slower. Both functions are **byte-identical**
+to the published 1.12.2 in the compiled bundle, and timed alone, each build in
+its own process:
+
+```
+visibleLen/ascii-1kb      new 3.10-3.22 µs   published 3.16-3.21 µs
+renderFrame/80x24-1-edit  new 1.042-1.065    published 1.062-1.075
+```
+
+The baseline was **not** re-saved. Moving it to match a noisy run is how the
+next real regression gets hidden. The reasoning is recorded in
+`bench/bench.mjs` beside the megamorphic-A/B finding from 1.12.2, so it is not
+re-planned next release.
+
 
 ### v1.12.2 — One cursor, one box, one tree
 

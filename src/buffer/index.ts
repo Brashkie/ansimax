@@ -403,6 +403,46 @@ export interface Layer {
   z?: number;
 }
 
+/**
+ * A row as the cells it occupies, with escape sequences carried along.
+ *
+ * `[...row]` splits a string into code points, which is the right answer until
+ * one of them is `\x1b`: an SGR sequence is five or six code points and
+ * occupies no cells at all, so splitting that way made a coloured row eat its
+ * own width. Measured on 1.12.2, `\x1b[7mabcdef\x1b[27m` composited as two
+ * visible cells instead of six.
+ *
+ * Each sequence is attached to the cell that follows it, so the cell carries
+ * its own styling wherever it lands — which is what makes a layer's colour
+ * survive being clipped at a frame edge. A trailing sequence with no cell
+ * after it is appended to the last one, so a reset is not dropped.
+ */
+const toCells = (row: string): string[] => {
+  if (row.indexOf('\x1b') === -1) return [...row];
+  const cells: string[] = [];
+  let pending = '';
+  const SGR = /^\x1b\[[0-9;:?]*[A-Za-z]/;
+  let at = 0;
+  while (at < row.length) {
+    if (row.charCodeAt(at) === 0x1b) {
+      const match = SGR.exec(row.slice(at));
+      if (match !== null) {
+        pending += match[0];
+        at += match[0].length;
+        continue;
+      }
+    }
+    const cp = String.fromCodePoint(row.codePointAt(at) as number);
+    cells.push(pending + cp);
+    pending = '';
+    at += cp.length;
+  }
+  if (pending !== '' && cells.length > 0) {
+    cells[cells.length - 1] = (cells[cells.length - 1] as string) + pending;
+  }
+  return cells;
+};
+
 /** Options for {@link compositeLayers}. @since 1.8.1 */
 export interface CompositeOptions {
   /**
@@ -460,7 +500,7 @@ export const compositeLayers = (
     for (let r = 0; r < rows.length; r++) {
       const ry = oy + r;
       if (ry < 0 || ry >= h) continue;
-      const cells = [...(rows[r] as string)];
+      const cells = toCells(rows[r] as string);
       const target = grid[ry] as string[];
       for (let c = 0; c < cells.length; c++) {
         const cx = ox + c;
@@ -472,5 +512,13 @@ export const compositeLayers = (
     }
   }
 
-  return grid.map((row) => row.join(''));
+  // A row whose last styled cell was clipped away has lost the reset that was
+  // attached to it, and an unterminated SGR bleeds into whatever is printed
+  // next. Closing it here is four bytes on a row that was styled anyway, and
+  // the alternative is a frame that turns the rest of the terminal red.
+  return grid.map((row) => {
+    const line = row.join('');
+    if (line.indexOf('\x1b') === -1 || /\x1b\[0?m$/.test(line)) return line;
+    return `${line}\x1b[0m`;
+  });
 };

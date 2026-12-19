@@ -21,7 +21,7 @@ import { dirname, resolve, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const REFERENCE = process.argv[2] ?? '1.12.1';
+const REFERENCE = process.argv[2] ?? '1.12.2';
 const fetchReference = (version) => {
   if (existsSync(version)) return resolve(version);
   const work = mkdtempSync(join(tmpdir(), 'ansimax-ref-'));
@@ -570,6 +570,99 @@ const check = (name, count, differing, note) => {
     if (Buffer.from(a).toString('base64') !== Buffer.from(b).toString('base64')) differing++;
   }
   check('encodePNG, ragged and transparent', count, differing, 'one alpha predicate, was two');
+}
+
+// ── v1.13.0: the box-driven path must not touch the block-driven one ─────
+//
+// `layoutTree` grew a second path this release. A tree that declares no
+// sizing has to lay out exactly as it did — `usesSizing` is the switch, and
+// this is what checks that the switch is where it says it is.
+{
+  const view = (text) => () => text;
+  const trees = [
+    { view: view('one') },
+    { children: [{ view: view('a') }, { view: view('b') }] },
+    { layout: 'columns', children: [{ view: view('a') }, { view: view('bb') }] },
+    { layout: 'columns', gap: 2, children: [{ view: view('a') }, { view: view('b') }] },
+    { view: view('own'), children: [{ view: view('kid') }] },
+    { children: [{ view: view('') }, { view: view('after the empty one') }] },
+    { children: [{ id: 'f', focusable: true, view: view('focusable') }] },
+    {
+      children: [
+        { view: view('top') },
+        { layout: 'columns', children: [{ view: view('l') }, { view: view('r') }] },
+        { view: view('bottom') },
+      ],
+    },
+    { view: view('multi\nline\nblock') },
+    { children: [] },
+    { view: view('wide '.repeat(30)) },
+  ];
+  let count = 0;
+  let differing = 0;
+  for (const tree of trees) {
+    for (const size of [{ width: 20, height: 6 }, { width: 80, height: 24 }, { width: 5, height: 2 }]) {
+      for (const focus of [null, 'f']) {
+        count++;
+        const a = REF.layoutTree(tree, size, focus);
+        const b = NEW.layoutTree(tree, size, focus);
+        const shape = (r) => JSON.stringify({
+          lines: r.lines,
+          rects: r.nodes.map((n) => n.rect),
+          focusable: r.focusable.length,
+        });
+        if (shape(a) !== shape(b)) differing++;
+      }
+    }
+  }
+  check('layoutTree, trees with no sizing', count, differing, 'lines and rectangles both');
+}
+
+// ── v1.13.0: compositeLayers learned about escape sequences ──────────────
+//
+// A deliberate difference, and the only one this release makes to an existing
+// answer. `[...row]` splits a string into code points, which treated each
+// character of an SGR sequence as a cell: on 1.12.2 a six-cell coloured row
+// composited as two. Demanding byte identity here would demand the bug.
+//
+// So the claim is split in two. Unstyled content — which is what every caller
+// before the box layout passed — must be identical. Styled content must
+// differ, and must now measure what it says it measures.
+{
+  const plain = [
+    ['abcdef'],
+    ['one', 'two'],
+    ['  spaced  '],
+    ['日本語'],
+    [''],
+  ];
+  let count = 0;
+  let differing = 0;
+  for (const content of plain) {
+    for (const [w, h] of [[6, 2], [3, 1], [12, 3]]) {
+      for (const x of [0, 2, -1]) {
+        count++;
+        const layers = [{ content, x, y: 0, z: 0 }];
+        const a = JSON.stringify(REF.compositeLayers(layers, w, h));
+        const b = JSON.stringify(NEW.compositeLayers(layers, w, h));
+        if (a !== b) differing++;
+      }
+    }
+  }
+  check('compositeLayers, unstyled', count, differing, 'the case every caller had');
+
+  // And the fix itself, asserted rather than compared.
+  const styled = [{ content: ['\x1b[7mabcdef\x1b[27m'], x: 0, y: 0 }];
+  const before = REF.compositeLayers(styled, 6, 1);
+  const after = NEW.compositeLayers(styled, 6, 1);
+  const wasWrong = REF.visibleLen(before[0]) !== 6;
+  const isRight = NEW.visibleLen(after[0]) === 6;
+  check(
+    'compositeLayers, styled rows',
+    2,
+    (wasWrong ? 0 : 1) + (isRight ? 0 : 1),
+    `1.12.2 measured ${REF.visibleLen(before[0])} cells of 6, this build measures ${NEW.visibleLen(after[0])}`,
+  );
 }
 
 let total = 0;

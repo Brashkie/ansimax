@@ -3,6 +3,186 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] — Boxes first, then content
+
+The release that answers what 1.12.x left open. The widgets existed; every one
+of them had to be handed a `width: 40` by hand, because nothing in the tree
+could tell a table how wide it was.
+
+Up to 1.12.2 `layoutTree` was a **block tree**: `layout: 'rows' | 'columns'`
+plus a `gap`, every node handed the whole terminal as its size, and a node's
+rect taken from *whatever its `view` happened to draw*. That is backwards for
+anything with a sidebar. This release inverts it — boxes are solved first, then
+each node draws into its box.
+
+```js
+const { layoutTree } = require('ansimax');
+
+layoutTree({
+  id: 'root', layout: 'columns', gap: 1,
+  children: [
+    { id: 'side', width: 14, border: 'rounded', title: 'Files', view: () => ['a.ts', 'b.ts'] },
+    { id: 'main', width: '1fr', border: 'rounded', title: 'Editor', view: () => ['const x = 1;'] },
+  ],
+}, { width: 40, height: 4 }, null).lines.join('\n');
+```
+
+```
+╭ Files ─────╮ ╭ Editor ───────────────╮
+│a.ts        │ │const x = 1;           │
+│b.ts        │ │                       │
+╰────────────╯ ╰───────────────────────╯
+```
+
+The sidebar asked for 14 and the editor for the rest; the gap came out of the
+middle, not out of either.
+
+### Added — sizing on the node
+
+`width` and `height` take a number, a fraction (`'2fr'`), or `'auto'`, with
+`minWidth` / `maxWidth` / `minHeight` / `maxHeight`, `padding`, `border` with
+an optional `title`, and `overflow: 'visible' | 'hidden' | 'scroll'`.
+
+**No second constraint system.** `src/solver/` has had a Cassowary
+implementation since phase 11 and this does not use it. A tree layout is
+*hierarchical* — once a parent's box is known its children are a one-axis
+fitting problem, and nothing outside that parent can change the answer. So
+`solveLayout` walks parents-first and calls the existing `solveSizes` once per
+parent. A global system would re-derive the same numbers and charge for the
+privilege of being able to express constraints a tree cannot have.
+
+The one thing that bit, and it is worth writing down: `solveSizes` weights
+`prefer` by `weight`, so a fractional child must pass **weight only**. The
+first draft passed `prefer: 0` as well, which reads as *"I would like to be
+zero, and I mean it twice as much as my siblings"* — and gave a `2fr` panel
+one column. Measured directly: `[9, 0, 27]` with the preference, `[9, 18, 9]`
+without.
+
+### Added — form controls and a validation contract
+
+`createCheckbox`, `createSwitch`, `createRadioGroup`, `createSlider`. Each one
+reads `ctx.width` rather than taking a number, which is only possible now that
+something upstream knows the width.
+
+```
+checkbox  "[x] Ship it           "
+switch    "Dark mode        [off]"
+slider    "Vol ━━━━━━━●─────── 50"
+radio     "( ) Fast              "
+          "(•) Small             "
+```
+
+`createForm` holds the fields and the errors and no layout at all — before
+this phase it would have had to own the layout too, because nothing else could
+have measured a field.
+
+```js
+const form = createForm({
+  fields: [{ name: 'tls', widget: tls, validate: (v) => (v ? null : 'TLS is required') }],
+});
+form.validate();      // false
+form.errors();        // { tls: 'TLS is required' }
+form.errorOf('tls');  // 'TLS is required'
+form.firstInvalid();  // 'tls'  ← in field order, so focus lands top-most
+```
+
+An error is **a state of a field**, not a thrown exception and not a list
+returned on the side. `validators` ships `required`, `minLength`, `maxLength`,
+`range` and `pattern`; a form-level `validate` runs only once every field has
+passed, so a cross-field rule is never asked about values already known to be
+wrong.
+
+### Added — the rest of the gallery
+
+- **`createLogView`** — follow mode that lets go when the reader scrolls up and
+  resumes on its own at the bottom, over a bounded ring buffer. The offset is
+  an index into that buffer, so discarding from the front moves it; without
+  that the view jumps a line every time the buffer wraps.
+- **`createSplit`** — a divider dragged with **pointer capture**, because the
+  pointer leaves a one-cell divider on the first movement and every report
+  after that lands on a pane. What a drag changes is a box size, which is why
+  it needed this release's other half.
+- **`createStatusBar`** — left / centre / right, with the centre centred *in
+  the bar* rather than in the gap between the sides. They are different things
+  the moment the two sides differ, and centring in the gap is what makes a
+  clock drift as it ticks.
+- **`createToasts`** — expiring **on read** instead of on a timer: nothing to
+  clear, no callback firing into a stopped app, and a test that advances a
+  number instead of waiting.
+- **`createMenu` / `createMenuBar`** — two cursors, one along the bar and one
+  inside the open menu, which is the only thing that makes Left/Right change
+  menu while Up/Down move within it.
+
+Default toast marks are `i √ ! x` and not `ℹ ✓ ⚠ ✗`, because `✓` (U+2713) and
+`✗` (U+2717) are East-Asian **ambiguous** and this library's own `charWidth`
+resolves ambiguous to 2 — the conservative answer. As marks they left a hole
+in every notice.
+
+### Fixed — `compositeLayers` counted escape bytes as cells
+
+Compositing split rows with `[...row]`, so each character of an SGR sequence
+consumed a cell: `\x1b[7mabcdef\x1b[27m` composited as **2 visible cells of
+6**. The new `toCells` attaches a pending CSI sequence to the cell that
+follows it, and a row left with an open style now ends with `\x1b[0m`.
+
+This is the one deliberate output change in the release. `verify:algos`
+asserts it rather than comparing it: 45 unstyled inputs stay byte-identical,
+and the 2 styled cases are pinned to the corrected output.
+
+### Fixed — `padding: { left: 1 }` silently meant no padding
+
+`Padding` was the CSS shorthand only — a number, `[v, h]`, or
+`[t, r, b, l]` — and an object fell through to a guard that returned four
+zeros. TypeScript rejected it; plain JavaScript got no padding and no
+complaint, which is the worst of both. Named sides are now a fourth accepted
+form, with the same flooring and rounding as the rest.
+
+`usesSizing`, `edgesOf`, `borderStyleOf`, `fixedOf` and `fractionOf` are now
+re-exported from the package root as well as from `ansimax/tui`, which is
+where anyone writing a container reaches first.
+
+### Compatibility
+
+A tree that declares no sizing lays out exactly as it did. That is not an
+argument, it is `usesSizing` walking the tree for any sizing property and
+handing anything without one to the original code path — and **66
+`layoutTree` comparisons against the published 1.12.2** in
+`.verify/identical-to-published.mjs`, which runs **1,718,737** comparisons in
+total and reports zero differing.
+
+```
+jest               5,341 tests / 68 suites
+coverage           100% statements · functions · lines
+verify:algos       1,718,737 comparisons vs 1.12.2, 0 differing
+find-duplication   4 repeated bodies, 4 triaged, 0 to answer for
+```
+
+### Measured and rejected — five regressions that were not there
+
+`npm run bench:check` flagged `visibleLen` (2 cases) and `renderFrame` (3
+cases) between 1.61x and 1.85x slower. Both functions are **byte-identical**
+to the published 1.12.2 in the compiled bundle, and timed alone, each build in
+its own process:
+
+```
+visibleLen/ascii-1kb      new 3.10-3.22 µs   published 3.16-3.21 µs
+renderFrame/80x24-1-edit  new 1.042-1.065    published 1.062-1.075
+```
+
+The baseline was **not** re-saved. Moving it to match a noisy run is how the
+next real regression gets hidden. The reasoning is recorded in
+`bench/bench.mjs` beside the megamorphic-A/B finding from 1.12.2, so it is not
+re-planned next release.
+
+### Renamed — `ansimax-native` is `ansimax-engine`
+
+The planned sibling project — same API, Rust engine underneath — is
+`ansimax-engine` in the architecture and roadmap documents. `-native` reads as
+*mobile* after React Native, and a name that marks rank (`-pro`,
+`-advanced`) ages backwards the day the faster one becomes the normal one.
+Entries in this file and in the release notes keep the old name where they
+were written with it.
+
 ## [1.12.2] — One cursor, one box, one tree
 
 A cleanup release. No new API, no new behaviour — except where two copies of

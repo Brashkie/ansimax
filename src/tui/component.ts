@@ -16,7 +16,12 @@
  * @since 1.10.2
  */
 
+import { compositeLayers } from '../buffer/index.js';
 import panels from '../panels/index.js';
+import {
+  borderStyleOf, drawChrome, edgesOf, fitToBox, solveLayout, usesSizing,
+  type Box, type LayoutNodeInput, type SizingSpec,
+} from './layout.js';
 import { visibleLen } from '../utils/helpers.js';
 import type { KeyEvent, MouseEvent } from '../input/index.js';
 import type { Gesture } from './gestures.js';
@@ -82,7 +87,7 @@ export type EventResult = boolean | void;
 export type Layout = 'rows' | 'columns';
 
 /** A node of the tree. */
-export interface NodeSpec {
+export interface NodeSpec extends SizingSpec {
   /** For {@link TuiTree.focus} and for finding a node in a test. */
   id?: string;
   /**
@@ -315,8 +320,154 @@ export const layoutTree = (
     return { node, lines };
   };
 
+  if (usesSizing(root)) return layoutBoxes(root, size, focusedId);
+
   const { lines } = walk(root, null, 0, 0, 0);
   return { lines, nodes, focusable };
+};
+
+/**
+ * The box-driven path, Phase 17.
+ *
+ * Three passes, because intrinsic sizing is circular and something has to
+ * break the circle:
+ *
+ *  1. **Measure**, bottom-up. Each node draws into the space its parent has
+ *     available — an estimate, since the real answer is what we are solving
+ *     for — and reports what it took. A container's intrinsic size is its own
+ *     content plus its children's, which is what makes `height: 'auto'` on a
+ *     panel mean "as tall as what is in me".
+ *  2. **Solve**, top-down. {@link solveLayout} turns those measurements, plus
+ *     whatever was stated, into boxes.
+ *  3. **Draw**, top-down. Each node renders into its real box and is
+ *     composited at it. A node that measured the same both times is not asked
+ *     to draw twice.
+ *
+ * @since 1.13.0
+ */
+const layoutBoxes = (
+  root: NodeSpec,
+  size: { width: number; height: number },
+  focusedId: string | null,
+): LayoutResult => {
+  const nodes: LaidOutNode[] = [];
+  const focusable: LaidOutNode[] = [];
+
+  interface Measured extends LayoutNodeInput {
+    spec: NodeSpec;
+    children: Measured[];
+    /** What pass 1 drew, and the box it drew into, so pass 3 can reuse it. */
+    drawn: string[];
+    drawnIn: { width: number; height: number };
+  }
+
+  // ── pass 1: measure ──
+  const measure = (spec: NodeSpec, avail: { width: number; height: number }): Measured => {
+    const focused = typeof spec.id === 'string' && spec.id === focusedId;
+    const pad = edgeTotal(spec);
+    const inner = {
+      width: Math.max(0, avail.width - pad.width),
+      height: Math.max(0, avail.height - pad.height),
+    };
+    const own = spec.view ? blockLines(spec.view({ focused, ...inner })) : [];
+
+    const kids = Array.isArray(spec.children) ? spec.children : [];
+    const columns = spec.layout === 'columns';
+    const gap = Number.isFinite(spec.gap) ? Math.max(0, Math.trunc(spec.gap as number)) : 0;
+    // Children get what is left under the node's own content.
+    const forKids = {
+      width: inner.width,
+      height: Math.max(0, inner.height - own.length),
+    };
+    const children = kids.map((kid) => measure(kid, forKids));
+
+    let alongKids = 0;
+    let crossKids = 0;
+    for (const kid of children) {
+      alongKids += columns ? kid.intrinsic.width : kid.intrinsic.height;
+      crossKids = Math.max(crossKids, columns ? kid.intrinsic.height : kid.intrinsic.width);
+    }
+    if (children.length > 1) alongKids += gap * (children.length - 1);
+
+    const ownWidth = blockWidth(own);
+    const intrinsic = columns
+      ? {
+          width: Math.max(ownWidth, alongKids) + pad.width,
+          height: Math.max(own.length + crossKids, own.length) + pad.height,
+        }
+      : {
+          width: Math.max(ownWidth, crossKids) + pad.width,
+          height: own.length + alongKids + pad.height,
+        };
+
+    return { spec, children, intrinsic, ownRows: own.length, drawn: own, drawnIn: inner };
+  };
+
+  const measured = measure(root, size);
+
+  // ── pass 2: solve ──
+  const solved = solveLayout(measured, size);
+  const boxOf = new Map<LayoutNodeInput, { box: Box; content: Box }>();
+  for (const entry of solved) boxOf.set(entry.input, { box: entry.box, content: entry.content });
+
+  // ── pass 3: draw ──
+  const layers: { content: string[]; x: number; y: number; z: number }[] = [];
+
+  const draw = (node: Measured, parent: LaidOutNode | null, depth: number): void => {
+    const spec = node.spec;
+    const placed = boxOf.get(node);
+    /* istanbul ignore next -- @preserve: every measured node is solved */
+    if (placed === undefined) return;
+    const { box, content } = placed;
+
+    const focused = typeof spec.id === 'string' && spec.id === focusedId;
+    const own = node.drawnIn.width === content.width && node.drawnIn.height === content.height
+      ? node.drawn
+      : spec.view
+        ? blockLines(spec.view({ focused, width: content.width, height: content.height }))
+        : [];
+
+    const laid: LaidOutNode = {
+      spec,
+      rect: { x: box.x, y: box.y, width: box.width, height: box.height },
+      parent,
+      children: [],
+      depth,
+      own,
+    };
+    nodes.push(laid);
+    if (spec.focusable === true) focusable.push(laid);
+    if (parent !== null) parent.children.push(laid);
+
+    // The node's own chrome and content, beneath its children.
+    const body = fitToBox(own, { width: content.width, height: content.height }, spec);
+    layers.push({
+      content: drawChrome(body, box, spec),
+      x: box.x,
+      y: box.y,
+      z: depth * 2,
+    });
+
+    for (const kid of node.children) draw(kid, laid, depth + 1);
+  };
+
+  draw(measured, null, 0);
+
+  // A space is transparent, so a parent's padding shows through to whatever is
+  // under it rather than erasing it — which is what lets a bordered panel hold
+  // a child without punching a hole in it.
+  const lines = compositeLayers(layers, size.width, size.height);
+  return { lines, nodes, focusable };
+};
+
+/** How many cells a node's border and padding take, per axis. */
+const edgeTotal = (spec: NodeSpec): { width: number; height: number } => {
+  const pad = edgesOf(spec.padding);
+  const border = borderStyleOf(spec.border) === null ? 0 : 1;
+  return {
+    width: pad.left + pad.right + border * 2,
+    height: pad.top + pad.bottom + border * 2,
+  };
 };
 
 /**

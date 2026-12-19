@@ -285,12 +285,54 @@ uno.
 
 ---
 
+### ✅ Fase 17 — Motor de layout, formularios y el resto de la galería
+
+Enviada en **v1.13.0**. La fase que responde lo que la fase 15 dejó abierto:
+los widgets existían, y a cada uno había que pasarle un `width: 40` a mano,
+porque nada en el árbol podía decirle a una tabla cuánto medía.
+
+Hasta la v1.12.2 el árbol de componentes era *dirigido por el contenido* — un
+nodo ocupaba lo que su `view` dibujara, y a cada nodo se le entregaba la
+terminal entera como tamaño. Esta fase lo invierte. Primero se resuelven las
+cajas, después cada nodo dibuja dentro de la suya.
+
+- [x] **Sizing en el nodo** — `width` / `height` aceptando un número, `'<n>fr'`
+      o `'auto'`, con `minWidth` / `maxWidth` / `minHeight` / `maxHeight`
+- [x] **Padding y bordes** — por nodo, con la tabla de box-drawing compartida y
+      un título opcional en el borde superior
+- [x] **Overflow** — `'visible'`, `'hidden'`, `'scroll'` con un offset del que
+      el contenido nunca se entera
+- [x] **Resuelto con `solveSizes`**, no con un segundo sistema de restricciones
+      — un layout en árbol es jerárquico, así que cada padre es un problema de
+      un eje y nada de afuera cambia la respuesta
+- [x] **Compatible hacia atrás** — un árbol sin sizing se dispone exactamente
+      como antes, byte a byte, verificado contra la 1.12.2 publicada
+- [x] **Controles de formulario** — `createCheckbox`, `createSwitch`,
+      `createRadioGroup`, `createSlider`, cada uno leyendo `ctx.width` en vez
+      de recibir un número
+- [x] **Un contrato de formulario** — `createForm` con validación por campo y
+      de todo el formulario, el error como *estado de un campo*, y
+      `firstInvalid()` para mandar el foco ahí. No sabe de layout, cosa que
+      antes de esta fase habría tenido que saber
+- [x] **`createLogView`** — follow mode que se suelta cuando el lector sube y
+      se reanuda al volver al fondo, sobre un buffer circular acotado
+- [x] **`createSplit`** — un divisor arrastrado con captura de puntero, que
+      cambia el tamaño de una caja y no píxeles
+- [x] **`createStatusBar`, `createToasts`, `createMenu`, `createMenuBar`**
+
+> **Lo que sigue siendo de Textual.** Una galería es más que una docena de
+> widgets, y `textual serve` todavía no tiene respuesta aquí. Lo que cambia
+> esta fase es que el siguiente widget es una tarde y no una discusión sobre
+> quién decide su ancho.
+
+---
+
 ### 🔵 Fase 16 — Pipeline de estilos AXSS / AXB (proyecto aparte)
 
 Un lenguaje de hojas de estilo dedicado para interfaces de terminal
 (**AXSS** — *Ansi eXtended Style Sheets*) que compila a un formato binario
-portable (**AXB** — *Ansi Binary*) consumido por `ansimax-native`. El diseño
-está **congelado**; la implementación espera a `ansimax-native` (todavía no
+portable (**AXB** — *Ansi Binary*) consumido por `ansimax-engine`. El diseño
+está **congelado**; la implementación espera a `ansimax-engine` (todavía no
 hay motor que consuma AXB, así que deliberadamente no se apresura).
 
 **Esto es un proyecto aparte, no una release de este paquete.** AXB es un
@@ -319,6 +361,6 @@ ella tampoco depende de nada del paquete npm.
 > código máquina). Está diseñado para distribuirse junto a tu aplicación, como
 > un shader compilado.
 
-**Leyenda:** ✅ Completo · 🟡 Parcial · 🔴 Planeado · 🔵 Diseñado (esperando `ansimax-native`)
+**Leyenda:** ✅ Completo · 🟡 Parcial · 🔴 Planeado · 🔵 Diseñado (esperando `ansimax-engine`)
 
 ---

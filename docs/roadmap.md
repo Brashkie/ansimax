@@ -281,12 +281,54 @@ phase's own widget contract exports, instead of each writing it out.
 
 ---
 
+### ✅ Phase 17 — Layout engine, forms, and the rest of the gallery
+
+Shipped in **v1.13.0**. The phase that answers the question Phase 15 left
+open: the widgets existed, and every one of them had to be handed a
+`width: 40` by hand, because nothing in the tree could tell a table how wide it
+was.
+
+Up to v1.12.2 the component tree was *content-driven* — a node occupied
+whatever its `view` drew, and every node was handed the whole terminal as its
+size. This phase inverts it. Boxes are solved first, then each node draws into
+its box.
+
+- [x] **Sizing on the node** — `width` / `height` taking a number, `'<n>fr'` or
+      `'auto'`, with `minWidth` / `maxWidth` / `minHeight` / `maxHeight`
+- [x] **Padding and borders** — per node, in the shared box-drawing table, with
+      an optional title in the top edge
+- [x] **Overflow** — `'visible'`, `'hidden'`, `'scroll'` with an offset the
+      content never has to know about
+- [x] **Solved by `solveSizes`**, not by a second constraint system — a tree
+      layout is hierarchical, so each parent is a one-axis fitting problem and
+      nothing outside it can change the answer
+- [x] **Backward compatible** — a tree declaring no sizing lays out exactly as
+      it did, byte for byte, verified against the published 1.12.2
+- [x] **Form controls** — `createCheckbox`, `createSwitch`, `createRadioGroup`,
+      `createSlider`, each reading `ctx.width` instead of being handed a number
+- [x] **A form contract** — `createForm` with per-field and whole-form
+      validation, an error as a *state of a field*, and `firstInvalid()` to
+      send focus there. It owns no layout, which before this phase it would
+      have had to
+- [x] **`createLogView`** — follow mode that lets go when the reader scrolls up
+      and resumes at the bottom, over a bounded ring buffer
+- [x] **`createSplit`** — a divider dragged with pointer capture, which changes
+      a box size rather than pixels
+- [x] **`createStatusBar`, `createToasts`, `createMenu`, `createMenuBar`**
+
+> **What is still Textual's.** A gallery is more than a dozen widgets, and
+> `textual serve` has no answer here yet. What this phase changes is that the
+> next widget is an afternoon rather than an argument about who decides its
+> width.
+
+---
+
 ### 🔵 Phase 16 — AXSS / AXB styling pipeline (separate project)
 
 A dedicated stylesheet language for terminal UIs (**AXSS** — *Ansi eXtended
 Style Sheets*) that compiles to a portable binary format (**AXB** — *Ansi
-Binary*) consumed by `ansimax-native`. The design is **frozen**;
-implementation waits on `ansimax-native` (there is no engine to consume AXB
+Binary*) consumed by `ansimax-engine`. The design is **frozen**;
+implementation waits on `ansimax-engine` (there is no engine to consume AXB
 yet, so this is deliberately not rushed).
 
 **This is a separate project, not a release of this package.** AXB is a
@@ -314,6 +356,6 @@ not block on anything in the npm package either.
 > high-level relative to the hardware (closer to WASM/SPIR-V than to machine
 > code). It is designed to be shipped with your app, like a compiled shader.
 
-**Legend:** ✅ Complete · 🟡 Partial · 🔴 Planned · 🔵 Designed (awaiting `ansimax-native`)
+**Legend:** ✅ Complete · 🟡 Partial · 🔴 Planned · 🔵 Designed (awaiting `ansimax-engine`)
 
 ---

@@ -94,10 +94,10 @@ Standalone projects that build **alongside** ansimax for different platforms. No
 
 | Package | Status | Description |
 |---|:-:|---|
-| `ansimax-native` | 🔴 future | **Rust + TS rewrite** of the rendering hot path. Native performance via napi-rs. Same API surface as `ansimax`. |
+| `ansimax-engine` | 🔴 future | **Rust + TS rewrite** of the rendering hot path. Native performance via napi-rs. Same API surface as `ansimax`. Named for what it is rather than where it sits: `-native` reads as mobile after React Native, and a name that ranks (`-pro`, `-advanced`) ages backwards the day the faster one becomes the normal one. |
 | `ansimax-web` | 🔴 future | **Browser rendering** layer. ANSI → HTML/CSS conversion + canvas rendering. For demos, docs sites, web terminals. |
 
-**Sub-ecosystems**: each of these can have their own scoped sub-packages (`@ansimax-native/image`, `@ansimax-web/canvas`, etc.) over time.
+**Sub-ecosystems**: each of these can have their own scoped sub-packages (`@ansimax-engine/image`, `@ansimax-web/canvas`, etc.) over time.
 
 ### Why two naming conventions?
 
@@ -109,7 +109,7 @@ Industry convention used by many mature ecosystems (Babel, Vue, Webpack, etc.):
 By using both, ansimax signals:
 - The **core** (`ansimax`) stays small, zero-dep, focused on terminal rendering
 - The **ecosystem** (`@ansimax/*`) grows around it as opt-in extensions
-- **Evolutions** (`ansimax-native`, `ansimax-web`) explore different platforms without compromising the core
+- **Evolutions** (`ansimax-engine`, `ansimax-web`) explore different platforms without compromising the core
 
 > 💡 **Coming soon**: When `@ansimax/image` or similar packages are released, this section will link to them. Want one of these built sooner? [Open an issue](https://github.com/Brashkie/ansimax/issues) to vote.
 

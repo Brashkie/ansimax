@@ -2622,3 +2622,289 @@ Fíjate en que `ascii` cambió también el twisty. Una terminal que no puede
 dibujar `├──` tampoco dibuja `▾`, así que un estilo que cambiara solo los
 conectores habría dejado el mojibake un carácter a la izquierda — y por eso los
 marcadores viven en la misma tabla que los conectores y no en el widget.
+
+---
+
+## Un sidebar que se queda quieto mientras todo lo demás refluye (v1.13.0)
+
+Hasta la v1.12.2 esto no se podía expresar. `layoutTree` aceptaba `rows` o
+`columns` y un `gap`, le entregaba a cada nodo la terminal entera como tamaño,
+y sacaba el rect de un nodo de lo que su `view` hubiera dibujado. La fase 17
+lo invierte: primero se resuelven las cajas, después cada nodo dibuja dentro
+de la suya.
+
+```js
+import { layoutTree } from 'ansimax';
+
+const ide = {
+  id: 'root', layout: 'columns', gap: 1,
+  children: [
+    { id: 'files', width: 16, border: 'rounded', title: 'Files',
+      view: () => ['src/', '  app.ts', '  tui/'] },
+    { id: 'right', width: '1fr', layout: 'rows', children: [
+      { id: 'editor', height: '2fr', border: 'rounded', title: 'editor.ts',
+        view: () => ['const x = 1;', 'export { x };'] },
+      { id: 'term', height: '1fr', border: 'rounded', title: 'Terminal',
+        view: () => ['$ npm test', 'ok'] },
+    ] },
+  ],
+};
+
+console.log(layoutTree(ide, { width: 52, height: 12 }, null).lines.join('\n'));
+```
+
+```
+╭ Files ───────╮ ╭ editor.ts ──────────────────────╮
+│src/          │ │const x = 1;                     │
+│  app.ts      │ │export { x };                    │
+│  tui/        │ │                                 │
+│              │ │                                 │
+│              │ │                                 │
+│              │ │                                 │
+│              │ ╰─────────────────────────────────╯
+│              │ ╭ Terminal ───────────────────────╮
+│              │ │$ npm test                       │
+│              │ │ok                               │
+╰──────────────╯ ╰─────────────────────────────────╯
+```
+
+El mismo árbol en una terminal más angosta:
+
+```js
+console.log(layoutTree(ide, { width: 36, height: 12 }, null).lines.join('\n'));
+```
+
+```
+╭ Files ───────╮ ╭ editor.ts ──────╮
+│src/          │ │const x = 1;     │
+│  app.ts      │ │export { x };    │
+│  tui/        │ │                 │
+│              │ │                 │
+│              │ │                 │
+│              │ │                 │
+│              │ ╰─────────────────╯
+│              │ ╭ Terminal ───────╮
+│              │ │$ npm test       │
+│              │ │ok               │
+╰──────────────╯ ╰─────────────────╯
+```
+
+La lista de archivos pidió 16 columnas y se las quedó. Todo lo demás tomó lo
+que sobraba, en el 2:1 que pidieron el editor y la terminal, y el gap de una
+celda salió del medio y no de ninguno de los dos paneles.
+
+La aritmética es el `solveSizes` que está en `src/solver/layout.ts` desde la
+fase 11 — llamado una vez por padre, padres primero. Un layout en árbol es
+jerárquico: una vez que se conoce la caja del padre, sus hijos son un problema
+de ajuste de un eje, y nada de fuera de ese padre puede cambiar la respuesta.
+El solver Cassowary del mismo directorio se queda sin usar aquí, porque
+volvería a derivar estos mismos números y cobraría por poder expresar
+restricciones que un árbol no puede tener.
+
+---
+
+## Un formulario que sabe a qué campo culpar (v1.13.0)
+
+Un error es un *estado de un campo* — no una excepción lanzada, ni una lista
+devuelta al lado de los valores. `createForm` guarda los campos y sus errores
+y no sabe nada de layout, cosa que solo es posible ahora que algo más arriba
+mide.
+
+```js
+import { createForm, validators, createCheckbox, createRadioGroup, createSlider } from 'ansimax';
+
+const tls = createCheckbox({ label: 'Use TLS', checked: false });
+const mode = createRadioGroup({
+  options: [{ value: 'fast', label: 'Fast' }, { value: 'small', label: 'Small' }],
+  value: 'fast',
+});
+const level = createSlider({ label: 'Level', value: 6, min: 0, max: 9 });
+
+const form = createForm({
+  fields: [
+    { name: 'tls', widget: tls, label: 'TLS', validate: (v) => (v ? null : 'TLS is required') },
+    { name: 'mode', widget: mode },
+    { name: 'level', widget: level, validate: validators.range(1, 9) },
+  ],
+  validate: (values) => (values.mode === 'small' && values.level < 6
+    ? { level: 'Small mode needs level 6 or more' }
+    : null),
+});
+
+console.log('values   ', JSON.stringify(form.values()));
+console.log('validate ', form.validate());
+console.log('errors   ', JSON.stringify(form.errors()));
+console.log('first    ', form.firstInvalid());
+```
+
+```
+values    {"tls":false,"mode":"fast","level":6}
+validate  false
+errors    {"tls":"TLS is required"}
+first     tls
+```
+
+Marcá la casilla y el formulario está de acuerdo:
+
+```
+validate  true   errors {}
+```
+
+Pasá a modo small con nivel 3 y habla la regla **de formulario**, que se
+quedó callada hasta que cada campo pasó por su cuenta:
+
+```
+validate  false
+errors    {"level":"Small mode needs level 6 or more"}
+first     level
+```
+
+`firstInvalid()` responde en *orden de campo*, no en el orden en que se
+registraron los errores, así que el foco cae en el problema de más arriba y no
+en el del check que corrió último.
+
+Los controles leen `ctx.width` en vez de recibir un número — justo lo que era
+imposible antes de esta fase:
+
+```
+checkbox  "[x] Ship it           "
+switch    "Dark mode        [off]"
+slider    "Vol ━━━━━━━●─────── 50"
+radio     "( ) Fast              "
+          "(•) Small             "
+```
+
+Un radio group es **una sola parada de foco con su propio cursor**, no una
+parada por opción: así tres grupos son unas pocas teclas y no una docena.
+Mover el cursor selecciona sobre la marcha, porque un radio group siempre
+tiene una respuesta — "me moví pero no elegí" no es un estado en el que pueda
+estar.
+
+---
+
+## Un log que te suelta cuando subís (v1.13.0)
+
+Hacer tail es fácil. Hacer tail que deje de ser útil en cuanto alguien está
+leyendo es la parte que vale la pena escribir: nada es más hostil que un panel
+que te arrastra al fondo mientras leés la línea que acaba de fallar.
+
+```js
+import { createLogView } from 'ansimax';
+
+const log = createLogView({ height: 4, width: 22, limit: 100 });
+const show = () => log.render().map((r) => r.trimEnd()).join('\n');
+
+for (let i = 1; i <= 6; i++) log.append(`line ${i}`);
+console.log('following:', log.following);
+console.log(show());
+
+log.scrollBy(-2);
+console.log('\nafter scrolling up 2 — following:', log.following);
+console.log(show());
+
+log.append('line 7');   // llega mientras el lector está arriba
+console.log('\na new line arrives while scrolled up (the view holds still):');
+console.log(show());
+
+log.setFollow(true);
+console.log('\nback at the bottom — following:', log.following);
+console.log(show());
+```
+
+```
+following: true
+line 3
+line 4
+line 5
+line 6
+
+after scrolling up 2 — following: false
+line 1
+line 2
+line 3
+line 4
+
+a new line arrives while scrolled up (the view holds still):
+line 1
+line 2
+line 3
+line 4
+
+back at the bottom — following: true
+line 4
+line 5
+line 6
+line 7
+```
+
+No hay tecla para el follow mode ni flag que poner: subir lo suelta, llegar al
+fondo lo recupera. El offset es un índice en un buffer circular acotado, así
+que descartar por delante tiene que moverlo — sin eso la vista se corre una
+línea cada vez que el buffer da la vuelta, que es la clase de bug que recién
+aparece después de una hora de logs.
+
+---
+
+## Un divisor, una barra, y avisos que expiran al leerlos (v1.13.0)
+
+```js
+import { createSplit, createStatusBar, createToasts } from 'ansimax';
+
+const split = createSplit({ total: 30, at: 10, min: 4 });
+console.log(JSON.stringify(split.sizes()));
+split.setAt(17);
+console.log('after dragging to 17:', JSON.stringify(split.sizes()));
+split.setTotal(60);
+console.log('after the terminal doubles:', JSON.stringify(split.sizes()));
+```
+
+```
+{"first":10,"second":19,"divider":1}
+after dragging to 17: {"first":17,"second":12,"divider":1}
+after the terminal doubles: {"first":35,"second":24,"divider":1}
+```
+
+Redimensionar la terminal mantiene el divisor *en proporción* y no donde
+estaba en celdas, que es lo que quiso decir quien lo arrastró hasta
+más-o-menos la mitad. Arrastrarlo siquiera necesita la **captura de puntero**
+de la v1.12.0: el puntero abandona un divisor de una celda en el primer
+movimiento, y todo reporte posterior cae sobre un panel.
+
+```js
+createStatusBar({ left: ['main'], center: ['editor.ts'], right: ['12:4'] }).render(34);
+```
+
+```
+"main        editor.ts         12:4"
+```
+
+El centro va centrado **en la barra**, no en el hueco entre los dos lados. Son
+cosas distintas en cuanto los lados miden distinto, y centrar en el hueco es
+lo que hace que un reloj se desplace de costado a cada tic.
+
+```js
+let now = 0;
+const toasts = createToasts({ now: () => now, duration: 1000 });
+toasts.show('Saved', 'success');
+toasts.show('Disk almost full', 'warning');
+console.log(toasts.render(24).map((r) => r.trimEnd()).join('\n'));
+now = 1200;
+console.log('after the duration:', JSON.stringify(toasts.render(24)));
+```
+
+```
+√ Saved
+! Disk almost full
+after the duration: []
+```
+
+Expiran **al leerlos**, no por temporizador. Nada que limpiar al desmontar,
+ningún callback disparando en una app que ya paró, y un test que adelanta un
+número en vez de esperar un segundo.
+
+Las marcas son `i √ ! x` y no `ℹ ✓ ⚠ ✗` porque `✓` (U+2713) y `✗` (U+2717) son
+**ambiguos** en Asia oriental, y el propio `charWidth` de esta librería
+resuelve ambiguo a 2 — la respuesta conservadora, y la correcta. Como marcas
+dejaban un hueco en cada aviso.
+
+---

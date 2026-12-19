@@ -214,3 +214,50 @@ describe('clipboardEscape (v1.12.0)', () => {
     expect(clipboardEscape(null as unknown as string)).toBe('\x1b]52;c;\x07');
   });
 });
+
+describe('compositeLayers — escape sequences are not cells (v1.13.0)', () => {
+  it('places a styled row by its visible cells', async () => {
+    const { compositeLayers } = await import('../buffer/index.js');
+    const { visibleLen } = await import('../utils/helpers.js');
+    // On 1.12.2 `[...row]` split this into code points, so each character of
+    // the SGR sequence ate a cell and six cells composited as two.
+    const styled = [{ content: ['\x1b[7mabcdef\x1b[27m'], x: 0, y: 0 }];
+    const [row] = compositeLayers(styled, 6, 1);
+    expect(visibleLen(row as string)).toBe(6);
+    expect(row).toContain('abcdef');
+  });
+
+  it('keeps a clipped row styled, and closes the style', async () => {
+    const { compositeLayers } = await import('../buffer/index.js');
+    const { visibleLen } = await import('../utils/helpers.js');
+    const [row] = compositeLayers([{ content: ['\x1b[31mred and long\x1b[0m'], x: 0, y: 0 }], 4, 1);
+    expect(visibleLen(row as string)).toBe(4);
+    expect(row).toContain('\x1b[31m');
+    // The reset was attached to a cell that got clipped away, and an
+    // unterminated SGR bleeds into whatever is printed next.
+    expect(String(row).endsWith('\x1b[0m')).toBe(true);
+  });
+
+  it('does not add a reset to a row that has one, or to a plain row', async () => {
+    const { compositeLayers } = await import('../buffer/index.js');
+    expect(compositeLayers([{ content: ['\x1b[32mXY\x1b[0m'], x: 0, y: 0 }], 2, 1))
+      .toEqual(['\x1b[32mXY\x1b[0m']);
+    expect(compositeLayers([{ content: ['abc'], x: 0, y: 0 }], 3, 1)).toEqual(['abc']);
+  });
+
+  it('carries a style onto the cell it precedes when layers overlap', async () => {
+    const { compositeLayers } = await import('../buffer/index.js');
+    expect(compositeLayers([
+      { content: ['......'], x: 0, y: 0, z: 0 },
+      { content: ['\x1b[32mXY\x1b[0m'], x: 2, y: 0, z: 1 },
+    ], 6, 1)).toEqual(['..\x1b[32mXY\x1b[0m..\x1b[0m']);
+  });
+
+  it('leaves a non-SGR escape as the cells it is', async () => {
+    const { compositeLayers } = await import('../buffer/index.js');
+    // Only CSI sequences are recognized; a bare ESC is content, and treating
+    // it as zero-width would mean guessing where it ends.
+    const [row] = compositeLayers([{ content: ['\x1bXab'], x: 0, y: 0 }], 4, 1);
+    expect(row).toContain('ab');
+  });
+});

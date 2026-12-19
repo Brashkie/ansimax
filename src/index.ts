@@ -219,6 +219,13 @@ export {
   createDataTable, createTextArea, createTabs, createModal, createCommandPalette,
   // v1.12.1 — the tree
   createTree,
+  // v1.13.0 — Phase 17: boxes before content
+  solveLayout, drawChrome, fitToBox, usesSizing, edgesOf, borderStyleOf,
+  fixedOf, fractionOf,
+  // v1.13.0 — Phase 17: controls and forms
+  createCheckbox, createSwitch, createRadioGroup, createSlider, createForm, validators,
+  // v1.13.0 — Phase 17: the rest of the gallery
+  createLogView, createSplit, createStatusBar, createToasts, createMenu, createMenuBar,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
@@ -240,6 +247,14 @@ export type {
   Command, CommandPalette, CommandPaletteOptions, PaletteMatch,
   // v1.12.1
   Tree, TreeItem, TreeOptions, TreeSelection,
+  // v1.13.0
+  Box, Edges, Overflow, Padding, Size, SizingSpec, SolvedBox,
+  Checkbox, CheckboxOptions, Switch, SwitchOptions,
+  RadioGroup, RadioGroupOptions, RadioOption, Slider, SliderOptions,
+  Form, FieldSpec, FormOptions, FieldError, FieldCheck,
+  LogView, LogViewOptions, Split, SplitOptions, SplitSizes,
+  StatusBar, StatusBarOptions, Toast, ToastKind, Toasts, ToastsOptions,
+  Menu, MenuBar, MenuBarSpec, MenuEntry, MenuSpec,
 } from './tui/index.js';
 // v1.10.3 — Phase 14: constraint-based layout
 export {
