@@ -15,7 +15,7 @@ import { fuzzySearch } from '../fuzzy/index.js';
 import { runSession } from './session.js';
 import type { PROMPT_CANCELLED, PROMPT_BACK } from './session.js';
 import type { PromptBaseOptions } from './session.js';
-import type { KeyEvent } from '../input/index.js';
+import { editLine, renderCaret, type LineEditor } from '../utils/editing.js';
 
 /** A validator: return `true` or `null` to accept, or a message to reject. */
 export type Validator<T> = (value: T) => true | string | null | undefined;
@@ -96,133 +96,7 @@ export interface PasswordStrength {
 const GREY = 90;
 
 /** A mutable editing buffer: the text and where the caret sits in it. */
-interface Editor {
-  value: string;
-  caret: number;
-}
-
-/**
- * Apply one key to the editor. Returns `true` if the buffer changed.
- *
- * Code points, not UTF-16 units: a caret that moves one unit at a time walks
- * into the middle of an emoji and the next render emits half a surrogate
- * pair. Everything here works on the code-point array.
- */
-const editKey = (ed: Editor, key: KeyEvent): boolean => {
-  const chars = [...ed.value];
-
-  if (key.name === 'backspace') {
-    if (ed.caret === 0) return false;
-    chars.splice(ed.caret - 1, 1);
-    ed.value = chars.join('');
-    ed.caret--;
-    return true;
-  }
-  if (key.name === 'delete') {
-    if (ed.caret >= chars.length) return false;
-    chars.splice(ed.caret, 1);
-    ed.value = chars.join('');
-    return true;
-  }
-  if (key.name === 'left') {
-    ed.caret = Math.max(0, ed.caret - 1);
-    return true;
-  }
-  if (key.name === 'right') {
-    ed.caret = Math.min(chars.length, ed.caret + 1);
-    return true;
-  }
-  if (key.name === 'home' || (key.ctrl && key.name === 'a')) {
-    ed.caret = 0;
-    return true;
-  }
-  if (key.name === 'end' || (key.ctrl && key.name === 'e')) {
-    ed.caret = chars.length;
-    return true;
-  }
-  if (key.ctrl && key.name === 'u') {
-    // Kill to the start of the line, as a shell does.
-    ed.value = chars.slice(ed.caret).join('');
-    ed.caret = 0;
-    return true;
-  }
-  if (key.ctrl && key.name === 'k') {
-    ed.value = chars.slice(0, ed.caret).join('');
-    return true;
-  }
-  if (key.ctrl && key.name === 'w') {
-    // Kill the word behind the caret: the run of spaces, then the run of
-    // non-spaces, which is what makes it feel right on a trailing space.
-    let at = ed.caret;
-    while (at > 0 && chars[at - 1] === ' ') at--;
-    while (at > 0 && chars[at - 1] !== ' ') at--;
-    chars.splice(at, ed.caret - at);
-    ed.value = chars.join('');
-    ed.caret = at;
-    return true;
-  }
-  if (key.name === 'space') {
-    chars.splice(ed.caret, 0, ' ');
-    ed.value = chars.join('');
-    ed.caret++;
-    return true;
-  }
-  // A printable key is one code point with no modifier that changes it.
-  if (!key.ctrl && !key.meta && [...key.name].length === 1 && key.name >= ' ') {
-    chars.splice(ed.caret, 0, key.name);
-    ed.value = chars.join('');
-    ed.caret++;
-    return true;
-  }
-  return false;
-};
-
 /** Draw the buffer with a visible caret, as reverse video on one cell. */
-/**
- * Draw the line with the character under the caret inverted.
- *
- * Called on every keystroke, so it does not build an array of characters to
- * find three substrings. The caret is counted in code points, which is only
- * different from UTF-16 units when something outside the BMP is present — an
- * emoji, an astral-plane symbol. One scan settles which case this is, and
- * both paths then allocate nothing but the pieces that go into the output.
- */
-const withCaret = (text: string, caret: number, placeholder: string): string => {
-  if (text.length === 0 && placeholder.length > 0) {
-    return sgr(GREY) + placeholder + reset();
-  }
-
-  let astral = false;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) >= 0xd800) {
-      astral = true;
-      break;
-    }
-  }
-
-  let at: number;
-  if (astral) {
-    // Walk code points up to the caret to find where it sits in UTF-16 terms.
-    at = 0;
-    for (let cp = 0; cp < caret && at < text.length; cp++) {
-      at += (text.codePointAt(at) as number) > 0xffff ? 2 : 1;
-    }
-  } else {
-    // `Math.min` would return NaN for a NaN caret, which `at >= text.length`
-    // then reads as false and the slices below turn into nonsense. The ternary
-    // clamps it to the end of the line, the same as any caret past the end.
-    // biome-ignore lint/complexity/useMathMinMax: Math.min is not equivalent on NaN
-    at = caret < text.length ? caret : text.length;
-  }
-
-  if (at >= text.length) {
-    // The caret is past the end: it shows as an inverted space.
-    return `${text}${sgr(STYLE.inverse)} ${reset()}`;
-  }
-  const next = at + ((text.codePointAt(at) as number) > 0xffff ? 2 : 1);
-  return `${text.slice(0, at)}${sgr(STYLE.inverse)}${text.slice(at, next)}`
-    + `${reset()}${text.slice(next)}`;
-};
 
 const problem = (message: string): string => `${sgr(FG.red)}✗ ${message}${reset()}`;
 
@@ -274,7 +148,7 @@ export const textPrompt = (
   const history = (opts.history ?? []).filter((s) => typeof s === 'string');
   const allowEmpty = opts.allowEmpty !== false;
 
-  const ed: Editor = { value: typeof opts.initial === 'string' ? opts.initial : '', caret: 0 };
+  const ed: LineEditor = { value: typeof opts.initial === 'string' ? opts.initial : '', caret: 0 };
   ed.caret = [...ed.value].length;
 
   let error: string | null = null;
@@ -306,7 +180,7 @@ export const textPrompt = (
   recomputeMatches();
 
   const render = (): string[] => {
-    const lines: string[] = [`${header(message)} ${withCaret(ed.value, ed.caret, placeholder)}`];
+    const lines: string[] = [`${header(message)} ${renderCaret(ed.value, ed.caret, placeholder)}`];
     if (error) lines.push(`  ${problem(error)}`);
     matches.forEach((match, i) => {
       const active = i === picked;
@@ -382,7 +256,7 @@ export const textPrompt = (
         return { done: false };
       }
 
-      if (editKey(ed, key)) {
+      if (editLine(ed, key)) {
         error = null;
         historyAt = -1;
         recomputeMatches();
@@ -535,7 +409,7 @@ const askPassword = (
 ): Promise<string | typeof PROMPT_CANCELLED | typeof PROMPT_BACK> => {
   const mask = typeof opts.mask === 'string' ? opts.mask : '•';
   const showMeter = opts.meter !== false && mustMatch === undefined;
-  const ed: Editor = { value: '', caret: 0 };
+  const ed: LineEditor = { value: '', caret: 0 };
   let error: string | null = null;
 
   const render = (): string[] => {
@@ -568,7 +442,7 @@ const askPassword = (
         }
         return { done: true, value: ed.value };
       }
-      if (editKey(ed, key)) {
+      if (editLine(ed, key)) {
         error = null;
         return { done: false };
       }
@@ -629,7 +503,7 @@ export const numberPrompt = (
     ? opts.nudge
     : (step ?? 1);
 
-  const ed: Editor = { value: '', caret: 0 };
+  const ed: LineEditor = { value: '', caret: 0 };
   if (typeof opts.initial === 'number' && Number.isFinite(opts.initial)) {
     ed.value = String(opts.initial);
     ed.caret = ed.value.length;
@@ -646,7 +520,7 @@ export const numberPrompt = (
   const render = (): string[] => {
     const hint = bounds();
     const suffix = hint ? ` ${sgr(GREY)}(${hint})${reset()}` : '';
-    const lines = [`${header(message)} ${withCaret(ed.value, ed.caret, '')}${suffix}`];
+    const lines = [`${header(message)} ${renderCaret(ed.value, ed.caret, '')}${suffix}`];
     if (error) lines.push(`  ${problem(error)}`);
     return lines;
   };
@@ -717,7 +591,7 @@ export const numberPrompt = (
       // Only characters a number can be made of reach the buffer.
       const printable = !key.ctrl && !key.meta && [...key.name].length === 1;
       if (printable && !/[0-9.,+\-eE]/.test(key.name)) return { done: false };
-      if (editKey(ed, key)) {
+      if (editLine(ed, key)) {
         error = null;
         return { done: false };
       }

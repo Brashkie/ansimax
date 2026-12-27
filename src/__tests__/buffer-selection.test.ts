@@ -250,7 +250,7 @@ describe('compositeLayers — escape sequences are not cells (v1.13.0)', () => {
     expect(compositeLayers([
       { content: ['......'], x: 0, y: 0, z: 0 },
       { content: ['\x1b[32mXY\x1b[0m'], x: 2, y: 0, z: 1 },
-    ], 6, 1)).toEqual(['..\x1b[32mXY\x1b[0m..\x1b[0m']);
+    ], 6, 1)).toEqual(['..\x1b[32mXY\x1b[0m..']);
   });
 
   it('leaves a non-SGR escape as the cells it is', async () => {

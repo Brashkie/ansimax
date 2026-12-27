@@ -940,10 +940,16 @@ export const stripAnsi = (str: string): string => {
 //  as `wcwidth` but covers >99% of real-world terminal content.
 // ─────────────────────────────────────────────
 
-// Wide-char ranges (East Asian Wide / Fullwidth)
-const WIDE_RE = /^[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+// Two columns: East Asian Width W or F, which since Unicode 9 includes exactly
+// the emoji that are drawn as emoji without being asked (`Emoji_Presentation`).
+//
+// The distinction is the whole point. `✓ ✔ ✗ ★ ⚠ ❯ ❤` sit in the same blocks as
+// `✨ ⚡ ☕` and are *text*: terminals draw them in one column. Until v1.14.0
+// both blocks counted as two wholesale, so a table cell holding a `✓` came out
+// one column short. Checked code point by code point against a terminal.
+const WIDE_RE = /^[\p{Emoji_Presentation}\u1100-\u115F\u2329\u232A\u2630-\u2637\u268A-\u268F\u2E80-\u3029\u302E-\u303E\u3041-\u3247\u3250-\uA4CF\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FF1}\u{17000}-\u{18CFF}\u{18D00}-\u{18D1E}\u{1AFF0}-\u{1B2FB}\u{1D300}-\u{1D356}\u{1D360}-\u{1D376}\u{1F200}-\u{1F265}\u{20000}-\u{3FFFD}]/u;
 
-// Emoji presentation — most emoji including extended ones
+// Emoji and pictographic symbols, for `isEmoji`. Not a width: see above.
 const EMOJI_RE = /^[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{1F300}-\u{1F9FF}]/u;
 
 // Combining marks + zero-width format characters (all render at width 0).
@@ -963,7 +969,7 @@ const EMOJI_RE = /^[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{1F300}-\u{1F9FF}]/u;
 // exactly the intent: each must contribute 0 columns on its own. There is no
 // base character in the set for them to be wrongly combined with.
 // biome-ignore lint/suspicious/noMisleadingCharacterClass: only combining marks, by design
-const COMBINING_RE = /^[\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u05BF\u05C1-\u05C2\u05C4-\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF]/u;
+const COMBINING_RE = /^[\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u05BF\u05C1-\u05C2\u05C4-\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\u1160-\u11FF\p{Mn}\p{Me}]/u;
 
 // Variation selectors and zero-width joiner
 const ZWJ = '\u200D';
@@ -1006,13 +1012,26 @@ export const charWidth = (char: string): number => {
   // ZWJ (U+200D) / VS16 (U+FE0F) are both above it, so this skips four regex
   // tests for ASCII and Latin-1 — the overwhelming majority of real text.
   // Width is unchanged; only the work to reach it is.
-  if ((char.codePointAt(0) as number) < 0x300) return 1;
-  if (char === ZWJ || char === VS16) return 0;
-  if (COMBINING_RE.test(char)) return 0;
-  if (EMOJI_RE.test(char)) return 2;
-  if (WIDE_RE.test(char)) return 2;
-  return 1;
+  const cp = char.codePointAt(0) as number;
+  // A trailing VS16 asks for the emoji form of a symbol that is text by
+  // default: `⚠` is one column, `⚠️` is two.
+  if (char.length > 1 && char.includes(VS16, 1)) return 2;
+  if (cp < 0x300) return 1;
+  if (cp > 0xffff) return classWidth(char);
+  // Remembered per code point: a table is a load, and the classes are two
+  // regular expressions over a few hundred ranges.
+  const known = WIDTHS[cp] as number;
+  if (known !== 0) return known - 1;
+  const width = classWidth(char);
+  WIDTHS[cp] = width + 1;
+  return width;
 };
+
+const WIDTHS = new Uint8Array(0x10000);
+
+const classWidth = (char: string): number => (
+  COMBINING_RE.test(char) ? 0 : WIDE_RE.test(char) ? 2 : 1
+);
 
 /**
  * Try to use Intl.Segmenter for grapheme clusters when available
@@ -1095,8 +1114,8 @@ export const graphemes = function* (str: string): Generator<string, void, unknow
  *
  * Deliberately absent: U+0300–U+036F and the other combining blocks (they
  * merge backwards), U+1100–U+11FF Hangul jamo and the Indic blocks (they
- * compose), U+2600–U+27BF and U+1F300 upwards (emoji, and astral besides),
- * and everything the CJK width table calls wide.
+ * compose), the emoji scattered through the symbol blocks — `⌚ ⏩ ⭐ ✨` — which
+ * is why those blocks are listed in pieces, and everything astral or wide.
  */
 const SIMPLE_RANGES: readonly (readonly [number, number])[] = [
   [0x0020, 0x007e],   // printable ASCII
@@ -1109,9 +1128,22 @@ const SIMPLE_RANGES: readonly (readonly [number, number])[] = [
   [0x2030, 0x205e],   // per mille through fraction slash
   [0x2070, 0x209f],   // superscripts and subscripts
   [0x20a0, 0x20bf],   // currency
-  [0x2100, 0x25ff],   // letterlike, arrows, maths, box drawing, blocks, shapes
-  [0x2900, 0x2bff],   // supplemental arrows and mathematical operators
+  [0x2100, 0x2319],   // letterlike, arrows, maths — up to the watch emoji
+  [0x231c, 0x2328],   // technical, around the wide angle brackets
+  [0x232b, 0x23e8],
+  [0x23ed, 0x23ef],
+  [0x23f1, 0x23f2],
+  [0x23f4, 0x25fc],   // the rest of technical, box drawing, blocks, shapes
+  [0x25ff, 0x25ff],
+  [0x270c, 0x2727],   // check marks, crosses, stars — the ones that are text
+  [0x2729, 0x274b],
+  [0x2758, 0x2794],   // heavy arrows, `❯`, `❤`
+  [0x2798, 0x27af],
   [0x2800, 0x28ff],   // Braille, which every chart in this library draws with
+  [0x2900, 0x2b1a],   // supplemental arrows and mathematical operators
+  [0x2b1d, 0x2b4f],
+  [0x2b51, 0x2b54],
+  [0x2b56, 0x2bff],
 ];
 
 // NOT claimed, on purpose: U+E000–U+F8FF, the private use area. Every code
@@ -1222,7 +1254,7 @@ export const stringWidth = (str: string): number => visibleLen(str);
 export const isFullWidth = (char: string): boolean => {
   if (!char) return false;
   const c = [...char][0] ?? '';
-  return WIDE_RE.test(c) || EMOJI_RE.test(c);
+  return charWidth(c) === 2;
 };
 
 /**
@@ -1238,8 +1270,10 @@ export const isCombining = (char: string): boolean => {
 };
 
 /**
- * True when the first character of `char` is an emoji (per the width tables,
- * these render as 2 cells).
+ * True when the first character of `char` is an emoji or a pictographic symbol.
+ *
+ * This says what it is, not how wide it is: `⚠` is one column and `⚡` is two.
+ * For the width, ask {@link stringWidth}.
  *
  * @since 1.6.5
  */
@@ -1294,6 +1328,9 @@ export const sliceAnsi = (str: string, start: number, end?: number): string => {
     const g = first.value as string;
     const gWidth = charWidth(g);
 
+    // A wide glyph that would cross the end is left out, not let through: the
+    // caller asked for these columns and no others.
+    if (visible + gWidth > sEnd) break;
     if (visible + gWidth > sStart) {
       out += g;
     }
@@ -1484,12 +1521,22 @@ export const wrapAnsi = (
     const hyphenate = opts.hyphenate === true && width >= 2;
     const breakLong = (word: string): string[] => {
       const wordLen = visibleLen(word);
+      // The next piece from column `at`, and where it really ends: a wide glyph
+      // that does not fit is left for the next line, so a piece can be a column
+      // short. Stepping by `width` regardless repeated that glyph on both lines.
+      const piece = (at: number, room: number): { text: string; end: number } => {
+        const text = sliceAnsi(word, at, at + room);
+        const used = visibleLen(text);
+        // One column cannot hold a wide glyph at all. Over the edge beats never.
+        return used > 0 ? { text, end: at + used } : { text: sliceAnsi(word, at, at + 2), end: at + 2 };
+      };
       if (!hyphenate) {
         const chunks: string[] = [];
         let i = 0;
         while (i < wordLen) {
-          chunks.push(sliceAnsi(word, i, i + width));
-          i += width;
+          const { text, end } = piece(i, width);
+          chunks.push(text);
+          i = end;
         }
         return chunks;
       }
@@ -1498,8 +1545,9 @@ export const wrapAnsi = (
       const step = width - 1;
       let i = 0;
       while (wordLen - i > width) {
-        chunks.push(sliceAnsi(word, i, i + step) + '-');
-        i += step;
+        const { text, end } = piece(i, step);
+        chunks.push(`${text}-`);
+        i = end;
       }
       chunks.push(sliceAnsi(word, i, wordLen));
       return chunks;
@@ -2163,9 +2211,10 @@ export const detachOnce = <T>(list: T[], item: T): (() => void) => {
 export const codedError = (
   code: string,
   message: string,
-  kind: 'type' | 'plain' = 'type',
+  kind: 'type' | 'range' | 'plain' = 'type',
 ): Error => {
-  const err = kind === 'type' ? new TypeError(message) : new Error(message);
+  const err = kind === 'type' ? new TypeError(message)
+    : kind === 'range' ? new RangeError(message) : new Error(message);
   (err as Error & { code?: string }).code = code;
   return err;
 };

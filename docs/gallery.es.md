@@ -2902,9 +2902,81 @@ Expiran **al leerlos**, no por temporizador. Nada que limpiar al desmontar,
 ningún callback disparando en una app que ya paró, y un test que adelanta un
 número en vez de esperar un segundo.
 
-Las marcas son `i √ ! x` y no `ℹ ✓ ⚠ ✗` porque `✓` (U+2713) y `✗` (U+2717) son
-**ambiguos** en Asia oriental, y el propio `charWidth` de esta librería
-resuelve ambiguo a 2 — la respuesta conservadora, y la correcta. Como marcas
-dejaban un hueco en cada aviso.
+Las marcas son `i √ ! x` y no `ℹ ✓ ⚠ ✗` porque hasta la 1.14.0 esta librería
+medía `✓` y `✗` como dos columnas, y como marcas dejaban un hueco en cada aviso.
+El hueco era culpa de la medida: el terminal los dibuja en una.
+
+---
+
+## Una lista que sigue al foco, y un test que la maneja (v1.14.0)
+
+```js
+import { createPilot, createScrollView, createButton } from 'ansimax';
+
+const items = Array.from({ length: 30 }, (_, i) => createButton({ id: `b${i}`, label: `item ${i}` }));
+const list = createScrollView({ children: items.map((b) => b.spec) });
+const pilot = createPilot({
+  width: 24, height: 6,
+  root: { width: 24, height: 6, border: 'rounded', children: [list.spec] },
+});
+
+pilot.app.focus('b17');
+console.log(pilot.text());
+pilot.press('return');
+console.log('pressed:', items[17].value);
+pilot.stop();
+```
+
+```
+╭──────────────────────╮
+│[ item 14 ]          ││
+│[ item 15 ]          ││
+│[ item 16 ]          █│
+│[ item 17 ]          ││
+╰──────────────────────╯
+pressed: 1
+```
+
+En ese test nada es un mock. `createPilot` mete los bytes que mandaría un
+terminal por el decodificador y el router de verdad, y `text()` es el cuadro que
+dibujó la app. El foco cayó en una fila que no se veía y la vista se movió hasta
+ella; a las filas que siguen fuera de la vista nunca se les pidió dibujar.
+
+## Los bytes entre dos cuadros (v1.14.0)
+
+```js
+import { createFrameRenderer } from 'ansimax';
+
+const screen = createFrameRenderer({ width: 20, height: 2 });
+screen.render(['\x1b[32mcpu\x1b[0m 10%', 'ready']);
+console.log(JSON.stringify(screen.render(['\x1b[32mcpu\x1b[0m 9%', 'ready'])));
+console.log(JSON.stringify(screen.render(['\x1b[32mcpu\x1b[0m 9%', 'ready'])));
+```
+
+```
+"\u001b[1;5H9% "
+""
+```
+
+Cambiaron tres celdas y se escribieron tres, en la columna correcta aunque antes
+haya un color. Los cuadros se comparan como celdas: `\x1b[32m` es un estilo, y
+los estilos no ocupan lugar.
+
+## Dígitos que nadie dibujó (v1.14.0)
+
+```js
+import { bigDigits } from 'ansimax';
+
+console.log(bigDigits('12:45'));
+```
+
+```
+  ╷╶─╮ ╷ ╷╭─╴
+  │╭─╯:╰─┤╰─╮
+  ╵╰─╴   ╵╶─╯
+```
+
+No hay tabla de fuente. Cada cifra son siete segmentos, y el carácter de una
+celda sale de cuáles se juntan ahí.
 
 ---

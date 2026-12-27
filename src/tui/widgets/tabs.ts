@@ -22,6 +22,8 @@ import type { KeyEvent } from '../../input/index.js';
 import { padBoth, visibleLen } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
 import type { Widget, WidgetOptions } from '../widget.js';
+import { wired } from '../widget.js';
+import { exactly } from './shared.js';
 
 /** One tab. @since 1.12.0 */
 export interface TabItem {
@@ -189,7 +191,7 @@ export const createTabs = (options: TabsOptions): Tabs => {
     },
   };
 
-  return api;
+  return wired(api);
 };
 
 /** How a {@link createModal} behaves. @since 1.12.0 */
@@ -274,8 +276,7 @@ export const createModal = (options: ModalOptions): Modal => {
     out.push(`╭${title === '' ? '─'.repeat(inner) : padBoth(` ${title} `, inner, '─')}╮`);
     const body = String(typeof options.content === 'function' ? options.content() : '');
     for (const line of body.split('\n')) {
-      const shown = visibleLen(line) > inner ? line.slice(0, inner) : line;
-      out.push(`│${shown}${' '.repeat(Math.max(0, inner - visibleLen(shown)))}│`);
+      out.push(`│${exactly(line, inner)}│`);
     }
     out.push(`╰${'─'.repeat(inner)}╯`);
     return out;
@@ -284,7 +285,9 @@ export const createModal = (options: ModalOptions): Modal => {
   const api: Modal = {
     spec: {
       ...(typeof options.id === 'string' ? { id: options.id } : {}),
-      focusable: true,
+      // A closed modal draws nothing, and Tab must not stop on nothing.
+      get focusable() { return open; },
+      get trapsFocus() { return open; },
       view: () => render().join('\n'),
     } satisfies NodeSpec,
 
@@ -312,5 +315,5 @@ export const createModal = (options: ModalOptions): Modal => {
     reset(): void { setOpen(initial, 'programmatic'); },
   };
 
-  return api;
+  return wired(api);
 };

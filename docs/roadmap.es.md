@@ -327,6 +327,32 @@ cajas, después cada nodo dibuja dentro de la suya.
 
 ---
 
+### ✅ Fase 18 — Renderer de celdas, grids y un piloto para tests
+
+Enviada en **v1.14.0**. Empezó como «terminar lo que falta» y acabó siendo el
+piso de abajo: al comprobar el renderer contra un terminal real, estaba mal en
+casi cualquier cuadro con color.
+
+- [x] **Un cuadro son celdas** — un glifo y un estilo internado cada una, en
+      arrays tipados: un color ya no puede confundirse con una columna
+- [x] **Los menos bytes entre dos cuadros**, con el precio de los estilos,
+      decidido hueco por hueco
+- [x] **Daño exacto por fila** — solo se repintan las filas que cubre un nodo
+      que cambió
+- [x] **Anchos desde los datos de Unicode** — `✓ ★ ⚠ ❯` son una columna
+- [x] **`layout: 'grid'`** con áreas con nombre, spans y pistas `auto`; **`float`**
+- [x] **Contenedores que recortan y hacen scroll**, y traen a la vista lo que
+      toma el foco
+- [x] **Widgets conectados con solo estar en el árbol** — teclas, clics, foco y
+      redibujado
+- [x] **Dieciséis widgets más**, de `createSelect` a `createMarkdownView`
+- [x] **`createPilot`** — una aplicación manejada desde un test, de punta a punta
+
+> **Lo que sigue siendo de Textual:** un árbol de directorios, resaltado dentro
+> del editor, y `textual serve`.
+
+---
+
 ### 🔵 Fase 16 — Pipeline de estilos AXSS / AXB (proyecto aparte)
 
 Un lenguaje de hojas de estilo dedicado para interfaces de terminal

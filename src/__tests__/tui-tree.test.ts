@@ -410,9 +410,9 @@ describe('createTree — in a tree of nodes (v1.12.1)', () => {
     expect(String(drawn).split('\n')).toHaveLength(5);
   });
 
-  it('has no id when it was not given one', () => {
+  it('makes up an id when it was not given one, so it can take focus', () => {
     const tree = createTree({ roots: fileTree(), height: 6, width: 20 });
-    expect(tree.spec.id).toBeUndefined();
+    expect(tree.spec.id).toMatch(/^widget-\d+$/);
   });
 
   it('selects the row that was clicked', () => {

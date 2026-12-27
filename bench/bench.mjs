@@ -345,6 +345,46 @@ const promptDates = vary((i) => new Date(2020 + (i % 12), i % 12, 1 + (i % 28), 
 const eanDigits = vary((i) => String(400638133393 + i).padStart(12, '0').slice(0, 12));
 
 // ── cases ────────────────────────────────────────────────
+// v1.14.0 — a dashboard of forty bordered panels with coloured numbers in them.
+const SIZES = [{ id: 'a', min: 22, max: 22, weight: 0 }, { id: 'b' }, { id: 'c', weight: 2 }];
+const popup = [
+  { content: Array.from({ length: 40 }, (_, i) => `\x1b[2mrow ${i} of something underneath\x1b[0m`) },
+  { content: ['╭──────────╮', '│ \x1b[1msure?\x1b[0m    │', '╰──────────╯'], x: 40, y: 12, z: 1 },
+];
+const panelValues = Array.from({ length: 40 }, () => lib.signal(0));
+let dashboardApp = null;
+const dashboard = (n, all) => {
+  dashboardApp ??= lib.createApp({
+    input: { isTTY: false, on() {}, removeListener() {} },
+    output: { write() {} },
+    stopWithoutTTY: false,
+    width: 200,
+    height: 50,
+    root: {
+      width: 200,
+      height: 50,
+      children: Array.from({ length: 10 }, (_, r) => ({
+        layout: 'columns',
+        height: 5,
+        children: Array.from({ length: 4 }, (_, c) => ({
+          width: 50,
+          height: 5,
+          border: 'single',
+          title: `panel ${r * 4 + c}`,
+          view: () => {
+            const v = panelValues[r * 4 + c].get();
+            return `\x1b[32mcpu\x1b[0m ${v}\nmemory \x1b[38;2;200;120;40m${(v * 7) % 1000}\x1b[0m MB\nstatus ok`;
+          },
+        })),
+      })),
+    },
+  });
+  if (all) for (const value of panelValues) value.update((v) => v + 1);
+  else panelValues[n % 40].update((v) => v + 1);
+  dashboardApp.redraw();
+  return n;
+};
+
 const cases = [
   // The width machinery — everything that lays out text depends on it.
   ['visibleLen/ascii-word', (s) => lib.visibleLen(s), word, 100_000],
@@ -445,6 +485,13 @@ const cases = [
   // The frame those rows add up to.
   ['layoutTree/40-bordered-panels',
     () => lib.layoutTree(frameRoot, { width: 200, height: 40 }, null).nodes.length, once, 400],
+  // v1.14.0 — a frame as an application pays for it: a signal is written, the
+  // tree is laid out, and the bytes come out the other end.
+  ['app/1-of-40-panels', (n) => dashboard(n, false), vary((i) => i), 400],
+  ['app/40-of-40-panels', (n) => dashboard(n, true), vary((i) => i), 200],
+  ['solveSizes/fixed-and-shares',
+    (n) => lib.solveSizes({ total: 200 + n, items: SIZES }).sizes.size, vary((i) => i), 5_000],
+  ['compositeLayers/popup', () => lib.compositeLayers(popup, 120, 40).length, once, 500],
 
   // v1.12.0 — Phase 13. The resolved order is what used to be rebuilt on
   // every run; timing `run` itself would time promise scheduling instead.

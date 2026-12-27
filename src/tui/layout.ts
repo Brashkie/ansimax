@@ -41,8 +41,14 @@
  * @since 1.13.0
  */
 
+import { cloneGrid, createGrid, paintRow, type CellGrid } from '../buffer/cells.js';
 import { BOX_CHARS, type BoxCharStyle } from '../utils/box-chars.js';
 import { padEnd, visibleLen } from '../utils/helpers.js';
+import {
+  axisExtent, placeCells, tracksOf,
+  type GridCell, type GridItem, type GridSpec, type Tracks,
+} from './grid.js';
+import { scrollbar } from './viewport.js';
 import { solveSizes, type SizeItem } from '../solver/index.js';
 
 /**
@@ -101,6 +107,36 @@ export interface SizingSpec {
   /** Rows and columns scrolled away, for `overflow: 'scroll'`. */
   scrollTop?: number;
   scrollLeft?: number;
+  /**
+   * With `overflow: 'scroll'`, keep a column at the right edge for a scrollbar.
+   * It is drawn when there is more than fits. @since 1.14.0
+   */
+  scrollbar?: boolean;
+  /** The lines of the grid, for `layout: 'grid'`. @since 1.14.0 */
+  grid?: GridSpec;
+  /** Which named area of the parent's grid this fills. @since 1.14.0 */
+  area?: string;
+  /** Which cells of the parent's grid this covers. @since 1.14.0 */
+  cell?: GridCell;
+  /**
+   * Lift this node out of the arrangement and draw it over everything else.
+   *
+   * What a dropdown, a tooltip or a dialog is: it takes no room, its siblings
+   * are laid out as if it were not there, and it hides what is under it.
+   * Placed relative to its parent's content, and moved back inside the frame
+   * if it would leave it.
+   *
+   * @since 1.14.0
+   */
+  float?: FloatSpec;
+}
+
+/** Where a floating node goes, along each axis. @since 1.14.0 */
+export interface FloatSpec {
+  /** A column from the parent's left, or where to align. Default `0`. */
+  x?: number | 'center' | 'end';
+  /** A row from the parent's top, or where to align. Default `0`. */
+  y?: number | 'center' | 'end';
 }
 
 /** A solved box, in cells, absolute to the frame. @since 1.13.0 */
@@ -188,7 +224,8 @@ export const usesSizing = (spec: SizingSpec & { children?: readonly unknown[] })
   if (spec.minWidth !== undefined || spec.maxWidth !== undefined) return true;
   if (spec.minHeight !== undefined || spec.maxHeight !== undefined) return true;
   if (spec.padding !== undefined || spec.border !== undefined) return true;
-  if (spec.overflow !== undefined) return true;
+  if (spec.overflow !== undefined || spec.float !== undefined) return true;
+  if ((spec as { layout?: string }).layout === 'grid') return true;
   const kids = Array.isArray(spec.children) ? spec.children : [];
   for (const kid of kids) {
     if (usesSizing(kid as SizingSpec & { children?: readonly unknown[] })) return true;
@@ -200,7 +237,7 @@ export const usesSizing = (spec: SizingSpec & { children?: readonly unknown[] })
 
 /** What a caller has to tell the layout about one node. */
 export interface LayoutNodeInput {
-  spec: SizingSpec & { layout?: 'rows' | 'columns'; gap?: number };
+  spec: SizingSpec & { layout?: 'rows' | 'columns' | 'grid'; gap?: number };
   /** Children, in order. */
   children: LayoutNodeInput[];
   /**
@@ -231,14 +268,39 @@ export interface SolvedBox {
   content: Box;
   /** True when the children could not be fitted and had to overflow. */
   overflowed: boolean;
+  /**
+   * The part of the frame this node may draw in: what every ancestor that
+   * clips, or has a border to keep, leaves of it. @since 1.14.0
+   */
+  clip: Box;
+  /** How far the content is scrolled, held inside what there is. @since 1.14.0 */
+  scroll: { top: number; left: number };
+  /** The size of everything inside, visible or not. @since 1.14.0 */
+  extent: { width: number; height: number };
 }
+
+const intersect = (a: Box, b: Box): Box => {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x),
+    height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y),
+  };
+};
+
+/** The column a scrollbar keeps. @internal */
+export const barWidth = (spec: SizingSpec): number => (
+  spec.overflow === 'scroll' && spec.scrollbar === true ? 1 : 0
+);
 
 const chromeOf = (spec: SizingSpec): Edges => {
   const pad = edgesOf(spec.padding);
   const border = borderStyleOf(spec.border) === null ? 0 : 1;
   return {
     top: pad.top + border,
-    right: pad.right + border,
+    right: pad.right + border + barWidth(spec),
     bottom: pad.bottom + border,
     left: pad.left + border,
   };
@@ -306,6 +368,58 @@ const itemFor = (
   return item;
 };
 
+/** Answers {@link fitTracks} already has, oldest first. */
+const FITS = new Map<string, { sizes: number[]; overflowed: boolean }>();
+const MAX_FITS = 1024;
+
+/**
+ * `solveSizes`, remembering its answers.
+ *
+ * A frame asks the same questions as the one before it: the panels are where
+ * they were and only what is in them changed. The answer is a function of the
+ * numbers and nothing else, so the numbers are the key — which also means a
+ * resize or a new `minWidth` cannot be served a stale one.
+ */
+const fitTracks = (
+  total: number, gap: number, items: SizeItem[],
+): { sizes: number[]; overflowed: boolean } => {
+  let key = `${total};${gap}`;
+  for (const item of items) key += `;${item.min},${item.max},${item.prefer},${item.weight}`;
+  const known = FITS.get(key);
+  if (known !== undefined) return known;
+
+  const solved = solveSizes({ total, gap, items });
+  const answer = {
+    sizes: items.map((item) => Math.max(0, Math.round(solved.sizes.get(item.id) ?? 0))),
+    overflowed: solved.overflowed,
+  };
+  if (FITS.size >= MAX_FITS) FITS.delete(FITS.keys().next().value as string);
+  FITS.set(key, answer);
+  return answer;
+};
+
+/**
+ * Children that all state their size and all fit: nothing to solve.
+ *
+ * What a long list is, and worth asking first — a thousand rows of height 1
+ * should not become a thousand constraints.
+ */
+const stack = (
+  total: number, gap: number, kids: readonly LayoutNodeInput[], axis: 'width' | 'height',
+): { sizes: number[]; overflowed: boolean } | null => {
+  let used = gap * Math.max(0, kids.length - 1);
+  const sizes = new Array<number>(kids.length);
+  for (let i = 0; i < kids.length; i++) {
+    const { spec } = kids[i] as LayoutNodeInput;
+    const size = sizeOn(spec, axis);
+    if (typeof size !== 'number' || !(size >= 0) || size === Number.POSITIVE_INFINITY
+      || minOn(spec, axis) !== undefined || maxOn(spec, axis) !== undefined) return null;
+    sizes[i] = Math.trunc(size);
+    used += sizes[i] as number;
+  }
+  return used <= total ? { sizes, overflowed: false } : null;
+};
+
 /** How big a child is across the axis it is not stacked along. */
 const crossSize = (kid: LayoutNodeInput, axis: 'width' | 'height', available: number): number => {
   const spec = kid.spec;
@@ -321,6 +435,100 @@ const crossSize = (kid: LayoutNodeInput, axis: 'width' | 'height', available: nu
   return Math.max(0, Math.min(value, available));
 };
 
+/** A floating node's size: as stated, as big as what is in it, or its parent's. */
+const floatSize = (
+  kid: LayoutNodeInput, axis: 'width' | 'height', most: number, parent: number,
+): number => {
+  const size = sizeOn(kid.spec, axis);
+  const intrinsic = Math.max(0, whole(kid.intrinsic[axis], 0));
+  let value = fixedOf(size) ?? (fractionOf(size) === null ? intrinsic : parent);
+  const min = minOn(kid.spec, axis);
+  const max = maxOn(kid.spec, axis);
+  if (min !== undefined) value = Math.max(value, whole(min, 0));
+  if (max !== undefined) value = Math.min(value, Math.max(0, whole(max, 0)));
+  return Math.min(value, most);
+};
+
+const floatAt = (
+  at: number | 'center' | 'end' | undefined,
+  start: number, room: number, size: number, most: number,
+): number => {
+  const wanted = at === 'center' ? start + Math.floor((room - size) / 2)
+    : at === 'end' ? start + room - size
+      : start + whole(at, 0);
+  return Math.max(0, Math.min(wanted, most - size));
+};
+
+/** Boxes for the children of a grid. */
+const fitGrid = (
+  grid: GridSpec, kids: readonly LayoutNodeInput[], room: Box, gap: number,
+): { boxes: Box[]; overflowed: boolean } => {
+  const items = kids.map(gridItem);
+  const cells = placeCells(grid, items);
+  const { columns, rows } = tracksOf(grid, items, cells, gap);
+
+  const solve = (tracks: Tracks, total: number): { starts: number[]; ends: number[]; overflowed: boolean } => {
+    // Tracks that are only as big as what is in them leave the rest empty. In a
+    // row of panels the last one would stretch to the edge; a grid's lines are
+    // where its author put them.
+    const exact = tracks.sizes.map((size, i) => (
+      typeof size === 'number' ? Math.max(0, Math.trunc(size)) : tracks.content[i] as number
+    ));
+    const need = exact.reduce((sum, size) => sum + size, tracks.gap * Math.max(0, exact.length - 1));
+    const settled = need <= total && tracks.sizes.every((size) => fractionOf(size) === null);
+    const solved = settled ? { sizes: exact, overflowed: false }
+      : fitTracks(total, tracks.gap, tracks.sizes.map((size, i) => itemFor({
+        spec: { width: size },
+        children: [],
+        intrinsic: { width: tracks.content[i] as number, height: 0 },
+      }, 'width', `t${i}`)));
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let at = 0;
+    for (const size of solved.sizes) {
+      starts.push(at);
+      ends.push(at + size);
+      at += size + tracks.gap;
+    }
+    return { starts, ends, overflowed: solved.overflowed };
+  };
+  const across = solve(columns, room.width);
+  const down = solve(rows, room.height);
+
+  return {
+    overflowed: across.overflowed || down.overflowed,
+    boxes: cells.map((cell, i) => {
+      const x = across.starts[cell.column] as number;
+      const y = down.starts[cell.row] as number;
+      const width = (across.ends[cell.column + cell.columnSpan - 1] as number) - x;
+      const height = (down.ends[cell.row + cell.rowSpan - 1] as number) - y;
+      const kid = kids[i] as LayoutNodeInput;
+      // A child fills its cells unless it said a size, and never leaves them.
+      return {
+        x: room.x + x,
+        y: room.y + y,
+        width: crossSize(kid, 'width', width),
+        height: crossSize(kid, 'height', height),
+      };
+    }),
+  };
+};
+
+const gridItem = (kid: LayoutNodeInput): GridItem => ({
+  intrinsic: kid.intrinsic,
+  ...(kid.spec.area === undefined ? {} : { area: kid.spec.area }),
+  ...(kid.spec.cell === undefined ? {} : { cell: kid.spec.cell }),
+});
+
+/** How big a grid is when nothing sizes it. @internal */
+export const gridExtent = (
+  grid: GridSpec, kids: readonly LayoutNodeInput[], gap: number,
+): { width: number; height: number } => {
+  const items = kids.map(gridItem);
+  const { columns, rows } = tracksOf(grid, items, placeCells(grid, items), gap);
+  return { width: axisExtent(columns), height: axisExtent(rows) };
+};
+
 /**
  * Solve every box in a tree, parents before children.
  *
@@ -331,6 +539,9 @@ const crossSize = (kid: LayoutNodeInput, axis: 'width' | 'height', available: nu
  * reached more slowly, and would make an impossible constraint anywhere
  * poison the whole frame instead of the subtree that asked for it.
  *
+ * Rows scrolled out of sight that cannot take focus and have no `id` are left
+ * out of the result: a list of ten thousand answers for the forty on screen.
+ *
  * @since 1.13.0
  */
 export const solveLayout = (
@@ -339,7 +550,7 @@ export const solveLayout = (
 ): SolvedBox[] => {
   const out: SolvedBox[] = [];
 
-  const place = (node: LayoutNodeInput, box: Box): void => {
+  const place = (node: LayoutNodeInput, box: Box, clip: Box): void => {
     const chrome = chromeOf(node.spec);
     const content: Box = {
       x: box.x + chrome.left,
@@ -348,54 +559,119 @@ export const solveLayout = (
       height: Math.max(0, box.height - chrome.top - chrome.bottom),
     };
 
-    const kids = node.children;
-    if (kids.length === 0) {
-      out.push({ input: node, box, content, overflowed: false });
+    const { spec } = node;
+    const kids = node.children.filter((kid) => kid.spec.float === undefined);
+    const scrolls = spec.overflow === 'scroll';
+    const extent = {
+      width: Math.max(0, whole(node.intrinsic.width, 0) - chrome.left - chrome.right),
+      height: Math.max(0, whole(node.intrinsic.height, 0) - chrome.top - chrome.bottom),
+    };
+    const scroll = { top: 0, left: 0 };
+    if (scrolls) {
+      const top = Math.max(0, whole(spec.scrollTop, 0));
+      const left = Math.max(0, whole(spec.scrollLeft, 0));
+      // A node that only draws itself keeps the offset it was given, as it
+      // always has. One with children is held where there is something to see.
+      const held = node.children.length > 0;
+      scroll.top = held ? Math.min(top, Math.max(0, extent.height - content.height)) : top;
+      scroll.left = held ? Math.min(left, Math.max(0, extent.width - content.width)) : left;
+    }
+    const report = (overflowed: boolean): void => {
+      out.push({ input: node, box, content, overflowed, clip, scroll, extent });
+    };
+    if (node.children.length === 0) {
+      report(false);
       return;
     }
 
+    // Children stay off a border, and off whatever a clipping node cuts away.
+    const kidClip = spec.border !== undefined || (spec.overflow ?? 'visible') !== 'visible'
+      ? intersect(clip, content) : clip;
+
+    // Inside a scrolling node there is as much room as the content wants, and
+    // the window onto it moves. Otherwise there is the room there is.
+    const columnsOf = spec.layout === 'columns';
+    const inside: Box = {
+      x: content.x - scroll.left,
+      y: content.y - scroll.top,
+      width: scrolls && columnsOf ? Math.max(content.width, extent.width) : content.width,
+      height: scrolls ? Math.max(content.height, extent.height) : content.height,
+    };
+
     // The node's own content sits above its children, so what is left for them
     // is the content box minus those rows.
-    const ownRows = Math.max(0, Math.min(whole(node.ownRows, 0), content.height));
+    const ownRows = Math.max(0, Math.min(whole(node.ownRows, 0), inside.height));
     const forKids: Box = {
-      x: content.x,
-      y: content.y + ownRows,
-      width: content.width,
-      height: content.height - ownRows,
+      x: inside.x,
+      y: inside.y + ownRows,
+      width: inside.width,
+      height: inside.height - ownRows,
     };
+
+    const gap = Math.max(0, whole(node.spec.gap, 0));
+
+    if (node.spec.layout === 'grid') {
+      const laid = fitGrid(node.spec.grid ?? {}, kids, forKids, gap);
+      report(laid.overflowed);
+      kids.forEach((kid, i) => {
+        place(kid, laid.boxes[i] as Box, kidClip);
+      });
+      placeFloats(node, content);
+      return;
+    }
 
     const columns = node.spec.layout === 'columns';
     const axis: 'width' | 'height' = columns ? 'width' : 'height';
     const cross: 'width' | 'height' = columns ? 'height' : 'width';
-    const gap = Math.max(0, whole(node.spec.gap, 0));
 
-    const solved = solveSizes({
-      total: forKids[axis],
-      gap,
-      items: kids.map((kid, i) => itemFor(kid, axis, `k${i}`)),
-    });
+    const solved = stack(forKids[axis], gap, kids, axis)
+      ?? fitTracks(forKids[axis], gap, kids.map((kid, i) => itemFor(kid, axis, `k${i}`)));
 
-    out.push({ input: node, box, content, overflowed: solved.overflowed });
+    report(solved.overflowed);
 
     let offset = 0;
     for (let i = 0; i < kids.length; i++) {
       const kid = kids[i] as LayoutNodeInput;
-      const along = Math.max(0, Math.round(solved.sizes.get(`k${i}`) ?? 0));
+      const along = solved.sizes[i] as number;
+      // A plain row scrolled out of sight: nobody can see it, focus it or ask
+      // for it by name, so where it would have been is nobody's question.
+      if (scrolls && !columns && kid.children.length === 0
+        && (forKids.y + offset + along <= kidClip.y || forKids.y + offset >= kidClip.y + kidClip.height)
+        && (kid.spec as { focusable?: boolean }).focusable !== true
+        && (kid.spec as { id?: string }).id === undefined) {
+        offset += along + gap;
+        continue;
+      }
       const across = crossSize(kid, cross, forKids[cross]);
       const kidBox: Box = columns
         ? { x: forKids.x + offset, y: forKids.y, width: along, height: across }
         : { x: forKids.x, y: forKids.y + offset, width: across, height: along };
-      place(kid, kidBox);
       offset += along + gap;
+      place(kid, kidBox, kidClip);
+    }
+    placeFloats(node, content);
+  };
+
+  const placeFloats = (node: LayoutNodeInput, within: Box): void => {
+    for (const kid of node.children) {
+      if (kid.spec.float === undefined) continue;
+      const width = floatSize(kid, 'width', frame.width, within.width);
+      const height = floatSize(kid, 'height', frame.height, within.height);
+      place(kid, {
+        x: floatAt(kid.spec.float.x, within.x, within.width, width, frame.width),
+        y: floatAt(kid.spec.float.y, within.y, within.height, height, frame.height),
+        width,
+        height,
+      }, { x: 0, y: 0, ...frame });
     }
   };
 
-  place(root, {
-    x: 0,
-    y: 0,
+  const frame = {
     width: Math.max(0, whole(viewport.width, 0)),
     height: Math.max(0, whole(viewport.height, 0)),
-  });
+  };
+  const screen = { x: 0, y: 0, ...frame };
+  place(root, screen, screen);
   return out;
 };
 
@@ -459,6 +735,187 @@ const sliceCells = (line: string, from: number, to: number): string => {
     if (at >= to) break;
   }
   return out;
+};
+
+/** Everything that decides what a node looks like, as it was when it was drawn. */
+export interface PaintedBox {
+  lines: readonly string[];
+  box: Box;
+  content: Box;
+  clip: Box;
+  border: BoxCharStyle | null;
+  title: string;
+  /** Hides what is under it, rather than letting blanks show through. */
+  opaque: boolean;
+  /** Rows and columns scrolled off the front of the content. */
+  top: number;
+  left: number;
+  /** The scrollbar's column and the rows its thumb covers, or `null`. */
+  bar: { x: number; from: number; to: number } | null;
+}
+
+const barOf = (placed: SolvedBox, spec: SizingSpec): PaintedBox['bar'] => {
+  if (barWidth(spec) === 0) return null;
+  const { content, extent, scroll } = placed;
+  const thumb = scrollbar({
+    start: scroll.top,
+    end: scroll.top + content.height,
+    size: content.height,
+    total: extent.height,
+    atTop: scroll.top === 0,
+    atBottom: scroll.top + content.height >= extent.height,
+  }, content.height);
+  return thumb === null ? null : {
+    x: content.x + content.width,
+    from: content.y + thumb.start,
+    to: content.y + thumb.start + thumb.size,
+  };
+};
+
+/** @internal */
+export const paintedBox = (
+  lines: readonly string[], placed: SolvedBox, spec: SizingSpec,
+): PaintedBox => {
+  const { box, content, clip, scroll } = placed;
+  return {
+    lines,
+    box,
+    content,
+    clip,
+    border: borderStyleOf(spec.border),
+    title: typeof spec.title === 'string' ? spec.title : '',
+    opaque: spec.float !== undefined,
+    top: scroll.top,
+    left: scroll.left,
+    bar: barOf(placed, spec),
+  };
+};
+
+/**
+ * Paint one row of a node — its border, title and content — into the frame.
+ *
+ * The same picture as {@link fitToBox} then {@link drawChrome}, without
+ * building it as text first: clipping is a pair of columns rather than a
+ * rewrite of every row, and padding is cells that are simply not painted.
+ *
+ * By the row, because a row of the frame depends on the nodes that cover it
+ * and on nothing else. That is what makes repainting only the damaged ones
+ * exact rather than approximate.
+ *
+ * @internal
+ */
+const paintBoxRow = (grid: CellGrid, node: PaintedBox, y: number): void => {
+  const { box, content, border, clip } = node;
+  const left = clip.x;
+  const right = clip.x + clip.width;
+  const edge = { from: Math.max(left, box.x), to: Math.min(right, box.x + box.width) };
+  if (node.opaque) paintRow(grid, ' '.repeat(box.width), box.x, y, edge);
+  if (border !== null && box.width > 0) {
+    const chars = BOX_CHARS[border];
+    const span = Math.max(0, box.width - 2);
+    if (y === box.y || y === box.y + box.height - 1) {
+      const first = y === box.y;
+      paintRow(grid, `${first ? chars.tl : chars.bl}${chars.h.repeat(span)}${first ? chars.tr : chars.br}`,
+        box.x, y, edge);
+      if (first && node.title !== '') {
+        paintRow(grid, ` ${node.title} `, box.x + 1, y, {
+          from: Math.max(left, box.x + 1), to: Math.min(right, box.x + 1 + span),
+        });
+      }
+    } else {
+      paintRow(grid, chars.v, box.x, y, edge);
+      paintRow(grid, chars.v, box.x + box.width - 1, y, edge);
+    }
+  }
+
+  const row = y - content.y;
+  if (row < 0 || row >= content.height) return;
+  const { bar } = node;
+  if (bar !== null) paintRow(grid, y >= bar.from && y < bar.to ? '█' : '│', bar.x, y, edge);
+  const line = node.lines[row + node.top];
+  if (line === undefined || line === '') return;
+  paintRow(grid, line, content.x - node.left, y, {
+    from: Math.max(left, content.x),
+    to: Math.min(right, content.x + content.width),
+    transparent: 0x20,
+  });
+};
+
+const sameBox = (a: Box, b: Box): boolean => (
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+);
+
+/** A frame painted from boxes, and what it was painted from. */
+export interface PaintedFrame {
+  grid: CellGrid;
+  /** In paint order: whatever comes later is on top. */
+  nodes: readonly PaintedBox[];
+  /** Per row, whether it may differ from the frame this one was built on. */
+  dirty: Uint8Array;
+  /** The frame this one was built on, or `null` when it was painted whole. */
+  base: CellGrid | null;
+}
+
+/**
+ * Paint a list of boxes, starting from the last frame when there is one.
+ *
+ * Every node is compared with the node that held its place in the paint order.
+ * One that is the same contributes the same cells to every row; one that
+ * differs only in some of its lines damages only those rows. The rest of the
+ * frame is copied, and the result is cell for cell what painting it whole
+ * would have given.
+ *
+ * @internal
+ */
+export const paintFrame = (
+  nodes: readonly PaintedBox[],
+  size: { width: number; height: number },
+  last: PaintedFrame | undefined,
+): PaintedFrame => {
+  const dirty = new Uint8Array(size.height);
+  const copy = last !== undefined && last.nodes.length === nodes.length
+    && last.grid.width === size.width && last.grid.height === size.height
+    ? cloneGrid(last.grid) : null;
+  const grid = copy ?? createGrid(size.width, size.height);
+
+  if (copy === null || last === undefined) dirty.fill(1);
+  else {
+    const mark = (box: Box): void => {
+      dirty.fill(1, Math.max(0, box.y), Math.max(0, box.y + box.height));
+    };
+    for (let i = 0; i < nodes.length; i++) {
+      const now = nodes[i] as PaintedBox;
+      const was = last.nodes[i] as PaintedBox;
+      if (!sameBox(now.box, was.box) || !sameBox(now.content, was.content)
+        || !sameBox(now.clip, was.clip)
+        || now.border !== was.border || now.title !== was.title || now.opaque !== was.opaque
+        || now.top !== was.top || now.left !== was.left
+        || now.bar?.from !== was.bar?.from || now.bar?.to !== was.bar?.to) {
+        mark(was.box);
+        mark(now.box);
+        continue;
+      }
+      if (now.lines === was.lines) continue;
+      for (let row = 0; row < now.content.height; row++) {
+        if (now.lines[row + now.top] !== was.lines[row + now.top]) {
+          dirty.fill(1, now.content.y + row, now.content.y + row + 1);
+        }
+      }
+    }
+    for (let y = 0; y < size.height; y++) {
+      if (dirty[y] === 0) continue;
+      grid.glyphs.fill(0x20, y * grid.width, (y + 1) * grid.width);
+      grid.styles.fill(0, y * grid.width, (y + 1) * grid.width);
+    }
+  }
+
+  for (const node of nodes) {
+    const stop = Math.min(node.clip.y + node.clip.height, node.box.y + node.box.height);
+    for (let y = Math.max(node.clip.y, node.box.y); y < stop; y++) {
+      if (dirty[y] === 1) paintBoxRow(grid, node, y);
+    }
+  }
+  return { grid, nodes, dirty, base: copy === null || last === undefined ? null : last.grid };
 };
 
 /**

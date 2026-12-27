@@ -205,6 +205,59 @@ export type {
   FormAnswers, FieldValue, WizardStep,
 } from './prompts/index.js';
 // v1.10.2 — Phase 9: the reactive TUI framework
+// v1.14.0 — the rest of the gallery, grids and floats, and a test driver
+export {
+  bigDigits,
+  createCollapsible,
+  createDigits,
+  createKeyHints,
+  createLink,
+  createLiveSparkline,
+  createMarkdownView,
+  createOptionList,
+  createPilot,
+  createProgressBar,
+  createRule,
+  createScrollView,
+  createSelect,
+  createSelectionList,
+  createSwitcher,
+  wired,
+} from './tui/index.js';
+export type {
+  Collapsible,
+  CollapsibleOptions,
+  Digits,
+  FloatSpec,
+  GridCell,
+  GridSpec,
+  KeyHint,
+  Link,
+  LinkOptions,
+  ListEntry,
+  ListOption,
+  LiveSparkline,
+  LiveSparklineOptions,
+  MarkdownHeading,
+  MarkdownView,
+  MarkdownViewOptions,
+  OptionList,
+  OptionListOptions,
+  Pilot,
+  PilotOptions,
+  PilotTarget,
+  ProgressBar,
+  ProgressBarSpec,
+  RuleOptions,
+  ScrollView,
+  ScrollViewOptions,
+  Select,
+  SelectOptions,
+  SelectionList,
+  SelectionListOptions,
+  Switcher,
+} from './tui/index.js';
+
 export {
   signal, computed, effect, onCleanup, untrack, batch, flushEffects,
   layoutTree, nodeAt, walkSpecs, createApp,
@@ -226,6 +279,8 @@ export {
   createCheckbox, createSwitch, createRadioGroup, createSlider, createForm, validators,
   // v1.13.0 — Phase 17: the rest of the gallery
   createLogView, createSplit, createStatusBar, createToasts, createMenu, createMenuBar,
+  // v1.14.0 — the text-entry family
+  createButton, createInput, createMaskedInput,
 } from './tui/index.js';
 export type {
   Signal, Readable, Dispose, SignalOptions,
@@ -255,6 +310,9 @@ export type {
   LogView, LogViewOptions, Split, SplitOptions, SplitSizes,
   StatusBar, StatusBarOptions, Toast, ToastKind, Toasts, ToastsOptions,
   Menu, MenuBar, MenuBarSpec, MenuEntry, MenuSpec,
+  // v1.14.0
+  Button, ButtonOptions, ButtonVariant,
+  Input, InputOptions, MaskedInput, MaskedInputOptions,
 } from './tui/index.js';
 // v1.10.3 — Phase 14: constraint-based layout
 export {
@@ -310,6 +368,8 @@ export { diffRow, diffRowCost } from './diff/index.js';
 export type { RowEdit, DiffRowOptions } from './diff/index.js';
 // v1.8.0 — Phase 9: virtual screen buffer + minimal-ANSI frame diff
 export { renderFrame, renderFrameCost, createScreenBuffer } from './buffer/index.js';
+export { createFrameRenderer } from './buffer/index.js';
+export type { FrameRenderer, FrameRendererOptions } from './buffer/index.js';
 export type { RenderFrameOptions, ScreenBuffer } from './buffer/index.js';
 // v1.8.1 — Phase 9: z-index layer compositing
 export { compositeLayers } from './buffer/index.js';

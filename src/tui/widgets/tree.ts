@@ -39,7 +39,7 @@ import { TREE_INDENT, treeChars, type TreeStyle } from '../../trees/chars.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
-import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
+import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
 
 /**
  * One node of the structure the tree draws.
@@ -567,5 +567,5 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
   // change to it, and firing `onChange` from the factory would call back
   // before the caller holds the object it is being told about.
   selectedId = current()?.node.id ?? null;
-  return api;
+  return wired(api);
 };

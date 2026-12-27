@@ -22,7 +22,7 @@ import type { KeyEvent } from '../../input/index.js';
 import { ALIGN_DEFAULTS, alignScore } from '../../fuzzy/index.js';
 import type { AlignWeights } from '../../fuzzy/index.js';
 import type { NodeSpec } from '../component.js';
-import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
+import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
 
 /** Something the palette can run. @since 1.12.0 */
 export interface Command {
@@ -260,7 +260,7 @@ export const createCommandPalette = (options: CommandPaletteOptions): CommandPal
 
   rerank();
   lastReported = selected();
-  return api;
+  return wired(api);
 };
 
 /**

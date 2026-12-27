@@ -17,6 +17,7 @@
 import type { KeyEvent } from '../../input/index.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
+import { wired } from '../widget.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -181,7 +182,7 @@ export const createMenu = (options: MenuSpec): Menu => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -239,7 +240,7 @@ export const createMenu = (options: MenuSpec): Menu => {
           return true;
       }
     },
-  };
+  });
 };
 
 // ── menu bar ─────────────────────────────────────────────────────────────
@@ -381,7 +382,7 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -445,5 +446,5 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
           return true;
       }
     },
-  };
+  });
 };

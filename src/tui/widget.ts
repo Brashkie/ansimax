@@ -55,8 +55,9 @@ export interface Widget<T> {
   /** The widget's current value. */
   readonly value: T;
   /**
-   * Feed a key directly, for an application driving the widget itself rather
-   * than through the tree. Returns `true` only if the widget acted on it.
+   * Feed a key directly. The tree does this by itself while the widget has
+   * focus; call it to drive the widget from somewhere else. Returns `true`
+   * only if the widget acted on it.
    */
   handleKey(event: KeyEvent): boolean;
   /** Put the widget back to the state it was created in. */
@@ -72,6 +73,28 @@ export interface WidgetOptions<T> {
   /** Extra classes for the stylesheet, beside the widget's own type. */
   classes?: readonly string[];
 }
+
+let unnamed = 0;
+
+/**
+ * Connect a widget's `spec` to its `handleKey`, and give it an id if it has
+ * none, so putting the spec in a tree is all it takes for it to work.
+ *
+ * Until 1.14.0 a spec carried no key handler: a checkbox in a tree could be
+ * focused and drawn and did nothing when `Space` was pressed, unless the
+ * application forwarded each key by hand. The id is there because focus is
+ * held by id, and a node without one could never be given it.
+ *
+ * @since 1.14.0
+ */
+export const wired = <W extends { readonly spec: NodeSpec; handleKey(event: KeyEvent): boolean }>(
+  widget: W,
+): W => {
+  const spec = widget.spec;
+  if (spec.onKey === undefined) spec.onKey = (event) => widget.handleKey(event);
+  if (spec.id === undefined) spec.id = `widget-${++unnamed}`;
+  return widget;
+};
 
 /**
  * Report a change, once, and never for a value that did not change.

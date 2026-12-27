@@ -147,7 +147,7 @@ one-sided:
 | Bracketed paste | ✅ (v1.12.1) | ✅ | ✅ | ✅ |
 | Kitty keyboard protocol | opt-in (v1.12.1) | ✅ | **auto-detected** | ✅ |
 | Command palette | ✅ | ✅ | — | — |
-| **Breadth of the widget gallery** | a start | **far ahead** | ecosystem | ahead |
+| **Breadth of the widget gallery** | 32 widgets | **ahead** | ecosystem | ahead |
 | **Run the same app in a browser** | — | **✅ `textual serve`** | — | — |
 | Image protocols (Sixel, Kitty, iTerm2) | ✅ | partial | — | via crates |
 | Own PNG / JPEG / DEFLATE / QR codecs | ✅ | — | — | — |
@@ -155,7 +155,7 @@ one-sided:
 | Prompts, forms, wizards | ✅ | ✅ | via packages | — |
 | Plugin system with dependency order | ✅ | — | — | — |
 
-Read it honestly. **Textual's widget gallery is years ahead of this one**, and
+Read it honestly. **Textual's widget gallery is still wider than this one**, and
 serving the same application to a browser is something ansimax cannot do at
 all — both are named in [Phase 15 and the roadmap](docs/roadmap.md) rather
 than glossed over. On the kitty keyboard protocol, Ink **auto-detects** it and
@@ -482,6 +482,9 @@ try {
 | `ANSIMAX_INVALID_FIGLET_INPUT` | `parseFiglet` | `TypeError` | Non-string or empty `.flf` content |
 | `ANSIMAX_INVALID_FIGLET_HEADER` | `parseFiglet` | `TypeError` | First line is not a valid FIGfont header |
 | `ANSIMAX_INVALID_FIGLET_HEIGHT` | `parseFiglet` | `TypeError` | Header declared zero/negative height |
+| `ANSIMAX_GRID_AREA` | `layoutTree`, `createApp` | `RangeError` | A child names a grid area its parent does not have |
+| `ANSIMAX_PILOT_KEY` | `createPilot` | `RangeError` | `press` was given a name that is no key |
+| `ANSIMAX_PILOT_NODE` | `createPilot` | `RangeError` | A click names a node that is not in the tree |
 
 ---
 
@@ -510,6 +513,7 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **15** | Interaction & widget library | 9/9 |
 | 🔵 | **16** | AXSS / AXB styling pipeline (separate project) | 0/8 |
 | ✅ | **17** | Layout engine, forms, and the rest of the gallery | 11/11 |
+| ✅ | **18** | Cell renderer, grids, and a test driver | 9/9 |
 
 **Phase 17 closed in v1.13.0** — sizing on the node (`fr`, `min`/`max`,
 padding, borders, `overflow: scroll`) solved by the `solveSizes` that was
@@ -518,10 +522,11 @@ split, status bar, toasts and menus. It is the phase that answers phase 15's
 leftover: the widgets existed, and every one of them had to be handed a
 `width: 40` by hand.
 
-The honest gap that remains is breadth: Textual's gallery is still wider, and
-it can serve the same app to a browser, which ansimax cannot. What changed is
-that the next widget is an afternoon rather than an argument about who decides
-its width.
+**Phase 18 closed in v1.14.0** — the renderer rebuilt on cells, two-axis layout,
+sixteen more widgets that work by being in the tree, and `createPilot` to test
+an application with. The gap that remains with Textual is a few widgets — a
+directory tree, highlighting inside an editor — and that it can serve the same
+app to a browser, which ansimax cannot.
 
 **Phase 16 is a separate project, not a release of this package.** AXB is a
 compiled binary artifact — compact, compressed and not meant to be read by a
@@ -649,6 +654,102 @@ are in **[docs/architecture.md](https://github.com/Brashkie/ansimax/blob/main/do
 The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
+
+### v1.14.0 — Cells, grids, and widgets that work where you put them
+
+The base of the renderer is new. A frame used to be strings, and a string that
+holds colour has no columns; now it is one glyph and one style per cell, in
+typed arrays. That made it correct, and then it made it fast.
+
+**If you use the TUI, upgrade for the fixes.** These were in 1.13.0:
+
+| in 1.13.0 | now |
+|---|---|
+| a change after a colour landed in the wrong column — 385 of 400 random coloured frames came out wrong on a real terminal | 0 wrong in 18,000 |
+| `count: 10` → `count: 9` left `count: 90` on screen, and rows that went away stayed | cleared |
+| a widget in the tree ignored the keyboard, and a click changed its value but not the screen | works by being in the tree |
+| `✓ ✔ ✗ ★ ⚠ ❯ ❤` measured two columns; terminals draw one, so every table with a `✓` was crooked | measured from Unicode's own data |
+| two `'1fr'` panels beside a fixed one came out 35 and 13 | 24 and 24 |
+| wrapping Japanese or Chinese repeated characters at the line break | does not |
+| dragging a `createSplit` divider lost the first step of the drag | does not |
+
+```js
+import { createPilot, createSelect, createInput } from 'ansimax';
+
+const theme = createSelect({ id: 'theme', options: ['nord', 'dracula'], value: 'nord' });
+const name = createInput({ id: 'name', placeholder: 'name' });
+
+const pilot = createPilot({
+  width: 40, height: 6,
+  root: {
+    layout: 'grid', width: 40, height: 6, gap: 1,
+    grid: { columns: [16, '1fr'], rows: ['1fr'], areas: ['side main'] },
+    children: [
+      { area: 'side', border: 'rounded', title: 'theme', children: [theme.spec] },
+      { area: 'main', border: 'rounded', title: 'you', children: [name.spec] },
+    ],
+  },
+});
+
+pilot.press('down', 'down', 'return');
+pilot.click('name');
+pilot.type('Ada ✓');
+console.log(pilot.text());
+pilot.stop();
+```
+
+```
+╭ theme ───────╮ ╭ you ────────────────╮
+│ dracula    ▾ │ │Ada ✓                │
+│              │ │                     │
+│              │ │                     │
+│              │ │                     │
+╰──────────────╯ ╰─────────────────────╯
+```
+
+**Layout.** `layout: 'grid'` with named areas, spans and `auto` tracks;
+`float`, for what goes over the rest; containers that clip and scroll, with a
+scrollbar. **Widgets.** `createButton`, `createInput`, `createMaskedInput`,
+`createSelect`, `createOptionList`, `createSelectionList`, `createCollapsible`,
+`createScrollView`, `createSwitcher`, `createMarkdownView`, `createLink`,
+`createDigits`, `createRule`, `createProgressBar`, `createLiveSparkline`,
+`createKeyHints`. **Testing.** `createPilot` types, clicks, drags and pastes
+through the real input path, and reads back the real frame.
+
+**Speed**, against 1.13.0. Forty bordered panels on 200×50, microseconds a
+frame, median, each in its own process:
+
+| | 1.13.0, Node | **1.14.0, Node** | 1.14.0, Bun |
+|---|--:|--:|--:|
+| one panel changes | 964 | **49–63** | 41–44 |
+| every panel changes | 1,209 | **96–102** | 91–94 |
+| list of 200 rows, scrolling | — | **94–96** | 76–77 |
+| list of 2,000 rows, scrolling | — | **284–295** | 197–202 |
+| bytes, one panel | 38 (and wrong) | **58** | 58 |
+| bytes, every panel | 810 (and wrong) | **852** | 852 |
+
+The script is `bench/compare/dashboard-ansimax.mjs`.
+
+**The algorithms behind it**
+
+- *Which cells to rewrite.* Crossing an unchanged gap by writing or by moving
+  looks like a shortest-path problem once styles have a price. It is not: the
+  run after a gap ends in its own style whichever way the gap was crossed, so
+  each gap can be decided alone. The tests check it against a dynamic program.
+- *Which rows to repaint.* A row depends on the nodes that cover it and nothing
+  else, so repainting only damaged rows is exact. 40,000 random frames, grids
+  and scrolling included, were cell for cell what painting from nothing gives.
+- *Sharing space.* Water-filling, which is exact, in place of a simplex, which
+  minimises the wrong thing. 30.4 → 1.3 µs.
+- *QR masks.* Thirty-two modules at a time: 3.8x to 4.9x faster, and 0 of
+  22,911,360 modules different from 1.13.0.
+
+```
+jest               5,460 tests / 72 suites
+coverage           100% statements · functions · lines
+verify:algos       1,718,728 comparisons vs 1.12.2, 0 unexplained
+```
+
 
 ### v1.13.0 — Boxes first, then content
 

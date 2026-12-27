@@ -32,6 +32,7 @@ import { padEnd, padStart, truncateAnsi, visibleLen } from '../../utils/helpers.
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
 import type { Widget, WidgetOptions } from '../widget.js';
+import { wired } from '../widget.js';
 
 /** Which way a column is sorted. @since 1.12.0 */
 export type SortDirection = 'asc' | 'desc' | null;
@@ -443,5 +444,5 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
   };
 
   reorder();
-  return api;
+  return wired(api);
 };

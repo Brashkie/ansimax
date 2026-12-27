@@ -491,7 +491,24 @@ describe('charWidth', () => {
   it('emoji are width 2', () => {
     expect(charWidth('🟢')).toBe(2);
     expect(charWidth('🚀')).toBe(2);
-    expect(charWidth('❤')).toBe(2);
+    expect(charWidth('⭐')).toBe(2);
+    expect(visibleLen('⌚')).toBe(2);
+  });
+
+  it('wraps wide text without repeating or overflowing (v1.14.0)', () => {
+    expect(wrapAnsi('日本語中文', 3)).toEqual(['日', '本', '語', '中', '文']);
+    expect(wrapAnsi('a日本語', 4)).toEqual(['a日', '本語']);
+    expect(wrapAnsi('日本', 1)).toEqual(['日', '本']);
+    expect(wrapAnsi('a日本語', 4, { hyphenate: true })).toEqual(['a日-', '本語']);
+  });
+
+  it('a symbol that is text is width 1, until VS16 asks for the emoji (v1.14.0)', () => {
+    for (const text of ['✓', '✔', '✗', '★', '⚠', '❯', '❤', '➜']) {
+      expect(charWidth(text)).toBe(1);
+      expect(visibleLen(text)).toBe(1);
+    }
+    expect(charWidth('❤\uFE0F')).toBe(2);
+    expect(visibleLen('⚠\uFE0F ok')).toBe(5);
   });
 
   it('combining marks are width 0', () => {

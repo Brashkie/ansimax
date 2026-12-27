@@ -19,37 +19,13 @@
  */
 
 import type { KeyEvent } from '../../input/index.js';
-import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
+import { padEnd, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
-import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
-
-/** Reverse video, the one highlight every terminal has. */
-const MARK_ON = '\x1b[7m';
-const MARK_OFF = '\x1b[27m';
+import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
+import { exactly, fitLabel, highlight } from './shared.js';
 
 const real = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
-);
-
-/** A label cut to the room there is, never wrapped. */
-const fitLabel = (text: string, room: number): string => {
-  if (room <= 0) return '';
-  return visibleLen(text) > room ? truncateAnsi(text, room) : text;
-};
-
-const highlight = (text: string, on: boolean): string => (
-  on ? `${MARK_ON}${text}${MARK_OFF}` : text
-);
-
-/**
- * Exactly `width` cells, padded or cut.
- *
- * A view that returns more than it was given is a contract violation even
- * where the layout would clip it: the rectangle in the node tree says one
- * thing and the row says another, and a click lands on neither.
- */
-const exactly = (text: string, width: number): string => (
-  padEnd(fitLabel(text, width), width)
 );
 
 // ── checkbox ─────────────────────────────────────────────────────────────
@@ -124,7 +100,7 @@ export const createCheckbox = (options: CheckboxOptions): Checkbox => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -150,7 +126,7 @@ export const createCheckbox = (options: CheckboxOptions): Checkbox => {
       checked = options?.checked === true;
       reportChange(was, checked, options?.onChange);
     },
-  };
+  });
 };
 
 // ── switch ───────────────────────────────────────────────────────────────
@@ -222,7 +198,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -260,7 +236,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
       on = options?.on === true;
       reportChange(was, on, options?.onChange);
     },
-  };
+  });
 };
 
 // ── radio group ──────────────────────────────────────────────────────────
@@ -373,7 +349,7 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -405,7 +381,7 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
       selected = start >= 0 ? (list[start] as RadioOption).value : null;
       reportChange(was, selected, options?.onChange);
     },
-  };
+  });
 };
 
 // ── slider ───────────────────────────────────────────────────────────────
@@ -537,7 +513,7 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -590,5 +566,5 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
       current = quantize(real(options?.value, min));
       reportChange(was, current, options?.onChange);
     },
-  };
+  });
 };

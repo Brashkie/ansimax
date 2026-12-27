@@ -122,6 +122,16 @@ export { createMenu, createMenuBar } from './widgets/menu.js';
 export type { Menu, MenuBar, MenuBarSpec, MenuEntry, MenuSpec } from './widgets/menu.js';
 
 // ── v1.13.0 — Phase 17: controls and forms ────────────────────────────
+export { createButton, createInput, createMaskedInput } from './widgets/inputs.js';
+export type {
+  Button,
+  ButtonOptions,
+  ButtonVariant,
+  Input,
+  InputOptions,
+  MaskedInput,
+  MaskedInputOptions,
+} from './widgets/inputs.js';
 export { createCheckbox, createSwitch, createRadioGroup, createSlider } from './widgets/controls.js';
 export type {
   Checkbox, CheckboxOptions, Switch, SwitchOptions,
@@ -145,6 +155,44 @@ export type { Tree, TreeItem, TreeOptions, TreeSelection } from './widgets/tree.
 export type { MouseMode } from './app.js';
 export type { NodeGestureEvent } from './component.js';
 
+// ── v1.14.0 — the rest of the gallery, two-axis layout, and a test driver ──
+export {
+  createOptionList, createSelect, createSelectionList,
+} from './widgets/lists.js';
+export type {
+  ListEntry, ListOption, OptionList, OptionListOptions, Select, SelectOptions, SelectionList, SelectionListOptions,
+} from './widgets/lists.js';
+export {
+  bigDigits, createCollapsible, createDigits, createKeyHints, createLink, createLiveSparkline, createMarkdownView, createProgressBar, createRule, createScrollView, createSwitcher,
+} from './widgets/display.js';
+export type {
+  Collapsible, CollapsibleOptions, Digits, KeyHint, Link, LinkOptions, LiveSparkline, LiveSparklineOptions, MarkdownHeading, MarkdownView, MarkdownViewOptions, ProgressBar, ProgressBarSpec, RuleOptions, ScrollView, ScrollViewOptions, Switcher,
+} from './widgets/display.js';
+export { wired } from './widget.js';
+export type { GridCell, GridSpec } from './grid.js';
+export type { FloatSpec } from './layout.js';
+export { createPilot } from './pilot.js';
+export type { Pilot, PilotOptions, PilotTarget } from './pilot.js';
+
+import {
+  createOptionList as _createOptionList,
+  createSelect as _createSelect,
+  createSelectionList as _createSelectionList,
+} from './widgets/lists.js';
+import {
+  bigDigits as _bigDigits,
+  createCollapsible as _createCollapsible,
+  createDigits as _createDigits,
+  createKeyHints as _createKeyHints,
+  createLink as _createLink,
+  createLiveSparkline as _createLiveSparkline,
+  createMarkdownView as _createMarkdownView,
+  createProgressBar as _createProgressBar,
+  createRule as _createRule,
+  createScrollView as _createScrollView,
+  createSwitcher as _createSwitcher,
+} from './widgets/display.js';
+import { createPilot as _createPilot } from './pilot.js';
 import { createGestureTracker as _gestures } from './gestures.js';
 import { createScrollable as _scrollable } from './scrollable.js';
 import { createDataTable as _dataTable } from './widgets/table.js';
@@ -161,6 +209,10 @@ import { createLogView as _logView } from './widgets/log.js';
 import { createSplit as _split } from './widgets/split.js';
 import { createStatusBar as _statusBar, createToasts as _toasts } from './widgets/chrome.js';
 import { createMenu as _menu, createMenuBar as _menuBar } from './widgets/menu.js';
+import {
+  createButton as _button, createInput as _input,
+  createMaskedInput as _maskedInput,
+} from './widgets/inputs.js';
 import {
   borderStyleOf as _borderStyleOf, drawChrome as _drawChrome, edgesOf as _edgesOf,
   fitToBox as _fitToBox, fixedOf as _fixedOf, fractionOf as _fractionOf,
@@ -205,9 +257,12 @@ export const tui = {
   toasts: _toasts,
   menu: _menu,
   menuBar: _menuBar,
+  button: _button,
   checkbox: _checkbox,
   switch: _switch,
   radioGroup: _radioGroup,
+  input: _input,
+  maskedInput: _maskedInput,
   slider: _slider,
   form: _form,
   validators: _validators,
@@ -219,4 +274,20 @@ export const tui = {
   borderStyleOf: _borderStyleOf,
   fixedOf: _fixedOf,
   fractionOf: _fractionOf,
+  // v1.14.0
+  optionList: _createOptionList,
+  select: _createSelect,
+  selectionList: _createSelectionList,
+  bigDigits: _bigDigits,
+  collapsible: _createCollapsible,
+  digits: _createDigits,
+  keyHints: _createKeyHints,
+  link: _createLink,
+  liveSparkline: _createLiveSparkline,
+  markdownView: _createMarkdownView,
+  progressBar: _createProgressBar,
+  rule: _createRule,
+  scrollView: _createScrollView,
+  switcher: _createSwitcher,
+  pilot: _createPilot,
 };

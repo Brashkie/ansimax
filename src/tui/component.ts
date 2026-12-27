@@ -16,11 +16,11 @@
  * @since 1.10.2
  */
 
-import { compositeLayers } from '../buffer/index.js';
+import { gridRows } from '../buffer/cells.js';
 import panels from '../panels/index.js';
 import {
-  borderStyleOf, drawChrome, edgesOf, fitToBox, solveLayout, usesSizing,
-  type Box, type LayoutNodeInput, type SizingSpec,
+  barWidth, borderStyleOf, edgesOf, fixedOf, gridExtent, paintFrame, paintedBox, solveLayout, usesSizing,
+  type LayoutNodeInput, type PaintedBox, type PaintedFrame, type SizingSpec, type SolvedBox,
 } from './layout.js';
 import { visibleLen } from '../utils/helpers.js';
 import type { KeyEvent, MouseEvent } from '../input/index.js';
@@ -84,7 +84,7 @@ export interface NodeGestureEvent extends Gesture {
 export type EventResult = boolean | void;
 
 /** How a node arranges its children. */
-export type Layout = 'rows' | 'columns';
+export type Layout = 'rows' | 'columns' | 'grid';
 
 /** A node of the tree. */
 export interface NodeSpec extends SizingSpec {
@@ -97,7 +97,10 @@ export interface NodeSpec extends SizingSpec {
   view?: (ctx: ViewContext) => string | string[];
   /** Children, arranged by {@link NodeSpec.layout}. */
   children?: NodeSpec[];
-  /** `'rows'` stacks children top to bottom (the default), `'columns'` side by side. */
+  /**
+   * `'rows'` stacks children top to bottom (the default), `'columns'` side by
+   * side, and `'grid'` along the lines of {@link SizingSpec.grid}.
+   */
   layout?: Layout;
   /** Blank cells between children. Default `0`. */
   gap?: number;
@@ -130,6 +133,23 @@ export interface NodeSpec extends SizingSpec {
   /** @since 1.12.1 */
   onBlur?: () => void;
   /**
+   * Told the size this node came out at, and how big what is inside it is,
+   * every time it is laid out as a box and before it draws. `contentWidth`
+   * leaves out rows that stated only their height, which are not measured.
+   *
+   * @since 1.14.0
+   */
+  onLayout?: (size: {
+    width: number; height: number; contentWidth: number; contentHeight: number;
+  }) => void;
+  /**
+   * Told when focus lands on something inside this node, and where that is in
+   * its content, so a scrolling node can bring it into view.
+   *
+   * @since 1.14.0
+   */
+  onReveal?: (at: Rect) => void;
+  /**
    * Called with text pasted while this node, or a descendant of it, holds
    * focus. Unhandled, it bubbles to the parent and then to the app's own
    * `onPaste`.
@@ -146,6 +166,16 @@ export interface NodeSpec extends SizingSpec {
    * {@link matchKey} takes. An unhandled key bubbles to the parent.
    */
   keys?: Record<string, (event: KeyEvent) => EventResult>;
+  /**
+   * Any key that reaches this node and matched none of its {@link keys}.
+   *
+   * What a text field needs, since "every printable character" is not a list
+   * of bindings. Every widget sets it, so a widget's spec works in a tree with
+   * nothing else connected. Bubbles like the rest: return `true` to stop it.
+   *
+   * @since 1.14.0
+   */
+  onKey?: (event: KeyEvent) => EventResult;
   /** Called when a mouse event lands inside this node's rectangle. */
   onMouse?: (event: NodeMouseEvent) => EventResult;
   /**
@@ -191,6 +221,10 @@ export interface LaidOutNode {
   children: LaidOutNode[];
   /** Depth from the root, 0 for the root itself. */
   depth: number;
+  /** How many floating nodes this is inside, itself included. @since 1.14.0 */
+  layer: number;
+  /** The part of the frame it can be seen in, when an ancestor cuts it. @since 1.14.0 */
+  clip?: Rect;
   /**
    * What this node's own view drew, excluding everything its children drew.
    *
@@ -208,8 +242,20 @@ export interface LaidOutNode {
 /** The result of laying out a tree. */
 export interface LayoutResult {
   /** The frame, ready for a buffer or {@link renderFrame}. */
-  lines: string[];
-  /** Every node, in the order they were visited (parents before children). */
+  readonly lines: string[];
+  /**
+   * The same frame as cells, when the tree was laid out as boxes. What
+   * {@link createApp} draws from; `lines` is then only built if it is read.
+   * Handed back as `layoutTree`'s `last`, it is also what the next frame
+   * starts from.
+   *
+   * @internal
+   */
+  readonly painted?: PaintedFrame;
+  /**
+   * Every node, in the order they were visited (parents before children),
+   * except rows scrolled out of sight that have no `id` and take no focus.
+   */
   nodes: LaidOutNode[];
   /** The focusable nodes, in tree order — which is the order Tab walks. */
   focusable: LaidOutNode[];
@@ -239,12 +285,16 @@ const blockWidth = (lines: readonly string[]): number => {
  * `panels.center` itself; the tree then treats the result as one opaque
  * block, and says so rather than guessing where inside it things went.
  *
+ * `last`, from 1.14.0, is the result for the frame before. It changes nothing
+ * about the answer — only how much of it has to be worked out again.
+ *
  * @since 1.10.2
  */
 export const layoutTree = (
   root: NodeSpec,
   size: { width: number; height: number },
   focusedId: string | null,
+  last?: LayoutResult | null,
 ): LayoutResult => {
   const nodes: LaidOutNode[] = [];
   const focusable: LaidOutNode[] = [];
@@ -267,6 +317,7 @@ export const layoutTree = (
       parent,
       children: [],
       depth,
+      layer: 0,
       own,
     };
     nodes.push(node);
@@ -320,7 +371,7 @@ export const layoutTree = (
     return { node, lines };
   };
 
-  if (usesSizing(root)) return layoutBoxes(root, size, focusedId);
+  if (usesSizing(root)) return layoutBoxes(root, size, focusedId, last?.painted);
 
   const { lines } = walk(root, null, 0, 0, 0);
   return { lines, nodes, focusable };
@@ -349,6 +400,7 @@ const layoutBoxes = (
   root: NodeSpec,
   size: { width: number; height: number },
   focusedId: string | null,
+  last: PaintedFrame | undefined,
 ): LayoutResult => {
   const nodes: LaidOutNode[] = [];
   const focusable: LaidOutNode[] = [];
@@ -358,11 +410,29 @@ const layoutBoxes = (
     children: Measured[];
     /** What pass 1 drew, and the box it drew into, so pass 3 can reuse it. */
     drawn: string[];
-    drawnIn: { width: number; height: number };
+    drawnIn: { width: number; height: number } | null;
   }
 
   // ── pass 1: measure ──
-  const measure = (spec: NodeSpec, avail: { width: number; height: number }): Measured => {
+  const measure = (
+    spec: NodeSpec, avail: { width: number; height: number }, stacked = false,
+  ): Measured => {
+    // Measuring asks how big the content wants to be. A leaf that states its
+    // height, stacked in rows, has answered: it draws once it has its box, and
+    // if it is scrolled out of sight it does not draw at all.
+    const leaf = spec.children === undefined && fixedOf(spec.height) !== null
+      && spec.minHeight === undefined && spec.maxHeight === undefined;
+    const wide = fixedOf(spec.width);
+    if (leaf && (stacked || wide !== null)) {
+      const width = wide ?? 0;
+      const height = fixedOf(spec.height) as number;
+      // The rows of a list are alike, and an object each is what the collector
+      // would spend the frame on.
+      if (alike.width !== width || alike.height !== height) alike = { width, height };
+      return {
+        spec, children: NO_KIDS, ownRows: 0, drawn: NO_ROWS, drawnIn: null, intrinsic: alike,
+      };
+    }
     const focused = typeof spec.id === 'string' && spec.id === focusedId;
     const pad = edgeTotal(spec);
     const inner = {
@@ -379,15 +449,22 @@ const layoutBoxes = (
       width: inner.width,
       height: Math.max(0, inner.height - own.length),
     };
-    const children = kids.map((kid) => measure(kid, forKids));
+    const scrolls = spec.overflow === 'scroll' && !columns && spec.layout !== 'grid';
+    const children = kids.map((kid) => measure(kid, forKids, scrolls));
+    const flowing = children.filter((kid) => kid.spec.float === undefined);
 
     let alongKids = 0;
     let crossKids = 0;
-    for (const kid of children) {
+    for (const kid of flowing) {
       alongKids += columns ? kid.intrinsic.width : kid.intrinsic.height;
       crossKids = Math.max(crossKids, columns ? kid.intrinsic.height : kid.intrinsic.width);
     }
-    if (children.length > 1) alongKids += gap * (children.length - 1);
+    if (flowing.length > 1) alongKids += gap * (flowing.length - 1);
+    if (spec.layout === 'grid') {
+      const extent = gridExtent(spec.grid ?? {}, flowing, gap);
+      crossKids = extent.width;
+      alongKids = extent.height;
+    }
 
     const ownWidth = blockWidth(own);
     const intrinsic = columns
@@ -403,29 +480,47 @@ const layoutBoxes = (
     return { spec, children, intrinsic, ownRows: own.length, drawn: own, drawnIn: inner };
   };
 
+  const NO_KIDS: Measured[] = [];
+  const NO_ROWS: string[] = [];
+  let alike = { width: 0, height: 0 };
   const measured = measure(root, size);
 
   // ── pass 2: solve ──
   const solved = solveLayout(measured, size);
-  const boxOf = new Map<LayoutNodeInput, { box: Box; content: Box }>();
-  for (const entry of solved) boxOf.set(entry.input, { box: entry.box, content: entry.content });
+  const boxOf = new Map<LayoutNodeInput, SolvedBox>();
+  for (const entry of solved) boxOf.set(entry.input, entry);
 
   // ── pass 3: draw ──
-  const layers: { content: string[]; x: number; y: number; z: number }[] = [];
+  // Nodes by depth: a child is painted over its parent, and over any shallower
+  // node it overlaps, whichever was declared first.
+  // A floating node starts a layer of its own, above every depth of the last.
+  const byDepth: PaintedBox[][] = [];
+  const LAYER = 1024;
 
   const draw = (node: Measured, parent: LaidOutNode | null, depth: number): void => {
     const spec = node.spec;
+    const layer = (parent?.layer ?? 0) + (spec.float === undefined ? 0 : 1);
     const placed = boxOf.get(node);
-    /* istanbul ignore next -- @preserve: every measured node is solved */
-    if (placed === undefined) return;
+    if (placed === undefined) return;   // scrolled out of sight, see solveLayout
     const { box, content } = placed;
+    if (typeof spec.onLayout === 'function') {
+      spec.onLayout({
+        width: content.width, height: content.height,
+        contentWidth: placed.extent.width, contentHeight: placed.extent.height,
+      });
+    }
 
     const focused = typeof spec.id === 'string' && spec.id === focusedId;
-    const own = node.drawnIn.width === content.width && node.drawnIn.height === content.height
-      ? node.drawn
-      : spec.view
-        ? blockLines(spec.view({ focused, width: content.width, height: content.height }))
-        : [];
+    const { clip } = placed;
+    const seen = box.x < clip.x + clip.width && box.x + box.width > clip.x
+      && box.y < clip.y + clip.height && box.y + box.height > clip.y;
+    const measuredHere = node.drawnIn !== null
+      && node.drawnIn.width === content.width && node.drawnIn.height === content.height;
+    const own = !seen ? NO_ROWS
+      : measuredHere ? node.drawn
+        : spec.view
+          ? blockLines(spec.view({ focused, width: content.width, height: content.height }))
+          : NO_ROWS;
 
     const laid: LaidOutNode = {
       spec,
@@ -433,20 +528,21 @@ const layoutBoxes = (
       parent,
       children: [],
       depth,
+      layer,
+      clip: placed.clip,
       own,
     };
     nodes.push(laid);
     if (spec.focusable === true) focusable.push(laid);
     if (parent !== null) parent.children.push(laid);
 
-    // The node's own chrome and content, beneath its children.
-    const body = fitToBox(own, { width: content.width, height: content.height }, spec);
-    layers.push({
-      content: drawChrome(body, box, spec),
-      x: box.x,
-      y: box.y,
-      z: depth * 2,
-    });
+    if (seen) {
+      const order = layer * LAYER + Math.min(depth, LAYER - 1);
+      const level = byDepth[order];
+      const drawn = paintedBox(own, placed, spec);
+      if (level === undefined) byDepth[order] = [drawn];
+      else level.push(drawn);
+    }
 
     for (const kid of node.children) draw(kid, laid, depth + 1);
   };
@@ -456,8 +552,19 @@ const layoutBoxes = (
   // A space is transparent, so a parent's padding shows through to whatever is
   // under it rather than erasing it — which is what lets a bordered panel hold
   // a child without punching a hole in it.
-  const lines = compositeLayers(layers, size.width, size.height);
-  return { lines, nodes, focusable };
+  const painted = paintFrame(byDepth.flat(), size, last);
+
+  let lines: string[] | null = null;
+  return {
+    // Most frames go to the screen as cells and nobody reads the text.
+    get lines(): string[] {
+      if (lines === null) lines = gridRows(painted.grid);
+      return lines;
+    },
+    painted,
+    nodes,
+    focusable,
+  };
 };
 
 /** How many cells a node's border and padding take, per axis. */
@@ -465,7 +572,7 @@ const edgeTotal = (spec: NodeSpec): { width: number; height: number } => {
   const pad = edgesOf(spec.padding);
   const border = borderStyleOf(spec.border) === null ? 0 : 1;
   return {
-    width: pad.left + pad.right + border * 2,
+    width: pad.left + pad.right + border * 2 + barWidth(spec),
     height: pad.top + pad.bottom + border * 2,
   };
 };
@@ -475,20 +582,26 @@ const edgeTotal = (spec: NodeSpec): { width: number; height: number } => {
  *
  * Deepest rather than first, because a child is drawn over its parent and is
  * what the click was aimed at. Nodes are visited parents-first, so walking
- * the list backwards finds the deepest match without sorting.
+ * the list backwards finds the deepest match without sorting. A floating node
+ * is over everything that is not, wherever in the tree it was declared.
  *
  * @since 1.10.2
  */
 export const nodeAt = (nodes: readonly LaidOutNode[], x: number, y: number): LaidOutNode | null => {
+  let found: LaidOutNode | null = null;
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i] as LaidOutNode;
+    if (found !== null && node.layer <= found.layer) continue;
     const { rect } = node;
     if (rect.width <= 0 || rect.height <= 0) continue;
+    const { clip } = node;
+    if (clip !== undefined && (x < clip.x || x >= clip.x + clip.width
+      || y < clip.y || y >= clip.y + clip.height)) continue;
     if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
-      return node;
+      found = node;
     }
   }
-  return null;
+  return found;
 };
 
 /**

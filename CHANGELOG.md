@@ -3,6 +3,111 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.14.0] — Cells, grids, and widgets that work where you put them
+
+A frame used to be strings, and a string that holds colour has no columns. It is
+now one glyph and one style per cell, in typed arrays (`src/buffer/cells.ts`,
+`src/buffer/renderer.ts`). Every claim below about what a terminal shows was
+checked by feeding the bytes to one (xterm.js, in a sandbox — not a dependency).
+
+### Fixed — published in 1.13.0
+
+- **`renderFrame` counted escape sequences as columns.** Any change after a
+  colour on the same row was written to the right of where it belonged: 385 of
+  400 random coloured frames ended on the wrong screen. Now 0 of 18,000, with
+  wide glyphs, clusters, styles, scrolling and shrinking rows.
+- **`createApp` never cleared what a frame stopped drawing.** `count: 10` →
+  `count: 9` showed `count: 90`; rows that went away stayed.
+- **Widgets in a tree ignored the keyboard.** The router read `spec.keys`, which
+  no widget set. A click did change a widget's value, and nothing redrew. Every
+  widget now sets the new `onKey`, input that was acted on redraws, pressing
+  something focusable focuses it, and a widget with no `id` is given one, since
+  focus is held by id.
+- **`✓ ✔ ✗ ★ ⚠ ❯ ❤` were measured as two columns.** Whole symbol blocks were
+  taken for emoji. Width now follows East Asian Width and `Emoji_Presentation`:
+  11,185 disagreements with a terminal over 84,522 characters are down to 1,172,
+  nearly all of them newer than the Unicode version that terminal implements. A symbol
+  followed by VS16 (`⚠️`) is still two.
+- **Fractions beside a fixed size were not shared in proportion.** `[22, '1fr',
+  '1fr']` in 72 gave 35 and 13. A linear solver minimises the sum of the errors,
+  where taking ten from one panel costs the same as five from each of two.
+- **`wrapAnsi` repeated wide characters** at a break inside a word, and
+  **`sliceAnsi`** could return one column more than it was asked for.
+- **`compositeLayers` gave a wide glyph one cell**, shifting the rest of the row.
+- **`createSplit` lost the first step of a drag**, measuring from where the
+  pointer already was.
+- **Any redraw between two mouse reports read as the pointer leaving and coming
+  back**, because targets were compared by an object made anew each frame.
+- A closed `createModal` was still a Tab stop. `keep: true` left the shell prompt
+  wherever the last change had been.
+
+### Added
+
+- **`layout: 'grid'`** — `grid: { columns, rows, areas, columnGap, rowGap }`, with
+  children placed by `area`, by `cell` (with spans), or by flowing into what is
+  free. A name the grid does not have throws `ANSIMAX_GRID_AREA`.
+- **`float: { x, y }`** — takes no room, covers what is under it, stays on screen,
+  and is what a click there finds.
+- **Containers that clip and scroll.** `overflow: 'hidden' | 'scroll'` applies to
+  children, `scrollbar: true` draws one, and children stay off their parent's
+  border. `onLayout` reports sizes, `onReveal` where focus went.
+- **Widgets:** `createButton`, `createInput`, `createMaskedInput`, `createSelect`,
+  `createOptionList`, `createSelectionList`, `createCollapsible`,
+  `createScrollView`, `createSwitcher`, `createMarkdownView`, `createLink`,
+  `createDigits` (and `bigDigits`), `createRule`, `createProgressBar`,
+  `createLiveSparkline`, `createKeyHints`. `wired` connects one of your own.
+- **`createPilot`** — run an app with no terminal and press, type, click, drag,
+  hover, wheel, paste and resize it. **`App.rectOf(id)`**.
+- **`createFrameRenderer`** — `renderFrame` for a sequence of frames, clearing
+  included.
+- `createTextArea` takes pastes.
+
+### Faster
+
+Microseconds, median, each build in its own process
+(`bench/compare/dashboard-ansimax.mjs`).
+
+```
+                                1.13.0     1.14.0    1.14.0 (Bun)
+one of 40 panels changes           964      49-63           41-44
+all 40 change                    1,209     96-102           91-94
+list of 200, scrolling               -      94-96           76-77
+list of 2,000, scrolling             -    284-295         197-202
+bytes, one / all              38 / 810   58 / 852        58 / 852
+solveSizes                        30.4        1.3
+encodeQR, version 2 / 40    128 / 6,574  29 / 1,727
+```
+
+1.13.0's byte counts are lower because it was not writing everything it should.
+
+- **Rewriting.** Cells compare as integers; each unchanged gap is written over or
+  jumped by exact cost, styles included, which is optimal gap by gap (checked
+  against a dynamic program). Blanks are erased with `ECH` when that is shorter.
+- **Repainting.** Only rows a changed node covers are painted again. 40,000
+  random frames matched painting from nothing, cell for cell.
+- **Solving.** Water-filling, in O(n log n), with the simplex kept for real
+  conflicts; answers are remembered by their numbers.
+- **Lists.** Rows out of sight are not drawn, and a leaf that states its size is
+  not measured.
+- **QR masks** are scored 32 modules at a time (`src/qr/mask.ts`): 1,920 symbols,
+  22,911,360 modules, 0 different from 1.13.0.
+
+### Changed
+
+- Rows from `compositeLayers` no longer end in a second, redundant reset.
+- `isEmoji` says what a character is and no longer implies its width.
+- In a `layout: 'grid'`, `'auto'` tracks are exactly as big as their contents.
+- `verify:algos` explains each difference it now expects from 1.12.2, rather than
+  requiring identity from functions that were wrong.
+
+Not here yet: a directory tree, syntax highlighting inside `createTextArea`, and
+the `type` / `classes` styling the widget contract describes.
+
+```
+jest               5,460 tests / 72 suites
+coverage           100% statements · functions · lines
+```
+
 ## [1.13.0] — Boxes first, then content
 
 The release that answers what 1.12.x left open. The widgets existed; every one

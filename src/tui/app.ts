@@ -23,7 +23,8 @@
  * @since 1.10.2
  */
 
-import { renderFrame } from '../buffer/index.js';
+import { releaseGrid } from '../buffer/cells.js';
+import { createGridRenderer } from '../buffer/renderer.js';
 import { createInputReader, matchKey } from '../input/index.js';
 import { cursor } from '../utils/ansi.js';
 import { pickSize } from '../utils/helpers.js';
@@ -32,7 +33,7 @@ import { effect, flushEffects } from './signal.js';
 import { layoutTree, nodeAt, walkSpecs } from './component.js';
 import { createGestureTracker, type Gesture, type GestureOptions } from './gestures.js';
 import type { Dispose } from './signal.js';
-import type { LaidOutNode, NodeSpec, NodeMouseEvent, EventResult } from './component.js';
+import type { LaidOutNode, LayoutResult, Rect, NodeSpec, NodeMouseEvent, EventResult } from './component.js';
 
 /** Where an app reads its keys from. */
 export interface AppInput {
@@ -275,6 +276,8 @@ export interface App<T = void> {
   focusPrevious(): void;
   /** The last frame, as lines. For tests, and for a screenshot. */
   frame(): string[];
+  /** Where a node was last drawn, or `null` when it is not in the tree. @since 1.14.0 */
+  rectOf(id: string): Rect | null;
   /**
    * The size the views are currently being laid out at.
    *
@@ -363,10 +366,20 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   const snapshot = !interactive && opts.stopWithoutTTY !== false;
 
   let focusedId: string | null = null;
-  let previous: string[] = [];
+  // What the terminal shows. It holds the last frame as cells, so a colour is
+  // never a column and a row that shrank is cleared rather than left behind.
+  const screen = createGridRenderer({ width, height, scroll: opts.scroll === true });
+  let latest: LayoutResult | null = null;
+  const rowsShown = (): number => (
+    latest === null ? 0 : latest.painted?.grid.height ?? Math.min(height, latest.lines.length)
+  );
   let laidOut: LaidOutNode[] = [];
   let focusableNodes: LaidOutNode[] = [];
   let settled = false;
+  // Whether anything acted on the input now being handled, and how many times
+  // the frame has been laid out: together, whether a redraw is still owed.
+  let acted = false;
+  let frames = 0;
   let stopRender: Dispose | null = null;
   let listener: ((...args: unknown[]) => void) | null = null;
   let resizeListener: (() => void) | null = null;
@@ -403,10 +416,11 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
    * also where the frame's dependencies are collected.
    */
   const draw = (): void => {
+    frames++;
     // Kept before the layout replaces it: a node that has just left the tree
     // is not in the new one, and it is the node whose `onBlur` is owed.
     const before = laidOut;
-    const result = layoutTree(opts.root, { width, height }, focusedId);
+    let result = layoutTree(opts.root, { width, height }, focusedId, latest);
     laidOut = result.nodes;
     const narrowed = withinTrap(result.nodes, result.focusable);
     focusableNodes = narrowed.ring;
@@ -423,10 +437,10 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       if (leaving && typeof leaving.spec.onBlur === 'function') leaving.spec.onBlur();
       if (arriving && typeof arriving.spec.onFocus === 'function') arriving.spec.onFocus();
       // Re-lay out, so the node that just took focus draws as focused.
-      const refocused = layoutTree(opts.root, { width, height }, focusedId);
+      const refocused = layoutTree(opts.root, { width, height }, focusedId, latest);
       laidOut = refocused.nodes;
       focusableNodes = withinTrap(refocused.nodes, refocused.focusable).ring;
-      result.lines = refocused.lines;
+      result = refocused;
     }
 
     focusOrder = focusableNodes
@@ -439,13 +453,18 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (snapshot) {
       emit(result.lines.join('\n'));
     } else {
-      const body = renderFrame(previous, result.lines, { scroll: opts.scroll === true });
+      const body = result.painted === undefined
+        ? screen.render(result.lines)
+        : screen.show(result.painted.grid, height, result.painted);
       // A frame that changed nothing emits nothing, and wrapping nothing in
       // the synchronized markers is two escapes asking the terminal to hold
       // still while we do not draw.
       emit(synchronized && body !== '' ? `\x1b[?2026h${body}\x1b[?2026l` : body);
     }
-    previous = result.lines;
+    // The frame before this one is off the screen and out of reach: its lines
+    // were never handed out, only copies of them.
+    if (latest?.painted !== undefined && latest !== result) releaseGrid(latest.painted.grid);
+    latest = result;
   };
 
   const teardown = (): void => {
@@ -479,7 +498,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (snapshot) {
       // The frame is the output. Leave it, and touch nothing that only means
       // something to a terminal — raw mode was never set here either.
-      if (previous.length > 0) emit('\n');
+      if (rowsShown() > 0) emit('\n');
       return;
     }
     if (wantsMouse) emit(`\x1b[?${trackingMode}l\x1b[?1006l`);
@@ -496,12 +515,10 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     } catch {
       /* not a TTY, or already restored */
     }
-    if (opts.keep !== true && previous.length > 0) {
-      // Walk back up over the frame and clear it, so the shell prompt returns
-      // to where it was rather than below a wall of text.
-      emit(`\r${cursor.up(previous.length - 1)}\x1b[J`);
-    } else if (previous.length > 0) {
-      emit('\n');
+    // The cursor is wherever the last change was, so both of these say where
+    // they mean rather than counting from there.
+    if (rowsShown() > 0) {
+      emit(opts.keep === true ? `\x1b[${rowsShown()};1H\r\n` : '\x1b[H\x1b[J');
     }
     emit(cursor.show());
   };
@@ -520,13 +537,20 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       : (laidOut.find((n) => n.spec.id === focusedId) ?? null);
     while (node !== null) {
       const bindings = node.spec.keys;
+      let bound = false;
       if (bindings) {
         for (const binding of Object.keys(bindings)) {
           if (!matchKey(event, binding)) continue;
           const handler = bindings[binding];
           if (typeof handler !== 'function') continue;
+          bound = true;
           if (handler(event) === true) return true;
         }
+      }
+      // A binding that matched has had its say, even if it let the key go on:
+      // it may already have passed it to the widget itself.
+      if (!bound && typeof node.spec.onKey === 'function' && node.spec.onKey(event) === true) {
+        return true;
       }
       node = node.parent;
     }
@@ -550,12 +574,18 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     return false;
   };
 
+  // The tracker compares targets to tell a move from an enter, and a laid-out
+  // node is a new object every frame: compared by that, any redraw between two
+  // reports read as leaving and coming back. The spec is what stays the same.
+  const touched = new WeakMap<NodeSpec, LaidOutNode>();
+
   const deliverGesture = (gesture: Gesture): boolean => {
     // The target was recorded when the gesture began, which for a drag is
     // the node the press landed on rather than whatever is under the pointer
     // now. Finding it again by coordinates would undo the capture.
-    const owner = gesture.target as LaidOutNode | null;
-    if (owner === null) return false;
+    const spec = gesture.target as NodeSpec | null;
+    if (spec === null) return false;
+    const owner = laidOut.find((n) => n.spec === spec) ?? touched.get(spec) as LaidOutNode;
     const pick = gesture.type === 'hover' ? (node: LaidOutNode) => node.spec.onHover
       : gesture.type === 'click' ? (node: LaidOutNode) => node.spec.onClick
       : gesture.type === 'drag' ? (node: LaidOutNode) => node.spec.onDrag
@@ -563,6 +593,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (pick === null) return false;
     return bubble(owner, pick as never, (node) => ({
       ...gesture,
+      target: owner,
       localX: gesture.at.x - node.rect.x,
       localY: gesture.at.y - node.rect.y,
     }));
@@ -582,7 +613,16 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       localY: y - node.rect.y,
     } satisfies NodeMouseEvent));
 
-    for (const gesture of gestures.feed(event, under, clock())) {
+    // Pressing something focusable focuses it, which is what a press on a text
+    // field means everywhere else. Inside an open trap only what is in it can.
+    if (event.action === 'down' && event.button === 'left') {
+      let node = under;
+      while (node !== null && !focusableNodes.includes(node)) node = node.parent;
+      if (node !== null && typeof node.spec.id === 'string') setFocus(node.spec.id);
+    }
+
+    if (under !== null) touched.set(under.spec, under);
+    for (const gesture of gestures.feed(event, under?.spec ?? null, clock())) {
       if (deliverGesture(gesture)) handled = true;
     }
     return handled;
@@ -671,6 +711,11 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     const arriving = nodeById(id);
     if (leaving && typeof leaving.spec.onBlur === 'function') leaving.spec.onBlur();
     if (arriving && typeof arriving.spec.onFocus === 'function') arriving.spec.onFocus();
+    for (let node = arriving?.parent ?? null; node !== null && arriving !== null; node = node.parent) {
+      node.spec.onReveal?.({
+        ...arriving.rect, x: arriving.rect.x - node.rect.x, y: arriving.rect.y - node.rect.y,
+      });
+    }
     redraw();
   };
 
@@ -693,9 +738,15 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       (node) => node.spec.onPaste as ((event: never) => EventResult) | undefined,
       () => text,
     );
-    if (handled) return;
+    if (handled) {
+      acted = true;
+      return;
+    }
     const fallback = opts.onPaste;
-    if (typeof fallback === 'function') fallback(text);
+    if (typeof fallback === 'function') {
+      fallback(text);
+      acted = true;
+    }
   };
 
   const handleKey = (event: KeyEvent): void => {
@@ -712,10 +763,14 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
         const handler = appKeys[binding];
         if (typeof handler !== 'function') continue;
         handler(event); // an app binding that matched consumed the key
+        acted = true;
         return;
       }
     }
-    if (routeKey(event)) return;
+    if (routeKey(event)) {
+      acted = true;
+      return;
+    }
     if (tabFocus && event.name === 'tab') {
       if (event.shift) focusPrevious();
       else focusNext();
@@ -726,7 +781,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     for (const event of events) {
       if (settled) return;
       if (event.type === 'mouse') {
-        if (wantsMouse) routeMouse(event.mouse);
+        if (wantsMouse && routeMouse(event.mouse)) acted = true;
       } else if (event.type === 'paste') {
         routePaste(event.text);
       } else if (event.type === 'focus') {
@@ -735,6 +790,21 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
         handleKey(event.key);
       }
     }
+  };
+
+  /**
+   * Run the effects a batch of input queued, and redraw if none of them did.
+   *
+   * A widget keeps its state in plain variables, not signals, so a handler
+   * that acted may have changed the frame without anything reactive knowing.
+   * One draw per chunk however many keys were in it, and a draw that finds
+   * nothing different writes nothing.
+   */
+  const settleFrame = (): void => {
+    const before = frames;
+    flushEffects();
+    if (acted && !settled && frames === before) draw();
+    acted = false;
   };
 
   // A lone trailing ESC is held by the reader because it may be the first byte
@@ -756,7 +826,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (reader.pending() !== '\x1b') return;
     if (escapeDelay === 0) {
       drain(reader.flush());
-      flushEffects();
+      settleFrame();
       return;
     }
     // No `settled` check in here: `teardown` clears the timer before anything
@@ -764,7 +834,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     const timer = setTimeout(() => {
       escapeTimer = null;
       drain(reader.flush());
-      flushEffects();
+      settleFrame();
     }, escapeDelay);
     // A key that was never finished must not be a reason for the process to
     // stay alive.
@@ -776,7 +846,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (settled) return;
     drain(reader.feed(chunk));
     if (!settled) scheduleFlush();
-    flushEffects();
+    settleFrame();
   };
 
   const redraw = (): void => {
@@ -836,7 +906,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
         // it: erase and repaint whole rather than diff against a lie. A shrunk
         // terminal would otherwise keep whatever rows fell off the bottom.
         emit('\x1b[2J');
-        previous = [];
+        screen.resize(width, height);
         draw();
       };
       try {
@@ -889,7 +959,11 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     focusNext,
     focusPrevious,
     frame(): string[] {
-      return [...previous];
+      return latest === null ? [] : [...latest.lines];
+    },
+    rectOf(id: string): Rect | null {
+      const node = laidOut.find((n) => n.spec.id === id);
+      return node === undefined ? null : { ...node.rect };
     },
     size(): { width: number; height: number } {
       return { width, height };

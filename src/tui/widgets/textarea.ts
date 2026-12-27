@@ -32,7 +32,7 @@ import type { Selection, SelectionPoint } from '../../buffer/selection.js';
 import { normalizeSelection } from '../../buffer/selection.js';
 import { graphemes } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
-import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
+import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
 
 /** How a {@link createTextArea} behaves. @since 1.12.0 */
 export interface TextAreaOptions extends WidgetOptions<string> {
@@ -435,6 +435,10 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
       ...(typeof options.id === 'string' ? { id: options.id } : {}),
       focusable: true,
       view: () => render().join('\n'),
+      onPaste: (text) => {
+        insertText(text);
+        return true;
+      },
     } satisfies NodeSpec,
 
     get value() { return text(); },
@@ -472,5 +476,5 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
     },
   };
 
-  return api;
+  return wired(api);
 };

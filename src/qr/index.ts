@@ -13,6 +13,7 @@
  * @since 1.10.0
  */
 
+import { chooseMask, type PutModule } from './mask.js';
 import { reedSolomonEncode } from '../ecc/index.js';
 
 // ─────────────────────────────────────────────
@@ -99,10 +100,6 @@ const ECL_BITS: Record<QRErrorLevel, number> = { L: 1, M: 0, Q: 3, H: 2 };
 
 const ALNUM_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
 
-const PENALTY_N1 = 3;
-const PENALTY_N2 = 3;
-const PENALTY_N3 = 40;
-const PENALTY_N4 = 10;
 
 /**
  * Raw data module count for a version — derived, not tabulated. The symbol
@@ -430,17 +427,13 @@ const applyMask = (canvas: Canvas, mask: number): void => {
 };
 
 /** Format info (BCH 15,5), written into both reserved copies. */
-const writeFormat = (canvas: Canvas, level: QRErrorLevel, mask: number): void => {
-  const { grid, size } = canvas;
+const writeFormat = (size: number, level: QRErrorLevel, mask: number, put: PutModule): void => {
   const data = (ECL_BITS[level] << 3) | mask;
   let rem = data;
   for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
   const bits = (((data << 10) | rem) ^ 0x5412) >>> 0;
   const at = (i: number): boolean => ((bits >>> i) & 1) === 1;
 
-  const put = (x: number, y: number, dark: boolean): void => {
-    grid[y * size + x] = dark ? 1 : 0;
-  };
   for (let i = 0; i <= 5; i++) put(8, i, at(i));
   put(8, 7, at(6));
   put(8, 8, at(7));
@@ -450,128 +443,6 @@ const writeFormat = (canvas: Canvas, level: QRErrorLevel, mask: number): void =>
   for (let i = 0; i < 8; i++) put(size - 1 - i, 8, at(i));
   for (let i = 8; i < 15; i++) put(8, size - 15 + i, at(i));
   put(8, size - 8, true);
-};
-
-/**
- * The standard's four penalty rules; the lowest total wins mask selection.
- *
- * Every module is read by rules 1 and 3 twice — once along its row, once
- * along its column — and again by rules 2 and 4, and the whole thing runs
- * eight times to choose a mask. So the reads are flat typed-array lookups at
- * a computed offset, and nothing in the per-module path is a function call:
- * the previous version passed each line to the scanner as a `get(i)`
- * callback, which cost an indirect call for every module of every mask.
- */
-/**
- * The standard's four penalty rules, summed.
- *
- * `limit` is a branch-and-bound cut, and it is exact rather than an
- * approximation. Only the LOWEST-scoring mask is kept, every rule adds a
- * non-negative amount, and nothing here ever subtracts — so a partial score
- * that has already reached the best complete score cannot come down again,
- * and the mask it belongs to cannot win. Returning early then returns a lower
- * bound, which is all the caller compares. Seven of the eight masks lose, and
- * most of them lose early.
- *
- * The cut is `>=`, not `>`, so a tie still goes to the mask tried first —
- * which is what scoring them all and keeping `score < bestScore` did.
- */
-const penaltyScore = (grid: Uint8Array, size: number, limit = Number.POSITIVE_INFINITY): number => {
-  let score = 0;
-
-  // ── Rule 2: same-colour 2x2 blocks ──
-  // First, though the standard numbers it second: the rules are a SUM, so
-  // their order does not change a complete score — and this one is the
-  // largest contributor on most symbols, which makes it the one that puts a
-  // losing mask over the bound soonest.
-  for (let y = 0; y < size - 1; y++) {
-    const row = y * size;
-    const below = row + size;
-    for (let x = 0; x < size - 1; x++) {
-      const c = grid[row + x] as number;
-      if (
-        c === grid[row + x + 1]
-        && c === grid[below + x]
-        && c === grid[below + x + 1]
-      ) score += PENALTY_N2;
-    }
-    if (score >= limit) return score;
-  }
-
-  // ── Rules 1 and 3: long runs, and finder-like patterns ──
-  // `dir` 0 walks rows, `dir` 1 walks columns; the only difference is the
-  // stride, so one body does both.
-  for (let dir = 0; dir < 2; dir++) {
-    const step = dir === 0 ? 1 : size;
-    for (let line = 0; line < size; line++) {
-      const start = dir === 0 ? line * size : line;
-
-      // The finder window: seven run lengths, newest first. Seven locals,
-      // because the array this replaced shifted all seven on every run.
-      let h0 = 0;
-      let h1 = 0;
-      let h2 = 0;
-      let h3 = 0;
-      let h4 = 0;
-      let h5 = 0;
-      let h6 = 0;
-      /**
-       * Record a finished run. Called once per run, not once per module, so a
-       * closure here costs nothing measurable.
-       *
-       * A run at the start of a line is lengthened by the symbol's size: the
-       * quiet zone counts as light, so a pattern touching the border has to
-       * score as though light modules continued past the edge. `h0 === 0`
-       * only holds before the first run of the line.
-       */
-      const push = (run: number): void => {
-        const value = h0 === 0 ? run + size : run;
-        h6 = h5; h5 = h4; h4 = h3; h3 = h2; h2 = h1; h1 = h0; h0 = value;
-      };
-      /** The 1:1:3:1:1 finder shape, with four modules of light on a side. */
-      const finders = (): number => {
-        const n = h1;
-        const core = n > 0 && h2 === n && h3 === n * 3 && h4 === n && h5 === n;
-        return (core && h0 >= n * 4 && h6 >= n ? 1 : 0)
-          + (core && h6 >= n * 4 && h0 >= n ? 1 : 0);
-      };
-
-      let runColor = 0;
-      let runLength = 0;
-      for (let i = 0, at = start; i < size; i++, at += step) {
-        const cell = grid[at] as number;
-        if (cell === runColor) {
-          runLength++;
-          if (runLength === 5) score += PENALTY_N1;
-          else if (runLength > 5) score++;
-        } else {
-          push(runLength);
-          if (runColor === 0) score += finders() * PENALTY_N3;
-          runColor = cell;
-          runLength = 1;
-        }
-      }
-      // Close the line against the trailing quiet zone. A line ending dark
-      // pushes its run first, then the light zone on its own.
-      if (runColor === 1) {
-        push(runLength);
-        runLength = 0;
-      }
-      push(runLength + size);
-      score += finders() * PENALTY_N3;
-      // Once per line, not once per cell: the test has to be cheap against
-      // the work it guards, and a line is the natural unit here.
-      if (score >= limit) return score;
-    }
-  }
-
-  // ── Rule 4: how far the dark ratio sits from 50%, in 5% steps ──
-  let dark = 0;
-  for (let i = 0; i < grid.length; i++) dark += grid[i] as number;
-  const total = size * size;
-  score += (Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * PENALTY_N4;
-
-  return score;
 };
 
 // ─────────────────────────────────────────────
@@ -638,32 +509,17 @@ export const encodeQR = (text: string, opts: QROptions = {}): QRCode => {
     throw new RangeError(`ANSIMAX_QR_MASK: mask ${opts.mask} is outside 0-7`);
   }
 
-  // The symbol is built once, not once per mask: rebuilding meant redrawing
-  // the finders, separators, timing and alignment patterns and re-threading
-  // every data bit through the zigzag, eight times, to throw seven away.
-  // Each mask is then scored on a scratch copy, which is one typed-array
-  // memcpy — and the function modules are the same for all eight, so that
-  // array is shared rather than copied.
+  // Built once and masked once: which mask is decided on a packed copy, without
+  // drawing any of the seven that lose.
   const canvas = buildCanvas(version, codewords);
-  const trial: Canvas = {
-    grid: new Uint8Array(canvas.grid.length),
-    isFunction: canvas.isFunction,
-    size: canvas.size,
-  };
-  let bestMask = masks[0] as number;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (const mask of masks) {
-    trial.grid.set(canvas.grid);
-    applyMask(trial, mask);
-    writeFormat(trial, level, mask);
-    const score = penaltyScore(trial.grid, trial.size, bestScore);
-    if (score < bestScore) {
-      bestScore = score;
-      bestMask = mask;
-    }
-  }
+  const bestMask = chooseMask(
+    canvas.grid, canvas.isFunction, canvas.size, masks, MASK_FNS,
+    (mask, put) => writeFormat(canvas.size, level, mask, put),
+  );
   applyMask(canvas, bestMask);
-  writeFormat(canvas, level, bestMask);
+  writeFormat(canvas.size, level, bestMask, (x, y, dark) => {
+    canvas.grid[y * canvas.size + x] = dark ? 1 : 0;
+  });
 
   // The flat grid is an implementation detail; `modules` is the row-per-array
   // shape callers index as `modules[y][x]`. Unpacked once, at the end.

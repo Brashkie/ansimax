@@ -8,6 +8,102 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.14.0 — Cells, grids, and widgets that work where you put them
+
+The base of the renderer is new. A frame used to be strings, and a string that
+holds colour has no columns; now it is one glyph and one style per cell, in
+typed arrays. That made it correct, and then it made it fast.
+
+**If you use the TUI, upgrade for the fixes.** These were in 1.13.0:
+
+| in 1.13.0 | now |
+|---|---|
+| a change after a colour landed in the wrong column — 385 of 400 random coloured frames came out wrong on a real terminal | 0 wrong in 18,000 |
+| `count: 10` → `count: 9` left `count: 90` on screen, and rows that went away stayed | cleared |
+| a widget in the tree ignored the keyboard, and a click changed its value but not the screen | works by being in the tree |
+| `✓ ✔ ✗ ★ ⚠ ❯ ❤` measured two columns; terminals draw one, so every table with a `✓` was crooked | measured from Unicode's own data |
+| two `'1fr'` panels beside a fixed one came out 35 and 13 | 24 and 24 |
+| wrapping Japanese or Chinese repeated characters at the line break | does not |
+| dragging a `createSplit` divider lost the first step of the drag | does not |
+
+```js
+import { createPilot, createSelect, createInput } from 'ansimax';
+
+const theme = createSelect({ id: 'theme', options: ['nord', 'dracula'], value: 'nord' });
+const name = createInput({ id: 'name', placeholder: 'name' });
+
+const pilot = createPilot({
+  width: 40, height: 6,
+  root: {
+    layout: 'grid', width: 40, height: 6, gap: 1,
+    grid: { columns: [16, '1fr'], rows: ['1fr'], areas: ['side main'] },
+    children: [
+      { area: 'side', border: 'rounded', title: 'theme', children: [theme.spec] },
+      { area: 'main', border: 'rounded', title: 'you', children: [name.spec] },
+    ],
+  },
+});
+
+pilot.press('down', 'down', 'return');
+pilot.click('name');
+pilot.type('Ada ✓');
+console.log(pilot.text());
+pilot.stop();
+```
+
+```
+╭ theme ───────╮ ╭ you ────────────────╮
+│ dracula    ▾ │ │Ada ✓                │
+│              │ │                     │
+│              │ │                     │
+│              │ │                     │
+╰──────────────╯ ╰─────────────────────╯
+```
+
+**Layout.** `layout: 'grid'` with named areas, spans and `auto` tracks;
+`float`, for what goes over the rest; containers that clip and scroll, with a
+scrollbar. **Widgets.** `createButton`, `createInput`, `createMaskedInput`,
+`createSelect`, `createOptionList`, `createSelectionList`, `createCollapsible`,
+`createScrollView`, `createSwitcher`, `createMarkdownView`, `createLink`,
+`createDigits`, `createRule`, `createProgressBar`, `createLiveSparkline`,
+`createKeyHints`. **Testing.** `createPilot` types, clicks, drags and pastes
+through the real input path, and reads back the real frame.
+
+**Speed**, against 1.13.0. Forty bordered panels on 200×50, microseconds a
+frame, median, each in its own process:
+
+| | 1.13.0, Node | **1.14.0, Node** | 1.14.0, Bun |
+|---|--:|--:|--:|
+| one panel changes | 964 | **49–63** | 41–44 |
+| every panel changes | 1,209 | **96–102** | 91–94 |
+| list of 200 rows, scrolling | — | **94–96** | 76–77 |
+| list of 2,000 rows, scrolling | — | **284–295** | 197–202 |
+| bytes, one panel | 38 (and wrong) | **58** | 58 |
+| bytes, every panel | 810 (and wrong) | **852** | 852 |
+
+The script is `bench/compare/dashboard-ansimax.mjs`.
+
+**The algorithms behind it**
+
+- *Which cells to rewrite.* Crossing an unchanged gap by writing or by moving
+  looks like a shortest-path problem once styles have a price. It is not: the
+  run after a gap ends in its own style whichever way the gap was crossed, so
+  each gap can be decided alone. The tests check it against a dynamic program.
+- *Which rows to repaint.* A row depends on the nodes that cover it and nothing
+  else, so repainting only damaged rows is exact. 40,000 random frames, grids
+  and scrolling included, were cell for cell what painting from nothing gives.
+- *Sharing space.* Water-filling, which is exact, in place of a simplex, which
+  minimises the wrong thing. 30.4 → 1.3 µs.
+- *QR masks.* Thirty-two modules at a time: 3.8x to 4.9x faster, and 0 of
+  22,911,360 modules different from 1.13.0.
+
+```
+jest               5,460 tests / 72 suites
+coverage           100% statements · functions · lines
+verify:algos       1,718,728 comparisons vs 1.12.2, 0 unexplained
+```
+
+
 ### v1.13.0 — Boxes first, then content
 
 The release that answers what 1.12.x left open. The widgets existed; every one

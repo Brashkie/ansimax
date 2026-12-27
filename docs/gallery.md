@@ -3079,9 +3079,81 @@ They expire **on read**, not on a timer. Nothing to clear on teardown, no
 callback firing into an app that has already stopped, and a test that advances
 a number instead of waiting a second.
 
-The marks are `i √ ! x` rather than `ℹ ✓ ⚠ ✗` because `✓` (U+2713) and `✗`
-(U+2717) are East-Asian **ambiguous**, and this library's own `charWidth`
-resolves ambiguous to 2 — the conservative answer, and the right one. As marks
-they left a hole in every notice.
+The marks are `i √ ! x` rather than `ℹ ✓ ⚠ ✗` because until 1.14.0 this
+library measured `✓` and `✗` as two columns, and as marks they left a hole in
+every notice. The hole was the measurement's fault: terminals draw them in one.
+
+---
+
+## A list that follows the focus, and a test that drives it (v1.14.0)
+
+```js
+import { createPilot, createScrollView, createButton } from 'ansimax';
+
+const items = Array.from({ length: 30 }, (_, i) => createButton({ id: `b${i}`, label: `item ${i}` }));
+const list = createScrollView({ children: items.map((b) => b.spec) });
+const pilot = createPilot({
+  width: 24, height: 6,
+  root: { width: 24, height: 6, border: 'rounded', children: [list.spec] },
+});
+
+pilot.app.focus('b17');
+console.log(pilot.text());
+pilot.press('return');
+console.log('pressed:', items[17].value);
+pilot.stop();
+```
+
+```
+╭──────────────────────╮
+│[ item 14 ]          ││
+│[ item 15 ]          ││
+│[ item 16 ]          █│
+│[ item 17 ]          ││
+╰──────────────────────╯
+pressed: 1
+```
+
+Nothing in that test is a mock. `createPilot` feeds the bytes a terminal would
+send through the real decoder and router, and `text()` is the frame the app
+drew. Focus landed on a row that was out of sight and the view moved to it; the
+rows still out of sight were never asked to draw.
+
+## The bytes between two frames (v1.14.0)
+
+```js
+import { createFrameRenderer } from 'ansimax';
+
+const screen = createFrameRenderer({ width: 20, height: 2 });
+screen.render(['\x1b[32mcpu\x1b[0m 10%', 'ready']);
+console.log(JSON.stringify(screen.render(['\x1b[32mcpu\x1b[0m 9%', 'ready'])));
+console.log(JSON.stringify(screen.render(['\x1b[32mcpu\x1b[0m 9%', 'ready'])));
+```
+
+```
+"\u001b[1;5H9% "
+""
+```
+
+Three cells changed, so three were written, in the right column although a
+colour comes before them. Frames are compared as cells: `\x1b[32m` is a style,
+and styles do not take up room.
+
+## Digits nobody drew (v1.14.0)
+
+```js
+import { bigDigits } from 'ansimax';
+
+console.log(bigDigits('12:45'));
+```
+
+```
+  ╷╶─╮ ╷ ╷╭─╴
+  │╭─╯:╰─┤╰─╮
+  ╵╰─╴   ╵╶─╯
+```
+
+There is no font table. Each figure is seven segments, and the character in a
+cell follows from which of them meet there.
 
 ---

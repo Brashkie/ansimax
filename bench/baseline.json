@@ -76,8 +76,12 @@
     "styles/resolve-200-rules": 0.1139,
     "bus/emit-4-handlers": 0.0394,
     "router/resolve": 0.6175,
-    "qr/encode-url": 162.2621,
-    "qr/encode-v10": 777.9205,
-    "qr/render-url": 167.9068
+    "qr/encode-url": 35.7195,
+    "qr/encode-v10": 161.621,
+    "qr/render-url": 48.2676,
+    "app/1-of-40-panels": 67.4796,
+    "app/40-of-40-panels": 106.1029,
+    "solveSizes/fixed-and-shares": 2.7,
+    "compositeLayers/popup": 79.2946
   }
 }

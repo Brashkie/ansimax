@@ -323,6 +323,28 @@ its box.
 
 ---
 
+### ✅ Phase 18 — Cell renderer, grids, and a test driver
+
+Shipped in **v1.14.0**. Started as "finish what is missing" and turned into the
+floor under it: checking the renderer against a real terminal showed it was
+wrong on almost any coloured frame.
+
+- [x] **A frame is cells** — one glyph and one interned style each, in typed
+      arrays, so a colour cannot be mistaken for a column
+- [x] **Fewest bytes between two frames**, styles priced in, decided gap by gap
+- [x] **Row-exact damage** — only rows a changed node covers are painted again
+- [x] **Widths from Unicode's data** — `✓ ★ ⚠ ❯` are one column
+- [x] **`layout: 'grid'`** with named areas, spans and `auto` tracks; **`float`**
+- [x] **Containers that clip and scroll**, bringing what takes focus into view
+- [x] **Widgets connected by being in the tree** — keys, clicks, focus, redraw
+- [x] **Sixteen more widgets**, from `createSelect` to `createMarkdownView`
+- [x] **`createPilot`** — an application driven from a test, end to end
+
+> **What is still Textual's:** a directory tree, highlighting inside an editor,
+> and `textual serve`.
+
+---
+
 ### 🔵 Phase 16 — AXSS / AXB styling pipeline (separate project)
 
 A dedicated stylesheet language for terminal UIs (**AXSS** — *Ansi eXtended

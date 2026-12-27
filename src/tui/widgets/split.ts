@@ -21,7 +21,7 @@
 import type { KeyEvent } from '../../input/index.js';
 import { BOX_CHARS, type BoxCharStyle } from '../../utils/box-chars.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
-import { reportChange, type Widget, type WidgetOptions } from '../widget.js';
+import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -133,9 +133,11 @@ export const createSplit = (options: SplitOptions = {}): Split => {
     onDrag: (event: NodeGestureEvent) => {
       const position = columns ? event.at.x : event.at.y;
       if (event.phase === 'start') {
-        grabFrom = position;
+        // From where the button went down. By the time a press counts as a drag
+        // the pointer has already moved, and measuring from there loses it.
+        const from = event.from ?? event.at;
+        grabFrom = columns ? from.x : from.y;
         grabAt = at;
-        return true;
       }
       // `move` and `end` both land on whatever is under the pointer, which is
       // a pane and not the divider — the gesture tracker's capture is what
@@ -145,7 +147,7 @@ export const createSplit = (options: SplitOptions = {}): Split => {
     },
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return divider;
     },
@@ -207,5 +209,5 @@ export const createSplit = (options: SplitOptions = {}): Split => {
     reset(): void {
       move(whole(options?.at, Math.floor(total / 2)));
     },
-  };
+  });
 };

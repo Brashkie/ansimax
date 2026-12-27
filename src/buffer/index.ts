@@ -17,9 +17,15 @@
 
 import { diffRow } from '../diff/index.js';
 import type { DiffRowOptions } from '../diff/index.js';
-import { charWidth, isAsciiText } from '../utils/helpers.js';
+import { isAsciiText } from '../utils/helpers.js';
+import { UNKNOWN, adoptGrid, createGrid, gridRows, paintRow } from './cells.js';
+import { emitGrid } from './renderer.js';
 import { applyScroll, scrollEscape, scrollPlan } from './scroll.js';
 import type { ScrollPlanOptions } from './scroll.js';
+
+// v1.14.0 — a renderer that holds the frame it last drew, as cells
+export { createFrameRenderer } from './renderer.js';
+export type { FrameRenderer, FrameRendererOptions } from './renderer.js';
 
 export { applyScroll, scrollEscape, scrollPlan } from './scroll.js';
 export type { ScrollPlan, ScrollPlanOptions } from './scroll.js';
@@ -43,23 +49,6 @@ const cursorTo = (row: number, col: number): string => `\x1b[${row + 1};${col + 
  * common gap of all.
  */
 const cursorRight = (gap: number): string => (gap === 1 ? '\x1b[C' : `\x1b[${gap}C`);
-
-/**
- * Display width of a string, in terminal columns.
- *
- * The difference between this and its length is the whole reason a cursor
- * lands where it should. `diffRow` works in code points — one array slot per
- * character, which is the right model for *comparing* two rows — but a
- * terminal advances by how wide a glyph draws: a CJK ideograph or an emoji
- * takes two columns, a combining mark takes none. Converting an index into a
- * column is therefore a measurement, not a cast, and treating it as a cast
- * put every run after a wide glyph in the wrong place (fixed in v1.10.3).
- */
-const displayWidth = (text: string): number => {
-  let width = 0;
-  for (const ch of text) width += charWidth(ch);
-  return width;
-};
 
 /**
  * Upper bound on the cells one {@link createScreenBuffer} may allocate.
@@ -162,61 +151,25 @@ const emitRows = (
       continue;
     }
 
-    const cells = [...after];
-    // An edit's `col` is an index into the row's characters; the terminal
-    // column it corresponds to is the display width of everything before it.
-    // The two are the same number only while every glyph is one column wide,
-    // and walking the row once in edit order turns the conversion into a
-    // running sum rather than a measurement per edit.
-    let scanned = 0;      // characters measured so far
-    let column = 0;       // their display width
-    // Where the cursor sits within this row, or -1 before the first run of it
-    // (it is wherever the previous row left it, which is not worth tracking
-    // across rows: a row change needs an absolute move anyway).
-    let at = -1;
-
-    const was = [...before];
-    for (const edit of diffRow(before, after, diffOpts)) {
-      while (scanned < edit.col) {
-        column += charWidth(cells[scanned] as string);
-        scanned++;
-      }
-      const col = originCol + column;
-
-      // If this run's glyphs are not as wide as the ones they replace, every
-      // cell after it on this row has moved — the diff called them unchanged
-      // because their characters are, but they are no longer in the columns
-      // they were. So the row is rewritten from here to its end, once, and
-      // the remaining edits are already covered by it.
-      const length = [...edit.text].length;
-      let before_w = 0;
-      for (let i = edit.col; i < edit.col + length; i++) {
-        before_w += charWidth(was[i] ?? '');
-      }
-      if (before_w !== displayWidth(edit.text)) {
-        out += cursorTo(originRow + r, col) + cells.slice(edit.col).join('');
-        at = -1;
-        break;
-      }
-      const absolute = cursorTo(originRow + r, col);
-      if (relativeMoves && at >= 0 && col >= at) {
-        // Opt-in, and deliberately not the default. A relative move is
-        // cheaper — four bytes for a two-digit gap against up to ten for the
-        // CUP — but an absolute one re-states the coordinate, so any
-        // disagreement between what this believes about the cursor and where
-        // the terminal actually put it is corrected at the next run instead
-        // of carried forward. That trade is only worth taking knowingly: on a
-        // frame where one run changed it saves nothing at all, because the
-        // first move of a row has to be absolute either way.
-        const gap = col - at;
-        const relative = gap === 0 ? '' : cursorRight(gap);
-        out += relative.length <= absolute.length ? relative : absolute;
-      } else {
-        out += absolute;
-      }
-      out += edit.text;
-      at = col + displayWidth(edit.text);
-    }
+    // Colour, wide glyphs, clusters: compared as cells, where an escape is a
+    // style rather than a run of columns. Until 1.14.0 a styled row was diffed
+    // as text and each escape counted as the columns it was spelt in, so any
+    // change after a colour landed to the right of where it belonged.
+    const span = 2 * Math.max(before.length, after.length);
+    const shown = createGrid(span, 1);
+    const wanted = createGrid(span, 1);
+    // Cells the old row never had are unknown, not blank: the row grew.
+    shown.glyphs.fill(UNKNOWN, paintRow(shown, before, 0, 0));
+    const end = paintRow(wanted, after, 0, 0);
+    out += emitGrid(adoptGrid(shown, wanted.pool), wanted, {
+      originRow: originRow + r,
+      originCol,
+      flat: Number.isFinite(diffOpts.moveCost) && (diffOpts.moveCost as number) >= 0
+        ? Math.floor(diffOpts.moveCost as number) : null,
+      relative: relativeMoves,
+      compact: false,
+      limits: [end],
+    });
   }
   return out;
 };
@@ -403,46 +356,6 @@ export interface Layer {
   z?: number;
 }
 
-/**
- * A row as the cells it occupies, with escape sequences carried along.
- *
- * `[...row]` splits a string into code points, which is the right answer until
- * one of them is `\x1b`: an SGR sequence is five or six code points and
- * occupies no cells at all, so splitting that way made a coloured row eat its
- * own width. Measured on 1.12.2, `\x1b[7mabcdef\x1b[27m` composited as two
- * visible cells instead of six.
- *
- * Each sequence is attached to the cell that follows it, so the cell carries
- * its own styling wherever it lands — which is what makes a layer's colour
- * survive being clipped at a frame edge. A trailing sequence with no cell
- * after it is appended to the last one, so a reset is not dropped.
- */
-const toCells = (row: string): string[] => {
-  if (row.indexOf('\x1b') === -1) return [...row];
-  const cells: string[] = [];
-  let pending = '';
-  const SGR = /^\x1b\[[0-9;:?]*[A-Za-z]/;
-  let at = 0;
-  while (at < row.length) {
-    if (row.charCodeAt(at) === 0x1b) {
-      const match = SGR.exec(row.slice(at));
-      if (match !== null) {
-        pending += match[0];
-        at += match[0].length;
-        continue;
-      }
-    }
-    const cp = String.fromCodePoint(row.codePointAt(at) as number);
-    cells.push(pending + cp);
-    pending = '';
-    at += cp.length;
-  }
-  if (pending !== '' && cells.length > 0) {
-    cells[cells.length - 1] = (cells[cells.length - 1] as string) + pending;
-  }
-  return cells;
-};
-
 /** Options for {@link compositeLayers}. @since 1.8.1 */
 export interface CompositeOptions {
   /**
@@ -482,11 +395,14 @@ export const compositeLayers = (
 ): string[] => {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
-  const transparent = opts.transparent !== undefined ? [...opts.transparent][0] : ' ';
-  const fillCh = opts.fill !== undefined ? ([...opts.fill][0] ?? ' ') : ' ';
   if (w === 0 || h === 0) return [];
+  const see = opts.transparent ?? ' ';
+  const transparent = see === '' ? -1 : see.codePointAt(0) as number;
 
-  const grid: string[][] = Array.from({ length: h }, () => new Array<string>(w).fill(fillCh));
+  const grid = createGrid(w, h);
+  if (opts.fill !== undefined && opts.fill !== '' && opts.fill !== ' ') {
+    grid.glyphs.fill(opts.fill.codePointAt(0) as number);
+  }
 
   // Stable sort by z ascending: lower layers first, so higher z overwrites.
   const ordered = layers
@@ -494,31 +410,12 @@ export const compositeLayers = (
     .sort((a, b) => (a.layer.z ?? 0) - (b.layer.z ?? 0) || a.i - b.i);
 
   for (const { layer } of ordered) {
-    const ox = Math.floor(layer.x ?? 0);
-    const oy = Math.floor(layer.y ?? 0);
+    const x = Math.floor(layer.x ?? 0);
+    const y = Math.floor(layer.y ?? 0);
     const rows = Array.isArray(layer.content) ? layer.content : [];
     for (let r = 0; r < rows.length; r++) {
-      const ry = oy + r;
-      if (ry < 0 || ry >= h) continue;
-      const cells = toCells(rows[r] as string);
-      const target = grid[ry] as string[];
-      for (let c = 0; c < cells.length; c++) {
-        const cx = ox + c;
-        if (cx < 0 || cx >= w) continue;
-        const ch = cells[c] as string;
-        if (ch === transparent) continue; // see-through — keep what's below
-        target[cx] = ch;
-      }
+      paintRow(grid, rows[r] as string, x, y + r, { transparent });
     }
   }
-
-  // A row whose last styled cell was clipped away has lost the reset that was
-  // attached to it, and an unterminated SGR bleeds into whatever is printed
-  // next. Closing it here is four bytes on a row that was styled anyway, and
-  // the alternative is a frame that turns the rest of the terminal red.
-  return grid.map((row) => {
-    const line = row.join('');
-    if (line.indexOf('\x1b') === -1 || /\x1b\[0?m$/.test(line)) return line;
-    return `${line}\x1b[0m`;
-  });
+  return gridRows(grid);
 };

@@ -70,13 +70,149 @@ const whole = (value: number | undefined, fallback: number): number => (
   Number.isFinite(value) ? Math.trunc(value as number) : fallback
 );
 
+/** An item that asks only for a share: no preference, and a weight. */
+const isShare = (item: SizeItem): boolean => (
+  !Number.isFinite(item.prefer) && (!Number.isFinite(item.weight) || (item.weight as number) > 0)
+);
+const weightOf = (item: SizeItem): number => (
+  Number.isFinite(item.weight) ? Math.max(0, item.weight as number) : 1
+);
+const minOf = (item: SizeItem): number => Math.max(0, whole(item.min, 0));
+const maxOf = (item: SizeItem): number => (
+  Number.isFinite(item.max) ? Math.max(minOf(item), Math.trunc(item.max as number))
+    : Number.POSITIVE_INFINITY
+);
+
+/**
+ * Split `room` in proportion to weights, inside each item's limits.
+ *
+ * This is water-filling: pour into vessels as wide as the weights, whose floors
+ * are the minimums and whose lids are the maximums, until the volume is used.
+ * Every item ends at `weight × level`, except those the level has not reached
+ * yet or has already filled. The volume is piecewise linear in the level, so
+ * walking its corners in order finds the level exactly.
+ *
+ * A linear solver cannot give this answer. It minimises the *sum of the
+ * errors*, and there taking ten columns from one panel costs the same as taking
+ * five from each of two — which is how two `1fr` panels beside a fixed one came
+ * out 35 and 13 until 1.14.0.
+ */
+const pour = (items: readonly SizeItem[], room: number): number[] => {
+  const corners: { level: number; slope: number }[] = [];
+  let volume = 0;
+  for (const item of items) {
+    const weight = weightOf(item);
+    volume += minOf(item);
+    corners.push({ level: minOf(item) / weight, slope: weight });
+    if (maxOf(item) !== Number.POSITIVE_INFINITY) {
+      corners.push({ level: maxOf(item) / weight, slope: -weight });
+    }
+  }
+  corners.sort((a, b) => a.level - b.level);
+
+  let level = 0;
+  let slope = 0;
+  for (const corner of corners) {
+    const rise = slope * (corner.level - level);
+    if (slope > 0 && volume + rise >= room) break;
+    volume += rise;
+    level = corner.level;
+    slope += corner.slope;
+  }
+  // Weights that are not whole leave dust where the slope should be zero.
+  if (slope > 1e-9) level += Math.max(0, room - volume) / slope;
+  return items.map((item) => Math.min(maxOf(item), Math.max(minOf(item), weightOf(item) * level)));
+};
+
+/**
+ * The sizes without a solver, when nothing is in conflict.
+ *
+ * If every item that is not a share can have what it asked for, and the shares
+ * can take exactly what that leaves, there is one answer and it is read off
+ * rather than searched for. `null` when something has to give.
+ */
+const sizeDirectly = (items: readonly SizeItem[], available: number): number[] | null => {
+  const shares = items.filter(isShare);
+  if (shares.length === 0) return null;
+  const stated = items.map((item) => (
+    isShare(item) ? 0 : Math.min(maxOf(item), Math.max(minOf(item), whole(item.prefer, minOf(item))))
+  ));
+  const room = available - stated.reduce((a, b) => a + b, 0);
+  let least = 0;
+  let most = 0;
+  for (const share of shares) {
+    least += minOf(share);
+    most += maxOf(share);
+  }
+  if (room < least || room > most) return null;
+  const poured = pour(shares, room);
+  let next = 0;
+  return items.map((item, i) => (isShare(item) ? poured[next++] : stated[i]) as number);
+};
+
+/** The sizes when something has to give, which is a constraint problem. */
+const sizeBySolving = (items: readonly SizeItem[], available: number): number[] => {
+  const solver = createSolver();
+  const vars: Variable[] = [];
+
+  for (const item of items) {
+    const v = variable(item.id);
+    vars.push(v);
+    const min = Math.max(0, whole(item.min, 0));
+    solver.add(constrain(v, '>=', min));
+    if (item.max !== undefined && Number.isFinite(item.max)) {
+      solver.add(constrain(v, '<=', Math.max(min, Math.trunc(item.max))));
+    }
+  }
+
+  // The sizes fill what is available, less the gaps. `<=` rather than `==`
+  // so that a set of maximums smaller than the total is a slack result
+  // instead of an unsatisfiable one.
+  solver.add(constrain(sum(...vars), '<=', available));
+
+  // Fill the space: a strong pull on the total, so the panels take all of it
+  // unless their maximums forbid it.
+  solver.add(constrain(sum(...vars), '==', available, Strength.Strong));
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i] as SizeItem;
+    const v = vars[i] as Variable;
+    const weight = Number.isFinite(item.weight) ? Math.max(0, item.weight as number) : 1;
+    if (item.prefer !== undefined && Number.isFinite(item.prefer)) {
+      // A preference is medium, so it yields to filling the strip but beats
+      // the weighted share below.
+      solver.add(constrain(v, '==', Math.trunc(item.prefer), Strength.Medium * (weight + 1)));
+    }
+    if (weight > 0) {
+      // The share of the spare room: each item is weakly pulled towards its
+      // slice of what is available, in proportion to its weight.
+      let weightTotal = 0;
+      for (const other of items) {
+        weightTotal += Number.isFinite(other.weight) ? Math.max(0, other.weight as number) : 1;
+      }
+      const share = weightTotal > 0 ? weight / weightTotal : 0;
+      solver.add(constrain(v, '==', times(available, share), Strength.Weak));
+    }
+  }
+
+  solver.update();
+
+  const raw = vars.map((v) => Math.max(0, v.value));
+  // The solver settles how much the shares get between them, against everything
+  // else that wants it. How they split it is not its kind of question.
+  const shares = items.filter(isShare);
+  if (shares.length < 2) return raw;
+  const poured = pour(shares, raw.reduce((sum, v, i) => sum + (isShare(items[i] as SizeItem) ? v : 0), 0));
+  let next = 0;
+  return raw.map((v, i) => (isShare(items[i] as SizeItem) ? poured[next++] as number : v));
+};
+
 /**
  * Size a strip of panels to fit a total.
  *
  * Minimums are required, so they hold or the request `overflowed`. Maximums
  * are required too. Preferences are weighted and the spare room is split by
- * the same weights, which is how two panels asking for more than there is end
- * up giving ground in proportion rather than in order.
+ * the same weights, exactly: a `2` gets twice a `1` unless a limit forbids it.
  *
  * Sizes come back whole: a terminal has no half columns, and the rounding is
  * done so the parts still add to the total rather than each being rounded on
@@ -125,55 +261,11 @@ export const solveSizes = (request: SizeRequest): SizeResult => {
     return { sizes, slack: 0, overflowed: true };
   }
 
-  const solver = createSolver();
-  const vars: Variable[] = [];
-
-  for (const item of items) {
-    const v = variable(item.id);
-    vars.push(v);
-    const min = Math.max(0, whole(item.min, 0));
-    solver.add(constrain(v, '>=', min));
-    if (item.max !== undefined && Number.isFinite(item.max)) {
-      solver.add(constrain(v, '<=', Math.max(min, Math.trunc(item.max))));
-    }
-  }
-
-  // The sizes fill what is available, less the gaps. `<=` rather than `==`
-  // so that a set of maximums smaller than the total is a slack result
-  // instead of an unsatisfiable one.
-  solver.add(constrain(sum(...vars), '<=', available));
-
-  // Fill the space: a strong pull on the total, so the panels take all of it
-  // unless their maximums forbid it.
-  solver.add(constrain(sum(...vars), '==', available, Strength.Strong));
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i] as SizeItem;
-    const v = vars[i] as Variable;
-    const weight = Number.isFinite(item.weight) ? Math.max(0, item.weight as number) : 1;
-    if (item.prefer !== undefined && Number.isFinite(item.prefer)) {
-      // A preference is medium, so it yields to filling the strip but beats
-      // the weighted share below.
-      solver.add(constrain(v, '==', Math.trunc(item.prefer), Strength.Medium * (weight + 1)));
-    }
-    if (weight > 0) {
-      // The share of the spare room: each item is weakly pulled towards its
-      // slice of what is available, in proportion to its weight.
-      let weightTotal = 0;
-      for (const other of items) {
-        weightTotal += Number.isFinite(other.weight) ? Math.max(0, other.weight as number) : 1;
-      }
-      const share = weightTotal > 0 ? weight / weightTotal : 0;
-      solver.add(constrain(v, '==', times(available, share), Strength.Weak));
-    }
-  }
-
-  solver.update();
+  const raw = sizeDirectly(items, available) ?? sizeBySolving(items, available);
 
   // Round so the parts still add up. Taking the floor of each and handing the
   // remainder out largest-fraction-first keeps the total exact, which
   // rounding each size on its own does not.
-  const raw = vars.map((v) => Math.max(0, v.value));
   const floors = raw.map((value) => Math.floor(value));
   let assigned = floors.reduce((a, b) => a + b, 0);
   const order = raw

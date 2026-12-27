@@ -24,6 +24,7 @@ import type { KeyEvent } from '../../input/index.js';
 import { padEnd, truncateAnsi, visibleLen, wrapAnsi } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
 import type { Widget, WidgetOptions } from '../widget.js';
+import { wired } from '../widget.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -156,7 +157,7 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
     view: (ctx) => render(ctx.width, ctx.height).join('\n'),
   };
 
-  return {
+  return wired({
     get spec(): NodeSpec {
       return spec;
     },
@@ -248,5 +249,5 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
       following = options?.follow !== false;
       options?.onChange?.(lines);
     },
-  };
+  });
 };

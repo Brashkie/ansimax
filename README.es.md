@@ -147,7 +147,7 @@ pareja a favor:
 | Bracketed paste | ✅ (v1.12.1) | ✅ | ✅ | ✅ |
 | Protocolo de teclado de Kitty | opt-in (v1.12.1) | ✅ | **autodetectado** | ✅ |
 | Paleta de comandos | ✅ | ✅ | — | — |
-| **Amplitud de la galería de widgets** | un comienzo | **muy por delante** | ecosistema | por delante |
+| **Amplitud de la galería de widgets** | 32 widgets | **por delante** | ecosistema | por delante |
 | **Correr la misma app en un navegador** | — | **✅ `textual serve`** | — | — |
 | Protocolos de imagen (Sixel, Kitty, iTerm2) | ✅ | parcial | — | vía crates |
 | Códecs propios PNG / JPEG / DEFLATE / QR | ✅ | — | — | — |
@@ -155,8 +155,8 @@ pareja a favor:
 | Prompts, formularios, wizards | ✅ | ✅ | vía paquetes | — |
 | Sistema de plugins con orden de dependencias | ✅ | — | — | — |
 
-Léela honestamente. **La galería de widgets de Textual lleva años de ventaja
-a esta**, y servir la misma aplicación a un navegador es algo que ansimax no
+Léela honestamente. **La galería de widgets de Textual sigue siendo más
+ancha que esta**, y servir la misma aplicación a un navegador es algo que ansimax no
 puede hacer en absoluto — las dos cosas están nombradas en [la fase 15 y el
 roadmap](docs/roadmap.es.md), no barridas bajo la alfombra. En el protocolo de
 teclado de Kitty, Ink lo **autodetecta** y ansimax lo deja en opt-in, que es
@@ -483,6 +483,9 @@ try {
 | `ANSIMAX_INVALID_FIGLET_INPUT` | `parseFiglet` | `TypeError` | Contenido `.flf` vacío o no string |
 | `ANSIMAX_INVALID_FIGLET_HEADER` | `parseFiglet` | `TypeError` | La primera línea no es un header FIGfont válido |
 | `ANSIMAX_INVALID_FIGLET_HEIGHT` | `parseFiglet` | `TypeError` | El header declara altura cero o negativa |
+| `ANSIMAX_GRID_AREA` | `layoutTree`, `createApp` | `RangeError` | Un hijo nombra un área que la grid de su padre no tiene |
+| `ANSIMAX_PILOT_KEY` | `createPilot` | `RangeError` | A `press` se le dio un nombre que no es ninguna tecla |
+| `ANSIMAX_PILOT_NODE` | `createPilot` | `RangeError` | Un clic nombra un nodo que no está en el árbol |
 
 ---
 
@@ -511,6 +514,7 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | ✅ | **15** | Interacción y librería de widgets | 9/9 |
 | 🔵 | **16** | Pipeline de estilos AXSS / AXB (proyecto aparte) | 0/8 |
 | ✅ | **17** | Motor de layout, formularios y el resto de la galería | 11/11 |
+| ✅ | **18** | Renderer de celdas, grids y un piloto para tests | 9/9 |
 
 **La fase 17 cerró en la v1.13.0** — sizing en el nodo (`fr`, `min`/`max`,
 padding, bordes, `overflow: scroll`) resuelto con el `solveSizes` que ya
@@ -518,10 +522,11 @@ estaba, controles de formulario con contrato de validación, y panel de log,
 split, status bar, toasts y menús. Es la fase que responde lo que dejó la 15:
 los widgets existían, y a cada uno había que pasarle un `width: 40` a mano.
 
-El hueco honesto que queda es la amplitud: la galería de Textual sigue siendo
-más ancha, y puede servir la misma app a un navegador, cosa que ansimax no. Lo
-que cambió es que el siguiente widget es una tarde y no una discusión sobre
-quién decide su ancho.
+**La fase 18 cerró en la v1.14.0** — el renderer rehecho sobre celdas, layout en
+dos ejes, dieciséis widgets más que funcionan con solo estar en el árbol, y
+`createPilot` para probar una aplicación. Lo que falta contra Textual son unos
+pocos widgets —un árbol de directorios, resaltado dentro del editor— y que él
+puede servir la misma app a un navegador, cosa que ansimax no.
 
 **La fase 16 es un proyecto aparte, no una release de este paquete.** AXB es
 un artefacto binario compilado —compacto, comprimido y no pensado para que lo
@@ -650,6 +655,102 @@ planeados a su alrededor, están en
 Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](https://github.com/Brashkie/ansimax/blob/main/docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](https://github.com/Brashkie/ansimax/blob/main/CHANGELOG.md)**.
+
+### v1.14.0 — Celdas, grids, y widgets que funcionan donde los pones
+
+La base del renderer es nueva. Un cuadro eran strings, y un string con color no
+tiene columnas; ahora es un glifo y un estilo por celda, en arrays tipados. Eso
+lo volvió correcto, y después lo volvió rápido.
+
+**Si usas la TUI, actualiza por los arreglos.** Esto estaba en la 1.13.0:
+
+| en la 1.13.0 | ahora |
+|---|---|
+| un cambio después de un color caía en otra columna: 385 de 400 cuadros con color al azar salían mal en un terminal real | 0 mal en 18.000 |
+| `count: 10` → `count: 9` dejaba `count: 90` en pantalla, y las filas que desaparecían se quedaban | se limpian |
+| un widget en el árbol ignoraba el teclado, y un clic cambiaba su valor pero no la pantalla | funciona con solo estar en el árbol |
+| `✓ ✔ ✗ ★ ⚠ ❯ ❤` medían dos columnas; el terminal dibuja una, así que toda tabla con un `✓` salía torcida | se mide con los datos de Unicode |
+| dos paneles `'1fr'` junto a uno fijo salían 35 y 13 | 24 y 24 |
+| partir texto en japonés o chino repetía caracteres en el salto de línea | ya no |
+| arrastrar el divisor de `createSplit` perdía el primer paso | ya no |
+
+```js
+import { createPilot, createSelect, createInput } from 'ansimax';
+
+const theme = createSelect({ id: 'theme', options: ['nord', 'dracula'], value: 'nord' });
+const name = createInput({ id: 'name', placeholder: 'nombre' });
+
+const pilot = createPilot({
+  width: 40, height: 6,
+  root: {
+    layout: 'grid', width: 40, height: 6, gap: 1,
+    grid: { columns: [16, '1fr'], rows: ['1fr'], areas: ['side main'] },
+    children: [
+      { area: 'side', border: 'rounded', title: 'tema', children: [theme.spec] },
+      { area: 'main', border: 'rounded', title: 'tú', children: [name.spec] },
+    ],
+  },
+});
+
+pilot.press('down', 'down', 'return');
+pilot.click('name');
+pilot.type('Ada ✓');
+console.log(pilot.text());
+pilot.stop();
+```
+
+```
+╭ tema ────────╮ ╭ tú ─────────────────╮
+│ dracula    ▾ │ │Ada ✓                │
+│              │ │                     │
+│              │ │                     │
+│              │ │                     │
+╰──────────────╯ ╰─────────────────────╯
+```
+
+**Layout.** `layout: 'grid'` con áreas con nombre, spans y pistas `auto`;
+`float`, para lo que va encima del resto; contenedores que recortan y hacen
+scroll, con su barra. **Widgets.** `createButton`, `createInput`,
+`createMaskedInput`, `createSelect`, `createOptionList`, `createSelectionList`,
+`createCollapsible`, `createScrollView`, `createSwitcher`, `createMarkdownView`,
+`createLink`, `createDigits`, `createRule`, `createProgressBar`,
+`createLiveSparkline`, `createKeyHints`. **Tests.** `createPilot` escribe, hace
+clic, arrastra y pega por el camino real de entrada, y lee el cuadro real.
+
+**Velocidad**, contra la 1.13.0. Cuarenta paneles con borde en 200×50,
+microsegundos por cuadro, mediana, cada uno en su propio proceso:
+
+| | 1.13.0, Node | **1.14.0, Node** | 1.14.0, Bun |
+|---|--:|--:|--:|
+| cambia un panel | 964 | **49–63** | 41–44 |
+| cambian todos | 1.209 | **96–102** | 91–94 |
+| lista de 200 filas, con scroll | — | **94–96** | 76–77 |
+| lista de 2.000 filas, con scroll | — | **284–295** | 197–202 |
+| bytes, un panel | 38 (y mal) | **58** | 58 |
+| bytes, todos | 810 (y mal) | **852** | 852 |
+
+El script es `bench/compare/dashboard-ansimax.mjs`.
+
+**Los algoritmos que hay detrás**
+
+- *Qué celdas reescribir.* Cruzar un tramo sin cambios escribiendo o moviendo el
+  cursor parece un problema de camino mínimo cuando los estilos cuestan. No lo
+  es: el tramo que sigue termina en su propio estilo de cualquier forma, así que
+  cada hueco se decide solo. Los tests lo comprueban contra programación dinámica.
+- *Qué filas repintar.* Una fila depende de los nodos que la cubren y de nada
+  más, así que repintar solo las dañadas es exacto. 40.000 cuadros al azar, con
+  grids y scroll, dieron celda por celda lo mismo que pintar desde cero.
+- *Repartir el espacio.* Water-filling, que es exacto, en lugar de un simplex,
+  que minimiza otra cosa. 30,4 → 1,3 µs.
+- *Máscaras del QR.* Treinta y dos módulos a la vez: entre 3,8 y 4,9 veces más
+  rápido, y 0 de 22.911.360 módulos distintos de la 1.13.0.
+
+```
+jest               5.460 tests / 72 suites
+cobertura          100% statements · functions · lines
+verify:algos       1.718.728 comparaciones vs 1.12.2, 0 sin explicar
+```
+
 
 ### v1.13.0 — Primero las cajas, después el contenido
 
