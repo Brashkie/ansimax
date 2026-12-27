@@ -115,6 +115,9 @@ const track = (source: Source): void => {
   source.observers.add(current);
 };
 
+/** Whether something is being worked out right now: a draw, an effect, a computed. */
+export const observing = (): boolean => current !== null;
+
 const notifyObservers = (source: Source): void => {
   if (source.observers.size === 0) return;
   // Copied, because a notified observer re-subscribes while it runs, which

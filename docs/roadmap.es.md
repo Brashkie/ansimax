@@ -6,12 +6,9 @@ Cada fase, ítem por ítem, con la versión en que salió cada uno.
 
 ---
 
-
 Ansimax se está construyendo hacia una **plataforma completa de renderizado de terminal** — una respuesta nativa de Node a lo que los desarrolladores de Python obtienen de `rich` + `textual` combinados, con mejoras específicas de Node donde importa.
 
 El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera librerías TUI maduras de Python han resuelto completamente: renderers live-diff, gradientes animados, protocolos de imágenes en terminal, y una verdadera capa reactiva.
-
-Vale nombrar dónde la comparación corta para el otro lado. La fase 15 cerró en la v1.12.0 —reporte de ratón completo, gestos, modelo de selección, y una tabla de datos, un editor, pestañas, modal y paleta de comandos— así que el hueco ya no es que los muebles no existan. Es que **la galería de Textual sigue siendo mucho más amplia**, y que Textual puede servir la misma aplicación a un navegador, cosa que ansimax no puede hacer en absoluto. La v1.12.1 agregó una vista de árbol, que era la ausencia más llamativa, y puso la capa de entrada a la altura del protocolo de teclado de Kitty y de bracketed paste — pero un árbol es un widget, no una galería. Lo segundo es un paquete del ecosistema y no una fase, por la razón que da la fase 15.
 
 ### ✅ Fase 1 — Fundamento core
 - [x] Motor de estilos — ANSI 16 / 256 / truecolor con fallback adaptativo
@@ -274,15 +271,6 @@ Y `createCommandPalette` y `createTextArea` ahora llaman al `reportChange` que
 exporta el contrato de widgets de esta misma fase, en vez de escribirlo cada
 uno.
 
-> **Sobre el objetivo web.** `textual serve` corre la misma app en un
-> navegador, y ansimax puede llegar ahí: una app ya es una función pura de
-> estado a frame, y `renderFrame` emite ANSI con damage tracking, que es
-> exactamente lo que consume un emulador del lado del navegador. El obstáculo
-> no es arquitectónico, es la regla de cero dependencias — la ruta obvia es
-> xterm.js. Así que esto pertenece a un paquete del ecosistema
-> (`ansimax-web`) que puede tomar esa dependencia o renderizar a canvas
-> directamente, y no al core.
-
 ---
 
 ### ✅ Fase 17 — Motor de layout, formularios y el resto de la galería
@@ -320,17 +308,11 @@ cajas, después cada nodo dibuja dentro de la suya.
       cambia el tamaño de una caja y no píxeles
 - [x] **`createStatusBar`, `createToasts`, `createMenu`, `createMenuBar`**
 
-> **Lo que sigue siendo de Textual.** Una galería es más que una docena de
-> widgets, y `textual serve` todavía no tiene respuesta aquí. Lo que cambia
-> esta fase es que el siguiente widget es una tarde y no una discusión sobre
-> quién decide su ancho.
-
 ---
 
 ### ✅ Fase 18 — Renderer de celdas, grids y un piloto para tests
 
-Enviada en **v1.14.0**. Empezó como «terminar lo que falta» y acabó siendo el
-piso de abajo: al comprobar el renderer contra un terminal real, estaba mal en
+Enviada en **v1.14.0**. Es el piso de abajo: al comprobar el renderer contra un terminal real, estaba mal en
 casi cualquier cuadro con color.
 
 - [x] **Un cuadro son celdas** — un glifo y un estilo internado cada una, en
@@ -348,8 +330,15 @@ casi cualquier cuadro con color.
 - [x] **Dieciséis widgets más**, de `createSelect` a `createMarkdownView`
 - [x] **`createPilot`** — una aplicación manejada desde un test, de punta a punta
 
-> **Lo que sigue siendo de Textual:** un árbol de directorios, resaltado dentro
-> del editor, y `textual serve`.
+Completada en **v1.14.1**:
+
+- [x] **Temas para aplicaciones enteras** — `styles: 'dracula'`, con tipos, clases y
+      estados en cada widget
+- [x] **Galería completa: 41 widgets** — carpetas, JSON, bytes, diferencias,
+      calendario, listas de cualquier nodo; un editor que resalta 14 lenguajes con un
+      lexer que sigue cada edición
+- [x] **Un cuadro como imagen** — `frameToSvg`, `pilot.svg()` y las capturas de la
+      documentación hechas con ellos
 
 ---
 

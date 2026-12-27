@@ -142,7 +142,11 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
     return out;
   };
 
-  const scrollTo = (next: number, w = width, h = height): void => {
+  // The size it was last drawn at. A key moves what is on screen, and the
+  // sizes in the options are only what it would be without a box.
+  let shown = { width, height };
+
+  const scrollTo = (next: number, w = shown.width, h = shown.height): void => {
     const top = maxOffset(w, h);
     offset = Math.min(Math.max(0, whole(next, 0)), top);
     // Reaching the bottom resumes following, and leaving it stops. No key for
@@ -154,7 +158,17 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
-    view: (ctx) => render(ctx.width, ctx.height).join('\n'),
+    ...(Number.isFinite(options?.height) ? { height } : {}),
+    view: (ctx) => {
+      shown = { width: ctx.width, height: ctx.height };
+      return render(ctx.width, ctx.height).join('\n');
+    },
+    onMouse: (event) => {
+      if (event.wheel === null) return false;
+      const was = offset;
+      scrollTo(offset + (event.wheel === 'up' ? -3 : 3));
+      return offset !== was;
+    },
   };
 
   return wired({
@@ -223,10 +237,10 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
           scrollTo(offset + 1);
           return true;
         case 'pageup':
-          scrollTo(offset - height);
+          scrollTo(offset - shown.height);
           return true;
         case 'pagedown':
-          scrollTo(offset + height);
+          scrollTo(offset + shown.height);
           return true;
         case 'home':
           scrollTo(0);
@@ -249,5 +263,5 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
       following = options?.follow !== false;
       options?.onChange?.(lines);
     },
-  });
+  }, 'log', options);
 };

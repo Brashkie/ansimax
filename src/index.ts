@@ -205,6 +205,23 @@ export type {
   FormAnswers, FieldValue, WizardStep,
 } from './prompts/index.js';
 // v1.10.2 — Phase 9: the reactive TUI framework
+// v1.14.1 — themes for the TUI, the last widgets, and frames as pictures
+export {
+  createCalendar, createDiffView, createDirectoryTree, createHexView, createJsonView,
+  createListView, createPlaceholder, createSpinner, createTitleBar, themeRules, themeStyles,
+} from './tui/index.js';
+export type {
+  Calendar, CalendarOptions, DiffView, DiffViewOptions, DirectoryTree, DirectoryTreeOptions,
+  HexView, HexViewOptions, JsonView, JsonViewOptions, ListViewItem, ListView, ListViewOptions,
+  LayoutExtras, SpinnerOptions as TuiSpinnerOptions,
+} from './tui/index.js';
+export { frameToSvg } from './buffer/index.js';
+export type { SvgOptions } from './buffer/index.js';
+export { diffText } from './diff/lines.js';
+export type { DiffLine } from './diff/lines.js';
+export { createLexer, tokenColor } from './markdown/index.js';
+export type { Lexer, LineSpan } from './markdown/index.js';
+
 // v1.14.0 — the rest of the gallery, grids and floats, and a test driver
 export {
   bigDigits,

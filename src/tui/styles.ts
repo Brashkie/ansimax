@@ -59,6 +59,11 @@ export interface StyleProps {
   underline?: boolean;
   strikethrough?: boolean;
   inverse?: boolean;
+  /**
+   * The colour of the node's border and title. Default its text colour.
+   * @since 1.14.1
+   */
+  borderColor?: string | number;
 }
 
 /** A fully resolved style: every property decided. @since 1.11.0 */
@@ -361,24 +366,9 @@ export const createStyleSheet = (rules: StyleRules): StyleSheet => {
   };
 };
 
-/**
- * Paint `text` with a resolved style.
- *
- * Attributes are applied before colour, so the colour's reset does not cut an
- * attribute short — the order escape sequences nest in is not a detail a
- * caller should have to know.
- *
- * @example
- * ```js
- * import { applyStyle } from 'ansimax';
- *
- * applyStyle('total', { color: '#a6e3a1', bold: true });
- * applyStyle('skip', {});     // unchanged — an empty style costs nothing
- * ```
- *
- * @since 1.11.0
- */
-export const applyStyle = (text: string, style: ResolvedStyle): string => {
+const RESET = '\x1b[0m';
+
+const paintStyle = (text: string, style: ResolvedStyle): string => {
   if (typeof text !== 'string' || text.length === 0) return '';
   if (style === null || typeof style !== 'object') return text;
   let out = text;
@@ -402,4 +392,30 @@ export const applyStyle = (text: string, style: ResolvedStyle): string => {
       : colorApi.bgHex(style.bg)(out);
   }
   return out;
+};
+
+/**
+ * Paint `text` with a resolved style.
+ *
+ * Attributes are applied before colour, so the colour's reset does not cut an
+ * attribute short — the order escape sequences nest in is not a detail a
+ * caller should have to know.
+ *
+ * @example
+ * ```js
+ * import { applyStyle } from 'ansimax';
+ *
+ * applyStyle('total', { color: '#a6e3a1', bold: true });
+ * applyStyle('skip', {});     // unchanged — an empty style costs nothing
+ * ```
+ *
+ * @since 1.11.0
+ */
+export const applyStyle = (text: string, style: ResolvedStyle): string => {
+  if (typeof text !== 'string' || !text.includes(RESET)) return paintStyle(text, style);
+  // Something inside is already painted, and what ends it ends everything: the
+  // rest of the text would go on without this style unless it began again.
+  const probe = paintStyle('x', style);
+  const open = probe.slice(0, probe.indexOf('x'));
+  return paintStyle(text.split(RESET).join(RESET + open), style);
 };

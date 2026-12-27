@@ -27,9 +27,11 @@ import { releaseGrid } from '../buffer/cells.js';
 import { createGridRenderer } from '../buffer/renderer.js';
 import { createInputReader, matchKey } from '../input/index.js';
 import { cursor } from '../utils/ansi.js';
-import { pickSize } from '../utils/helpers.js';
+import { padEnd, pickSize, wrapAnsi } from '../utils/helpers.js';
 import type { InputEvent, KeyEvent, MouseEvent } from '../input/index.js';
 import { effect, flushEffects } from './signal.js';
+import type { StyleSheet } from './styles.js';
+import { themeStyles } from './theme-styles.js';
 import { layoutTree, nodeAt, walkSpecs } from './component.js';
 import { createGestureTracker, type Gesture, type GestureOptions } from './gestures.js';
 import type { Dispose } from './signal.js';
@@ -40,6 +42,10 @@ export interface AppInput {
   isTTY?: boolean;
   setRawMode?: (mode: boolean) => void;
   resume?: () => void;
+  /** Called when the app stops, if it was not flowing before. @since 1.14.1 */
+  pause?: () => void;
+  /** Node's own: whether something was already reading. @since 1.14.1 */
+  readonly readableFlowing?: boolean | null;
   setEncoding?: (encoding: string) => void;
   on(event: string, listener: (...args: unknown[]) => void): void;
   removeListener(event: string, listener: (...args: unknown[]) => void): void;
@@ -80,6 +86,15 @@ export interface AppOptions {
   // reject the common case.
   // biome-ignore lint/suspicious/noConfusingVoidType: `undefined` rejects `() => { work(); }`
   keys?: Record<string, (event: KeyEvent) => boolean | void>;
+  /**
+   * How everything looks, by what it is: a {@link createStyleSheet}, or the
+   * name of a built-in theme for one that covers every widget. A function is
+   * asked on every draw, and the signals it reads redraw the app, which is how
+   * to switch themes while it runs.
+   *
+   * @since 1.14.1
+   */
+  styles?: StyleSheet | string | (() => StyleSheet | string);
   /**
    * Let Tab and Shift+Tab move focus. Default `true`. Turn it off for an app
    * that wants Tab for something else.
@@ -365,7 +380,15 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   // to act on and would only be noise in a redirected stream.
   const snapshot = !interactive && opts.stopWithoutTTY !== false;
 
+  const sheet = (): StyleSheet | undefined => {
+    const given = typeof opts.styles === 'function' ? opts.styles() : opts.styles;
+    return typeof given === 'string' ? themeStyles(given) : given;
+  };
+  let styles: StyleSheet | undefined;
   let focusedId: string | null = null;
+  // The tooltip on screen, and the node it belongs to.
+  let hint: NodeSpec | null = null;
+  let hinted: NodeSpec | null = null;
   // What the terminal shows. It holds the last frame as cells, so a colour is
   // never a column and a row that shrank is cleared rather than left behind.
   const screen = createGridRenderer({ width, height, scroll: opts.scroll === true });
@@ -391,7 +414,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   // opened, so closing one puts focus back rather than leaving it inside.
   let trapNow: NodeSpec | null = null;
   const trapStack: { spec: NodeSpec; focus: string | null }[] = [];
-  const mountTeardowns: Dispose[] = [];
+  const mounted = new Map<NodeSpec, Dispose | null>();
   // Assigned by the executor below, which `new Promise` runs synchronously —
   // so this is assigned before anything can reach it, and a placeholder
   // function here would only be dead code pretending otherwise.
@@ -420,7 +443,10 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     // Kept before the layout replaces it: a node that has just left the tree
     // is not in the new one, and it is the node whose `onBlur` is owed.
     const before = laidOut;
-    let result = layoutTree(opts.root, { width, height }, focusedId, latest);
+    styles = sheet();
+    let result = layoutTree(opts.root, { width, height }, focusedId, latest, {
+      ...(styles === undefined ? {} : { styles }), overlay: hint,
+    });
     laidOut = result.nodes;
     const narrowed = withinTrap(result.nodes, result.focusable);
     focusableNodes = narrowed.ring;
@@ -437,12 +463,15 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       if (leaving && typeof leaving.spec.onBlur === 'function') leaving.spec.onBlur();
       if (arriving && typeof arriving.spec.onFocus === 'function') arriving.spec.onFocus();
       // Re-lay out, so the node that just took focus draws as focused.
-      const refocused = layoutTree(opts.root, { width, height }, focusedId, latest);
+      const refocused = layoutTree(opts.root, { width, height }, focusedId, latest, {
+      ...(styles === undefined ? {} : { styles }), overlay: hint,
+    });
       laidOut = refocused.nodes;
       focusableNodes = withinTrap(refocused.nodes, refocused.focusable).ring;
       result = refocused;
     }
 
+    syncMounts();
     focusOrder = focusableNodes
       .map((n) => n.spec.id)
       .filter((id): id is string => typeof id === 'string');
@@ -467,6 +496,29 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     latest = result;
   };
 
+  const mount = (spec: NodeSpec): void => {
+    if (typeof spec.onMount !== 'function' || mounted.has(spec)) return;
+    mounted.set(spec, spec.onMount() ?? null);
+  };
+  /**
+   * Mount what has come into the tree and take down what has left it: a page
+   * that is switched to starts its timers then, and stops them when it goes.
+   */
+  const syncMounts = (): void => {
+    if (mounted.size > 0) {
+      const here = new Set(laidOut.map((n) => n.spec));
+      for (const [spec, dispose] of mounted) {
+        if (here.has(spec)) continue;
+        mounted.delete(spec);
+        dispose?.();
+      }
+    }
+    for (const { spec } of laidOut) mount(spec);
+  };
+
+  /** Whether it was this app that set the input flowing. */
+  let woken = false;
+
   const teardown = (): void => {
     clearEscapeTimer();
     if (stopRender) {
@@ -476,6 +528,9 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     if (listener) {
       input.removeListener('data', listener);
       listener = null;
+      // An input left flowing keeps the process alive: the application would be
+      // over, the terminal back to normal, and the prompt would not return.
+      if (woken) input.pause?.();
     }
     if (resizeListener) {
       const stream = output as unknown as {
@@ -488,13 +543,14 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       }
       resizeListener = null;
     }
-    for (const fn of mountTeardowns.splice(0)) {
+    for (const dispose of mounted.values()) {
       try {
-        fn();
+        dispose?.();
       } catch {
         /* one component's teardown must not block the rest */
       }
     }
+    mounted.clear();
     if (snapshot) {
       // The frame is the output. Leave it, and touch nothing that only means
       // something to a terminal — raw mode was never set here either.
@@ -599,6 +655,28 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     }));
   };
 
+  /** Show, move on from, or drop the tooltip. Returns whether it changed. */
+  const pointAt = (under: LaidOutNode | null, x: number, y: number): boolean => {
+    let owner = under;
+    while (owner !== null && owner.spec.tooltip === undefined) owner = owner.parent;
+    const spec = owner?.spec ?? null;
+    if (spec === hinted) return false;
+    hinted = spec;
+    hint = spec === null ? null : {
+      type: 'tooltip',
+      // Under the pointer rather than on it, and moved back on screen by the
+      // layout when there is no room there.
+      float: { x: x + 1, y: y + 1 },
+      padding: [0, 1],
+      maxWidth: Math.max(10, Math.min(40, width - 2)),
+      view: (ctx) => {
+        const text = wrapAnsi(String(spec.tooltip), Math.min(38, width - 4)).join('\n');
+        return ctx.styled === true ? text : text.split('\n').map((l) => `\x1b[7m${padEnd(l, ctx.width)}\x1b[27m`);
+      },
+    };
+    return true;
+  };
+
   const routeMouse = (event: MouseEvent): boolean => {
     // Mouse reports are 1-based, and everything here is 0-based.
     const x = event.x - 1;
@@ -621,6 +699,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
       if (node !== null && typeof node.spec.id === 'string') setFocus(node.spec.id);
     }
 
+    if (pointAt(under, x, y)) handled = true;
     if (under !== null) touched.set(under.spec, under);
     for (const gesture of gestures.feed(event, under?.spec ?? null, clock())) {
       if (deliverGesture(gesture)) handled = true;
@@ -865,11 +944,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   };
 
   // ── mount ──
-  walkSpecs(opts.root, (spec) => {
-    if (typeof spec.onMount !== 'function') return;
-    const result = spec.onMount();
-    if (typeof result === 'function') mountTeardowns.push(result);
-  });
+  walkSpecs(opts.root, (spec) => mount(spec));
 
   if (!snapshot) {
     emit(cursor.hide());
@@ -921,6 +996,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
   if (input.isTTY === true) {
     try {
       input.setRawMode?.(true);
+      woken = input.readableFlowing !== true;
       input.resume?.();
       input.setEncoding?.('utf8');
       listener = (...args: unknown[]): void => handleChunk(String(args[0] ?? ''));

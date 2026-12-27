@@ -29,10 +29,11 @@
 
 import type { KeyEvent } from '../../input/index.js';
 import { padEnd, padStart, truncateAnsi, visibleLen } from '../../utils/helpers.js';
-import type { NodeGestureEvent, NodeSpec } from '../component.js';
+import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
 import type { Widget, WidgetOptions } from '../widget.js';
 import { wired } from '../widget.js';
+import { cursorPart, part } from './shared.js';
 
 /** Which way a column is sorted. @since 1.12.0 */
 export type SortDirection = 'asc' | 'desc' | null;
@@ -201,7 +202,10 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
   const columns = Array.isArray(options?.columns) ? options.columns.slice() : [];
   const showHeader = options?.header !== false;
   const gap = Math.max(0, whole(options?.gap, 1));
-  const width = Math.max(1, whole(options?.width, 80));
+  // Stated, these hold; left out, they are whatever box it is given.
+  const fixedWidth = Number.isFinite(options?.width);
+  const fixedHeight = Number.isFinite(options?.height);
+  let width = Math.max(1, whole(options?.width, 80));
   const height = Math.max(1, whole(options?.height, 10));
   const minColumnWidth = Math.max(1, whole(options?.minColumnWidth, 3));
   const cellSelection = options?.cellSelection === true;
@@ -280,7 +284,7 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
     return parts.join(' '.repeat(gap));
   };
 
-  const bodyLine = (rowIndex: number): string => {
+  const bodyLine = (rowIndex: number, ctx?: ViewContext): string => {
     const sizes = widths();
     const row = rows[rowIndex] as Row;
     const parts: string[] = [];
@@ -289,7 +293,8 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
       const text = typeof column.render === 'function'
         ? column.render(row, rowIndex)
         : String((row as Record<string, unknown>)?.[column.key] ?? '');
-      parts.push(fitCell(text, sizes[i] as number, column.align ?? 'left'));
+      const cell = fitCell(text, sizes[i] as number, column.align ?? 'left');
+      parts.push(ctx !== undefined && i === columnIndex ? cursorPart(ctx, cell) : cell);
     }
     return parts.join(' '.repeat(gap));
   };
@@ -313,7 +318,14 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
   const spec: NodeSpec = {
     ...(typeof options.id === 'string' ? { id: options.id } : {}),
     focusable: true,
-    view: () => render().join('\n'),
+    view: (ctx) => {
+      if (!fixedWidth) width = Math.max(1, ctx.width);
+      return render(ctx).join('\n');
+    },
+    onLayout: (size) => {
+      if (!fixedHeight && size.height > 0) scroll.setHeight(Math.max(1, size.height - (showHeader ? 1 : 0)));
+    },
+    onMouse: (event) => event.wheel !== null && scroll.scrollRows(event.wheel === 'up' ? -3 : 3),
     onClick: (event: NodeGestureEvent) => {
       if (showHeader && event.localY === 0) {
         const hit = columnAt(event.localX);
@@ -366,14 +378,19 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
     },
   };
 
-  const render = (): string[] => {
+  const render = (ctx?: ViewContext): string[] => {
     const out: string[] = [];
-    if (showHeader) out.push(headerLine());
+    if (showHeader) {
+      out.push(ctx === undefined ? headerLine()
+        : part(ctx, 'header', padEnd(headerLine(), width), (t) => `\x1b[1m${t}\x1b[22m`));
+    }
     const view = scroll.viewport;
     // The viewport is derived from `order.length`, so every position in it
     // indexes a row.
     for (let position = view.start; position < view.end; position++) {
-      out.push(bodyLine(order[position] as number));
+      const at = order[position] as number;
+      if (ctx === undefined || position !== scroll.cursor) out.push(bodyLine(at));
+      else out.push(cellSelection ? bodyLine(at, ctx) : cursorPart(ctx, padEnd(bodyLine(at), width)));
     }
     return out;
   };
@@ -444,5 +461,5 @@ export const createDataTable = <Row>(options: DataTableOptions<Row>): DataTable<
   };
 
   reorder();
-  return wired(api);
+  return wired(api, 'data-table', options);
 };

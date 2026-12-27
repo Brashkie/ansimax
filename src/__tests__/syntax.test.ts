@@ -25,8 +25,8 @@ describe('isHighlightSupported (v1.4.5)', () => {
   });
 
   it('returns false for unknown languages', () => {
-    expect(isHighlightSupported('rust')).toBe(false);
-    expect(isHighlightSupported('python')).toBe(false);
+    expect(isHighlightSupported('cobol')).toBe(false);
+    expect(isHighlightSupported('fortran')).toBe(false);
     expect(isHighlightSupported('')).toBe(false);
   });
 
@@ -165,7 +165,7 @@ describe('tokenize — Bash (v1.4.5)', () => {
 
 describe('tokenize — fallback (v1.4.5)', () => {
   it('unsupported language returns single plain token', () => {
-    const tokens = tokenize('let x = 1', 'rust');
+    const tokens = tokenize('let x = 1', 'cobol');
     expect(tokens.length).toBe(1);
     expect(tokens[0]).toEqual({ kind: 'plain', text: 'let x = 1' });
   });
@@ -188,7 +188,7 @@ describe('highlight (v1.4.5)', () => {
 
   it('returns code unchanged for unsupported language', () => {
     const code = 'let mut x = 1;';
-    expect(highlight(code, 'rust')).toBe(code);
+    expect(highlight(code, 'cobol')).toBe(code);
   });
 
   it('wraps tokens with ANSI escapes for supported language', () => {

@@ -29,7 +29,13 @@ const RANGES = [
   [0x1e00, 0x200a],
   [0x2010, 0x2027], [0x2030, 0x205e], [0x2070, 0x209f], [0x20a0, 0x20bf],
   [0x2100, 0x2319], [0x231c, 0x2328], [0x232b, 0x23e8], [0x23ed, 0x23ef], [0x23f1, 0x23f2], [0x23f4, 0x25fc], [0x25ff, 0x25ff],
-  [0x270c, 0x2727], [0x2729, 0x274b], [0x2758, 0x2794], [0x2798, 0x27af], [0x2800, 0x28ff], [0x2900, 0x2b1a], [0x2b1d, 0x2b4f], [0x2b51, 0x2b54], [0x2b56, 0x2bff],
+  [0x270c, 0x2727], [0x2729, 0x274b], [0x2758, 0x2794], [0x2798, 0x27af], [0x2800, 0x28ff], [0x2900, 0x2b1a], [0x2b1d, 0x2b4f], [0x2b51, 0x2b54], [0x2b56, 0x2bff], [0xe000, 0xf8ff],
+];
+
+// The same claim for two columns: WIDE_RANGES, also copied by hand.
+const WIDE = [
+  [0x3001, 0x3029], [0x3041, 0x3096], [0x309b, 0x30ff], [0x3105, 0x312f],
+  [0x3400, 0x9fff], [0xac00, 0xd7a3], [0xff01, 0xff60],
 ];
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -38,21 +44,21 @@ const clusters = (text) => [...segmenter.segment(text)].length;
 let checked = 0;
 const wrong = [];
 
-for (const [lo, hi] of RANGES) {
+for (const [lo, hi, columns] of [...RANGES.map((r) => [...r, 1]), ...WIDE.map((r) => [...r, 2])]) {
   for (let code = lo; code <= hi; code++) {
     const char = String.fromCharCode(code);
     checked++;
 
-    // One code unit must be one cluster of width one.
+    // One code unit must be one cluster of the width claimed.
     if (clusters(char) !== 1) {
       wrong.push({ code, why: 'segments into more than one cluster' });
       continue;
     }
-    if (charWidth(char) !== 1) {
+    if (charWidth(char) !== columns) {
       wrong.push({ code, why: `charWidth says ${charWidth(char)}` });
       continue;
     }
-    if (visibleLen(char) !== 1) {
+    if (visibleLen(char) !== columns) {
       wrong.push({ code, why: `visibleLen says ${visibleLen(char)}` });
       continue;
     }
@@ -60,7 +66,7 @@ for (const [lo, hi] of RANGES) {
     // And it must not join its neighbours. A combining mark would merge
     // backwards into an `a`; a joiner would merge forwards into the `b`.
     const run = `a${char}b`;
-    if (clusters(run) !== 3 || visibleLen(run) !== 3) {
+    if (clusters(run) !== 3 || visibleLen(run) !== columns + 2) {
       wrong.push({ code, why: 'merges with the characters around it' });
     }
   }
@@ -74,7 +80,21 @@ for (const [lo, hi] of RANGES) {
 }
 const bulk = visibleLen(built) === built.length;
 
+// An emoji is two code units and only sometimes a glyph by itself, so every
+// one is measured next to what could join it and what could not.
+let emoji = 0;
+const slowWidth = (text) => [...segmenter.segment(text)].reduce((sum, g) => sum + charWidth(g.segment), 0);
+for (let code = 0x1f000; code < 0x1fb00; code++) {
+  const char = String.fromCodePoint(code);
+  for (const next of ['', 'a', '\u4e2d', '\ufe0f', '\u200d\u{1f469}', '\u{1f3fd}', '\u{1f600}', '\u0301', '\u{1f1f5}']) {
+    emoji++;
+    const text = `x${char}${next}y`;
+    if (visibleLen(text) !== slowWidth(text)) wrong.push({ code, why: `is mismeasured before ${JSON.stringify(next)}` });
+  }
+}
+
 console.log(`fast path: ${checked} code points checked against Intl.Segmenter and charWidth`);
+console.log(`           ${emoji} emoji checked in company`);
 console.log(`           ${wrong.length} wrong`);
 console.log(`           a ${built.length}-character mixed string measures ${bulk ? 'exactly' : 'WRONGLY'}`);
 

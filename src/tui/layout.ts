@@ -41,7 +41,7 @@
  * @since 1.13.0
  */
 
-import { cloneGrid, createGrid, paintRow, type CellGrid } from '../buffer/cells.js';
+import { cloneGrid, createGrid, paintRow, styleOf, type CellGrid } from '../buffer/cells.js';
 import { BOX_CHARS, type BoxCharStyle } from '../utils/box-chars.js';
 import { padEnd, visibleLen } from '../utils/helpers.js';
 import {
@@ -750,6 +750,10 @@ export interface PaintedBox {
   /** Rows and columns scrolled off the front of the content. */
   top: number;
   left: number;
+  /** The node's resolved style as a painted sample, `''` for none. */
+  ink: string;
+  /** The same for its border. */
+  borderInk: string;
   /** The scrollbar's column and the rows its thumb covers, or `null`. */
   bar: { x: number; from: number; to: number } | null;
 }
@@ -775,6 +779,7 @@ const barOf = (placed: SolvedBox, spec: SizingSpec): PaintedBox['bar'] => {
 /** @internal */
 export const paintedBox = (
   lines: readonly string[], placed: SolvedBox, spec: SizingSpec,
+  ink: { text: string; border: string; fill: boolean } | null = null,
 ): PaintedBox => {
   const { box, content, clip, scroll } = placed;
   return {
@@ -784,7 +789,9 @@ export const paintedBox = (
     clip,
     border: borderStyleOf(spec.border),
     title: typeof spec.title === 'string' ? spec.title : '',
-    opaque: spec.float !== undefined,
+    opaque: spec.float !== undefined || ink?.fill === true,
+    ink: ink?.text ?? '',
+    borderInk: ink?.border ?? '',
     top: scroll.top,
     left: scroll.left,
     bar: barOf(placed, spec),
@@ -804,12 +811,14 @@ export const paintedBox = (
  *
  * @internal
  */
-const paintBoxRow = (grid: CellGrid, node: PaintedBox, y: number): void => {
+const paintBoxRow = (
+  grid: CellGrid, node: PaintedBox, y: number, base: number, rule: number,
+): void => {
   const { box, content, border, clip } = node;
   const left = clip.x;
   const right = clip.x + clip.width;
-  const edge = { from: Math.max(left, box.x), to: Math.min(right, box.x + box.width) };
-  if (node.opaque) paintRow(grid, ' '.repeat(box.width), box.x, y, edge);
+  const edge = { from: Math.max(left, box.x), to: Math.min(right, box.x + box.width), base: rule };
+  if (node.opaque) paintRow(grid, ' '.repeat(box.width), box.x, y, { ...edge, base });
   if (border !== null && box.width > 0) {
     const chars = BOX_CHARS[border];
     const span = Math.max(0, box.width - 2);
@@ -819,7 +828,7 @@ const paintBoxRow = (grid: CellGrid, node: PaintedBox, y: number): void => {
         box.x, y, edge);
       if (first && node.title !== '') {
         paintRow(grid, ` ${node.title} `, box.x + 1, y, {
-          from: Math.max(left, box.x + 1), to: Math.min(right, box.x + 1 + span),
+          from: Math.max(left, box.x + 1), to: Math.min(right, box.x + 1 + span), base: rule,
         });
       }
     } else {
@@ -838,6 +847,7 @@ const paintBoxRow = (grid: CellGrid, node: PaintedBox, y: number): void => {
     from: Math.max(left, content.x),
     to: Math.min(right, content.x + content.width),
     transparent: 0x20,
+    base,
   });
 };
 
@@ -889,6 +899,7 @@ export const paintFrame = (
       if (!sameBox(now.box, was.box) || !sameBox(now.content, was.content)
         || !sameBox(now.clip, was.clip)
         || now.border !== was.border || now.title !== was.title || now.opaque !== was.opaque
+        || now.ink !== was.ink || now.borderInk !== was.borderInk
         || now.top !== was.top || now.left !== was.left
         || now.bar?.from !== was.bar?.from || now.bar?.to !== was.bar?.to) {
         mark(was.box);
@@ -911,8 +922,10 @@ export const paintFrame = (
 
   for (const node of nodes) {
     const stop = Math.min(node.clip.y + node.clip.height, node.box.y + node.box.height);
+    const base = node.ink === '' ? 0 : styleOf(grid.pool, node.ink);
+    const rule = node.borderInk === '' ? base : styleOf(grid.pool, node.borderInk, base);
     for (let y = Math.max(node.clip.y, node.box.y); y < stop; y++) {
-      if (dirty[y] === 1) paintBoxRow(grid, node, y);
+      if (dirty[y] === 1) paintBoxRow(grid, node, y, base, rule);
     }
   }
   return { grid, nodes, dirty, base: copy === null || last === undefined ? null : last.grid };

@@ -385,6 +385,12 @@ const dashboard = (n, all) => {
   return n;
 };
 
+const colouredLine = '\x1b[32mok\x1b[0m built the thing in 12ms '.repeat(4);
+const source = Array.from({ length: 1000 }, (_, i) => `const value${i} = compute(${i}, "two"); // line`).join('\n');
+const edited = source.split('\n').map((l, i) => (i % 97 === 5 ? `${l}!` : l)).join('\n');
+const typing = lib.createLexer('js');
+typing.update(source);
+
 const cases = [
   // The width machinery — everything that lays out text depends on it.
   ['visibleLen/ascii-word', (s) => lib.visibleLen(s), word, 100_000],
@@ -482,6 +488,11 @@ const cases = [
   ['visibleLen/box-row', () => lib.visibleLen(boxRow), once, 200_000],
   ['visibleLen/braille', () => lib.visibleLen(brailleRow), once, 100_000],
   ['visibleLen/accents', () => lib.visibleLen(accentRow), once, 100_000],
+  // v1.14.1 — cutting a coloured line, a key in a long file, and a diff.
+  ['sliceAnsi/colored-line', () => lib.sliceAnsi(colouredLine, 20, 60).length, once, 50_000],
+  ['lexer/key-in-1k-lines', (n) => { typing.update(source.slice(0, 20_000) + n + source.slice(20_000)); return n; },
+    vary((i) => i), 500],
+  ['diffText/1k-lines', () => lib.diffText(source, edited).length, once, 40],
   // The frame those rows add up to.
   ['layoutTree/40-bordered-panels',
     () => lib.layoutTree(frameRoot, { width: 200, height: 40 }, null).nodes.length, once, 400],

@@ -2,11 +2,9 @@
 // every stream must still inflate — by our own inflate and by node:zlib.
 import { createRequire } from 'node:module';
 import { inflateSync, gunzipSync } from 'node:zlib';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
+import { fetchReference } from './reference.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,26 +15,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // comparison is reproducible on any machine; pass a version or an unpacked
 // package directory to override.
 const REF_VERSION = process.argv[2] ?? '1.10.4';
-const fetchReference = (version) => {
-  if (existsSync(version)) return resolve(version);
-  const work = mkdtempSync(join(tmpdir(), 'ansimax-ref-'));
-  // On Windows the launcher is `npm.cmd`, and `execFileSync` without a shell
-  // looks for an executable by exactly the name it is given.
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  try {
-    execFileSync(npm, ['pack', `ansimax@${version}`, '--pack-destination', work], { stdio: 'pipe' });
-    const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'));
-    execFileSync('tar', ['-xzf', join(work, tarball), '-C', work], { stdio: 'pipe' });
-  } catch (error) {
-    console.error(`could not fetch ansimax@${version} as the reference build.`);
-    console.error('needs network access, plus npm and tar on PATH (Windows 10 1803+ ships tar).');
-    console.error('pass an already-unpacked package directory instead:');
-    console.error('  node .verify/identical-to-published.mjs path/to/package');
-    console.error(`\n${error.message}`);
-    process.exit(1);
-  }
-  return join(work, 'package');
-};
 
 const NEW = require(join(ROOT, 'dist/index.js'));
 const REF = require(join(fetchReference(REF_VERSION), 'dist/index.js'));

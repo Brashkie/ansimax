@@ -11,6 +11,7 @@
  * @since 1.14.0
  */
 
+import { frameToSvg, type SvgOptions } from '../buffer/svg.js';
 import { codedError, stripAnsi } from '../utils/helpers.js';
 import { createApp, type App, type AppOptions } from './app.js';
 import type { Rect } from './component.js';
@@ -54,6 +55,8 @@ export interface Pilot<T = void> {
   text(): string;
   /** The screen as rows, colours included. */
   frame(): string[];
+  /** The screen as an SVG picture, for a README or to compare with the last one. @since 1.14.1 */
+  svg(options?: SvgOptions): string;
   /** Where a node is, or `null` when it is not in the tree. */
   rectOf(id: string): Rect | null;
   /** The bytes written since this was last called. */
@@ -229,6 +232,7 @@ export const createPilot = <T = void>(options: PilotOptions): Pilot<T> => {
     },
     text: () => app.frame().map((row) => stripAnsi(row).trimEnd()).join('\n').trimEnd(),
     frame: () => app.frame(),
+    svg: (svgOptions) => frameToSvg(app.frame(), svgOptions),
     rectOf: (id) => app.rectOf(id),
     written(): string {
       const out = written;

@@ -8,6 +8,58 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.14.1 — Todos los widgets, en color, e imágenes que lo prueban
+
+<img src="../media/tui-dashboard.gif" alt="Un panel en la terminal" width="720"/>
+
+Un tema es ahora una palabra, y llega a todos los widgets:
+
+```js
+import { createApp, createDirectoryTree } from 'ansimax';
+
+const files = createDirectoryTree({ path: '.' });
+await createApp({ styles: 'nord', root: files.spec }).done;
+```
+
+Un widget al que le dices algo se vuelve a dibujar, así que esto funciona sin
+ninguna tecla de por medio:
+
+```js
+import { createDigits, createPilot } from 'ansimax';
+
+const clock = createDigits({ value: '1' });
+const pilot = createPilot({ width: 10, height: 3, root: clock.spec });
+const before = pilot.text();
+clock.set('2');
+await pilot.settle();
+console.log(pilot.text() !== before);   // true
+pilot.stop();
+```
+
+**Si usas el TUI o los prompts, actualiza por los arreglos.** Esto estaba en 1.14.0:
+
+| en 1.14.0 | ahora |
+|---|---|
+| un widget cambiado desde un temporizador se veía en la siguiente tecla | se dibuja |
+| el proceso seguía vivo tras la aplicación o el último prompt | termina |
+| tablas, árboles y el editor no mostraban cursor | lo muestran |
+| medían diez filas, fuera cual fuera su caja | la llenan |
+| `onMount` corría solo para lo que estaba al inicio | corre cuando un nodo entra y sale |
+| un toast se quedaba hasta que algo redibujara | se va cuando se cumple su tiempo |
+| `npm run verify` fallaba en Windows | corre |
+
+Nuevo: carpetas, JSON, bytes, diferencias, un calendario, listas de cualquier nodo,
+un spinner, una barra de título y un placeholder; un editor que resalta 14
+lenguajes; campos que sugieren y validan; tooltips; y `frameToSvg`, que convierte un
+cuadro en imagen. Cada uno con su imagen y su código en
+**[la guía de widgets](widgets.es.md)**.
+
+Medido contra 1.14.0: `sliceAnsi` sobre una línea con color 119 → 3,3 µs, y el ancho
+de texto CJK 25,6 → 0,4 µs. Una tecla en un archivo resaltado de 1.056 líneas cuesta
+32 µs; releer el archivo costaría 2.237.
+
+---
+
 ### v1.14.0 — Celdas, grids, y widgets que funcionan donde los pones
 
 La base del renderer es nueva. Un cuadro eran strings, y un string con color no
@@ -2411,7 +2463,7 @@ import { highlightCode, tokenizeCode, isHighlightSupported } from 'ansimax';
 
 highlightCode('const x = 42;', 'js');    // String con ANSI codes
 tokenizeCode('const x = 42;', 'js');     // [{ kind, text }, ...]
-isHighlightSupported('rust');            // false
+isHighlightSupported('cobol');            // false
 ```
 
 Drop-in replacement para `1.4.4`.

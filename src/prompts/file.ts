@@ -13,23 +13,13 @@
  * @since 1.10.0
  */
 
+import { joinPath, nodeReadDir, platformSeparator, type FileEntry, type ReadDir } from '../utils/files.js';
 import { sgr, FG, STYLE, reset } from '../utils/ansi.js';
 import { fuzzySearch } from '../fuzzy/index.js';
 import { runSession } from './session.js';
 import type { PROMPT_CANCELLED, PROMPT_BACK, PromptBaseOptions } from './session.js';
 
-/** One entry in a directory listing. */
-export interface FileEntry {
-  /** The entry's own name, with no path. */
-  name: string;
-  /** Whether it can be descended into. */
-  directory: boolean;
-  /** Size in bytes, if known. Shown beside the name. */
-  size?: number;
-}
-
-/** Reads one directory. May throw; the prompt shows the message. */
-export type ReadDir = (path: string) => readonly FileEntry[];
+export type { FileEntry, ReadDir } from '../utils/files.js';
 
 /** Options for {@link filePrompt}. */
 export interface FilePromptOptions extends PromptBaseOptions {
@@ -63,63 +53,6 @@ export interface FilePromptOptions extends PromptBaseOptions {
 const GREY = 90;
 const PARENT = '..';
 
-/**
- * The default lister, over `node:fs`.
- *
- * Loaded lazily and inside a try/catch, so importing this module never
- * requires a filesystem to exist. A browser bundle that never calls
- * {@link filePrompt} without its own `readDir` pays nothing for this.
- */
-const nodeReadDir = (path: string): readonly FileEntry[] => {
-  // `require` is declared in src/node-globals.d.ts; the guard is for the ESM
-  // build, where it does not exist at runtime.
-  const req = typeof require === 'function' ? require : null;
-  /* istanbul ignore next — only fires in a pure-ESM runtime, which the CJS
-     test build is not. */
-  if (!req) {
-    throw new Error('ANSIMAX_FILE_NO_FS: pass readDir — node:fs is not reachable here');
-  }
-  const fs = req('node:fs') as {
-    readdirSync: (p: string, o: { withFileTypes: true }) => Array<{
-      name: string;
-      isDirectory: () => boolean;
-    }>;
-    statSync: (p: string) => { size: number };
-  };
-  return fs.readdirSync(path, { withFileTypes: true }).map((entry) => {
-    const directory = entry.isDirectory();
-    let size: number | undefined;
-    if (!directory) {
-      try {
-        size = fs.statSync(`${path}${platformSeparator()}${entry.name}`).size;
-      } catch {
-        // A broken symlink or a file that vanished between listing and
-        // stat-ing: the entry is still worth showing, just without a size.
-      }
-    }
-    return size === undefined ? { name: entry.name, directory } : { name: entry.name, directory, size };
-  });
-};
-
-/**
- * `'\\'` on Windows, `'/'` everywhere else — read from `node:path`, which is
- * the only authority on it, and cached because it cannot change at runtime.
- */
-let PLATFORM_SEP: string | null = null;
-const platformSeparator = (): string => {
-  if (PLATFORM_SEP !== null) return PLATFORM_SEP;
-  const req = typeof require === 'function' ? require : null;
-  /* istanbul ignore next — the `!req` arm only fires in a pure-ESM runtime,
-     and the catch needs node:path itself to be missing. */
-  try {
-    const sep = req ? (req('node:path') as { sep?: unknown }).sep : '/';
-    PLATFORM_SEP = typeof sep === 'string' && sep.length > 0 ? sep : '/';
-  } catch {
-    PLATFORM_SEP = '/';
-  }
-  return PLATFORM_SEP;
-};
-
 /** `1.2 MB`, in the units a person reads. */
 const humanSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
@@ -133,11 +66,6 @@ const humanSize = (bytes: number): string => {
   return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
 };
 
-/** Join without doubling or dropping the separator. */
-const joinPath = (base: string, name: string, sep: string): string => {
-  if (base.length === 0 || base === '.') return name;
-  return base.endsWith(sep) ? `${base}${name}` : `${base}${sep}${name}`;
-};
 
 /** One level up, or `null` at the top. */
 const parentPath = (path: string, sep: string): string | null => {

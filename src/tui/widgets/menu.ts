@@ -16,7 +16,8 @@
 
 import type { KeyEvent } from '../../input/index.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
-import type { NodeGestureEvent, NodeSpec } from '../component.js';
+import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
+import { part } from './shared.js';
 import { wired } from '../widget.js';
 
 const whole = (value: unknown, fallback: number): number => (
@@ -39,6 +40,8 @@ export interface MenuEntry {
 
 /** @since 1.13.0 */
 export interface MenuSpec {
+  /** Extra classes for the stylesheet. @since 1.14.1 */
+  classes?: readonly string[];
   items: readonly MenuEntry[];
   /** Called with the chosen item's id. */
   onSelect?: (id: string, item: MenuEntry) => void;
@@ -88,8 +91,10 @@ const drawItems = (
   width: number,
   cursor: number,
   rule: string,
+  mark: (row: string) => string = (row) => `\x1b[7m${row}\x1b[27m`,
+  dim: (row: string) => string = (row) => row,
 ): string[] => items.map((item, i) => {
-  if (item.separator === true) return rule.repeat(Math.max(0, width));
+  if (item.separator === true) return dim(rule.repeat(Math.max(0, width)));
   const label = item.label ?? item.id ?? '';
   const hint = item.hint ?? '';
   const room = Math.max(0, width - 2 - (hint === '' ? 0 : visibleLen(hint) + 1));
@@ -98,9 +103,16 @@ const drawItems = (
     ? ` ${padEnd(shown, width - 2)} `
     : ` ${padEnd(shown, room)} ${hint} `;
   const row = padEnd(body, width);
-  if (i !== cursor || item.disabled === true) return row;
-  return `\x1b[7m${row}\x1b[27m`;
+  if (item.disabled === true) return dim(row);
+  return i === cursor ? mark(row) : row;
 });
+
+/** How a menu draws its cursor and what cannot be chosen: always as live. */
+const marksOf = (ctx: ViewContext | undefined): [
+  ((row: string) => string)?, ((row: string) => string)?,
+] => (ctx?.styled === true
+  ? [(row) => part(ctx, 'cursor', row, undefined, ['focus']), (row) => part(ctx, 'disabled-row', row)]
+  : []);
 
 /**
  * A single menu, opened at a point.
@@ -158,8 +170,8 @@ export const createMenu = (options: MenuSpec): Menu => {
     return true;
   };
 
-  const render = (w = width): string[] =>
-    (open ? drawItems(items, Math.max(0, whole(w, width)), cursor, '─') : []);
+  const render = (w = width, ctx?: ViewContext): string[] =>
+    (open ? drawItems(items, Math.max(0, whole(w, width)), cursor, '─', ...marksOf(ctx)) : []);
 
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
@@ -172,7 +184,7 @@ export const createMenu = (options: MenuSpec): Menu => {
     get width() {
       return width;
     },
-    view: (ctx) => render(ctx.width).join('\n'),
+    view: (ctx) => render(ctx.width, ctx).join('\n'),
     onClick: (event: NodeGestureEvent) => {
       if (!open) return false;
       const item = items[event.localY];
@@ -240,13 +252,15 @@ export const createMenu = (options: MenuSpec): Menu => {
           return true;
       }
     },
-  });
+  }, 'menu', options);
 };
 
 // ── menu bar ─────────────────────────────────────────────────────────────
 
 /** @since 1.13.0 */
 export interface MenuBarSpec {
+  /** Extra classes for the stylesheet. @since 1.14.1 */
+  classes?: readonly string[];
   /** Top-level entries, each with its own `items`. */
   menus: readonly MenuEntry[];
   onSelect?: (id: string, item: MenuEntry) => void;
@@ -267,7 +281,7 @@ export interface MenuBar {
   /** The bar row at a width. */
   render(width: number): string;
   /** The open dropdown's rows. */
-  renderDropdown(): string[];
+  renderDropdown(ctx?: ViewContext): string[];
   /** Where the open dropdown starts, in cells from the left. */
   readonly dropdownX: number;
   handleKey(event: KeyEvent): boolean;
@@ -337,28 +351,32 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
     return true;
   };
 
-  const render = (width: number): string => {
+  const render = (width: number, ctx?: ViewContext): string => {
     const w = Math.max(0, whole(width, 0));
+    // With the bar focused and nothing open, the first title is where Down goes.
+    const at = openIndex < 0 && ctx?.focused === true ? 0 : openIndex;
+    const [mark = (t: string) => `\x1b[7m${t}\x1b[27m`] = marksOf(ctx);
     let row = '';
     for (let i = 0; i < menus.length; i++) {
       const title = ` ${titleOf(menus[i] as MenuEntry)} `;
-      row += i === openIndex ? `\x1b[7m${title}\x1b[27m` : title;
+      row += i === at ? mark(title) : title;
     }
     const bare = visibleLen(row);
     return bare >= w ? truncateAnsi(row, w) : padEnd(row, w);
   };
 
-  const renderDropdown = (): string[] => {
+  const renderDropdown = (ctx?: ViewContext): string[] => {
     if (openIndex < 0) return [];
     const items = itemsOf(openIndex);
-    return drawItems(items, naturalWidth(items), cursor, '─');
+    return drawItems(items, naturalWidth(items), cursor, '─', ...marksOf(ctx));
   };
 
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
     height: 1,
-    view: (ctx) => render(ctx.width),
+    view: (ctx) => render(ctx.width, ctx),
+    onBlur: () => close(),
     onClick: (event: NodeGestureEvent) => {
       const starts = offsets();
       for (let i = menus.length - 1; i >= 0; i--) {
@@ -373,7 +391,8 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
   };
 
   const dropdown: NodeSpec = {
-    view: () => renderDropdown().join('\n'),
+    type: 'menu',
+    view: (ctx) => renderDropdown(ctx).join('\n'),
     onClick: (event: NodeGestureEvent) => {
       const item = itemsOf(openIndex)[event.localY];
       if (!selectable(item)) return false;
@@ -446,5 +465,5 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
           return true;
       }
     },
-  });
+  }, 'menu-bar', options);
 };

@@ -599,6 +599,8 @@ export interface MenuInput {
   isTTY?: boolean;
   setRawMode?: (mode: boolean) => unknown;
   resume: () => unknown;
+  pause?(): unknown;
+  readonly readableFlowing?: boolean | null;
   on: (event: string, listener: (...args: unknown[]) => void) => unknown;
   removeListener: (event: string, listener: (...args: unknown[]) => void) => unknown;
 }
@@ -695,11 +697,14 @@ export const menu = (items: string[], opts: MenuOptions = {}): Promise<MenuResul
   };
 
   /** Full teardown — input listener, raw mode, cursor. Safe to call multiple times. */
+  let woken = false;
   const cleanup = (onKey: ((...args: unknown[]) => void) | null): void => {
     if (onKey) {
       try { inp.removeListener('data', onKey); } catch { /* ignore */ }
     }
     try { if (inp.setRawMode) inp.setRawMode(false); } catch { /* ignore */ }
+    // Left flowing, it would keep the process alive after the answer.
+    try { if (woken) inp.pause?.(); } catch { /* ignore */ }
     if (cursorHidden) {
       try { emit(cursor.show()); } catch { /* ignore */ }
       cursorHidden = false;
@@ -800,6 +805,7 @@ export const menu = (items: string[], opts: MenuOptions = {}): Promise<MenuResul
     /* istanbul ignore next — defensive: stdin setup rarely fails in real terminals */
     try {
       if (inp.setRawMode) inp.setRawMode(true);
+      woken = inp.readableFlowing !== true;
       inp.resume();
       inp.on('data', onKey);
     } catch {

@@ -10,10 +10,10 @@
  */
 
 import type { KeyEvent } from '../../input/index.js';
-import type { NodeGestureEvent, NodeSpec } from '../component.js';
+import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
 import { reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { exactly, highlight, whole } from './shared.js';
+import { announce, cursorPart, exactly, highlight, part, ticked, whole } from './shared.js';
 
 /** One row of a list. @since 1.14.0 */
 export interface ListOption {
@@ -35,8 +35,9 @@ const optionsOf = (entries: readonly ListEntry[] | undefined): ListOption[] => (
 
 const labelOf = (option: ListOption): string => option.label ?? option.value;
 
-const DIM_ON = '\x1b[2m';
-const DIM_OFF = '\x1b[22m';
+const dimmed = (ctx: ViewContext, row: string): string => (
+  part(ctx, 'disabled-row', row, (t) => `\x1b[2m${t}\x1b[22m`)
+);
 
 /** The cursor all three share: a scroll position that steps over disabled rows. */
 const createCursor = (list: () => readonly ListOption[], height: number, start: number): {
@@ -137,25 +138,22 @@ export const createOptionList = (options: OptionListOptions): OptionList => {
     reportChange(was, value(), options?.onChange);
     return moved;
   };
-  const select = (): boolean => {
-    const chosen = value();
-    if (chosen === null || typeof options?.onSelect !== 'function') return false;
-    options.onSelect(chosen);
-    return true;
-  };
+  const select = (): boolean => announce(value(), options?.onSelect);
 
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
     height,
+    onMouse: (event) => event.wheel !== null && cursor.scroll.scrollRows(event.wheel === 'up' ? -3 : 3),
     view: (ctx) => {
       const { start: from, end } = cursor.scroll.viewport;
       return list.slice(from, end).map((option, i) => {
         const row = exactly(` ${labelOf(option)}`, ctx.width);
-        if (option.disabled === true) return `${DIM_ON}${row}${DIM_OFF}`;
+        if (option.disabled === true) return dimmed(ctx, row);
         // Unfocused, the cursor still says what is chosen, without looking live.
-        const here = from + i === cursor.at;
-        return here && !ctx.focused ? exactly(`›${labelOf(option)}`, ctx.width) : highlight(row, here);
+        if (from + i !== cursor.at) return row;
+        return ctx.focused || ctx.styled === true
+          ? cursorPart(ctx, row) : exactly(`›${labelOf(option)}`, ctx.width);
       });
     },
     onClick: (event: NodeGestureEvent) => {
@@ -192,7 +190,7 @@ export const createOptionList = (options: OptionListOptions): OptionList => {
     reset(): void {
       moving(() => cursor.to(start));
     },
-  });
+  }, 'option-list', options);
 };
 
 // ── selection list ───────────────────────────────────────────────────────
@@ -273,14 +271,15 @@ export const createSelectionList = (options: SelectionListOptions): SelectionLis
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
     height,
+    onMouse: (event) => event.wheel !== null && cursor.scroll.scrollRows(event.wheel === 'up' ? -3 : 3),
     view: (ctx) => {
       const { start, end } = cursor.scroll.viewport;
       return list.slice(start, end).map((option, i) => {
-        const box = value.includes(option.value) ? '[x]' : '[ ]';
+        const on = value.includes(option.value);
+        const box = on ? '[x]' : '[ ]';
         const row = exactly(`${box} ${labelOf(option)}`, ctx.width);
-        return option.disabled === true
-          ? `${DIM_ON}${row}${DIM_OFF}`
-          : highlight(row, ctx.focused && start + i === cursor.at);
+        if (option.disabled === true) return dimmed(ctx, row);
+        return ctx.focused && start + i === cursor.at ? cursorPart(ctx, row) : ticked(ctx, row, box, on);
       });
     },
     onClick: (event: NodeGestureEvent) => {
@@ -320,7 +319,7 @@ export const createSelectionList = (options: SelectionListOptions): SelectionLis
       cursor.to(0);
       set(new Set(initial));
     },
-  });
+  }, 'selection-list', options);
 };
 
 // ── select ───────────────────────────────────────────────────────────────
@@ -399,6 +398,7 @@ export const createSelect = (options: SelectOptions): Select => {
   };
 
   const dropdown: NodeSpec = {
+    type: 'menu',
     float: { x: 0, y: 1 },
     border: 'single',
     width: '1fr',
@@ -406,8 +406,8 @@ export const createSelect = (options: SelectOptions): Select => {
       const { start, end } = cursor.scroll.viewport;
       return list.slice(start, end).map((option, i) => {
         const row = exactly(` ${labelOf(option)}`, ctx.width);
-        return option.disabled === true
-          ? `${DIM_ON}${row}${DIM_OFF}` : highlight(row, start + i === cursor.at);
+        if (option.disabled === true) return dimmed(ctx, row);
+        return start + i === cursor.at ? part(ctx, 'cursor', row, (t) => highlight(t, true), ['focus']) : row;
       });
     },
     onClick: (event: NodeGestureEvent) => {
@@ -435,9 +435,9 @@ export const createSelect = (options: SelectOptions): Select => {
     },
     view: (ctx) => {
       const at = indexOf(value);
-      const shown = at < 0 ? placeholder : labelOf(list[at] as ListOption);
-      const row = `${exactly(` ${shown}`, ctx.width - 2)}${isOpen ? '▴' : '▾'} `;
-      return highlight(exactly(row, ctx.width), ctx.focused);
+      const text = exactly(` ${at < 0 ? placeholder : labelOf(list[at] as ListOption)}`, ctx.width - 2);
+      const row = `${at < 0 ? part(ctx, 'placeholder', text) : text}${isOpen ? '▴' : '▾'} `;
+      return ctx.focused ? cursorPart(ctx, exactly(row, ctx.width)) : exactly(row, ctx.width);
     },
     onClick: () => {
       if (isOpen) isOpen = false;
@@ -496,5 +496,5 @@ export const createSelect = (options: SelectOptions): Select => {
       isOpen = false;
       set(initial);
     },
-  });
+  }, 'select', options);
 };

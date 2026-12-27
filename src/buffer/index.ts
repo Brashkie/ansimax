@@ -23,6 +23,10 @@ import { emitGrid } from './renderer.js';
 import { applyScroll, scrollEscape, scrollPlan } from './scroll.js';
 import type { ScrollPlanOptions } from './scroll.js';
 
+// v1.14.1 — a frame as a picture
+export { frameToSvg } from './svg.js';
+export type { SvgOptions } from './svg.js';
+
 // v1.14.0 — a renderer that holds the frame it last drew, as cells
 export { createFrameRenderer } from './renderer.js';
 export type { FrameRenderer, FrameRendererOptions } from './renderer.js';

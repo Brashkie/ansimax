@@ -6,12 +6,9 @@ Every phase, item by item, with the version each one shipped in.
 
 ---
 
-
 Ansimax is being built toward a **full terminal rendering platform** — a Node-native answer to what Python developers get from `rich` + `textual` combined, with Node-specific improvements where it matters.
 
 The roadmap intentionally targets — and aims to surpass — gaps that even mature Python TUI libraries haven't fully solved: live-diff renderers, animated gradients, terminal image protocols, and a true reactive layer.
-
-It is worth naming where the comparison cuts the other way. Phase 15 closed in v1.12.0 — full mouse reporting, gestures, a selection model, and a data table, text area, tabs, modal and command palette — so the gap is no longer that the furniture does not exist. It is that **Textual's gallery is still far broader**, and that Textual can serve the same application to a browser, which ansimax cannot do at all. v1.12.1 added a tree view, which was the most conspicuous omission, and brought the input layer up to the kitty keyboard protocol and bracketed paste — but a tree is one widget, not a gallery. The second of those is an ecosystem package rather than a phase, for the reason given under Phase 15.
 
 ### ✅ Phase 1 — Core foundation
 - [x] Styling engine — ANSI 16 / 256 / truecolor with adaptive fallback
@@ -271,14 +268,6 @@ different key names and disagreed on which styles exist. And
 `createCommandPalette` and `createTextArea` now call the `reportChange` this
 phase's own widget contract exports, instead of each writing it out.
 
-> **On the web target.** `textual serve` runs the same app in a browser, and
-> ansimax can get there: an app is already a pure function from state to
-> frame, and `renderFrame` emits ANSI with damage tracking, which is exactly
-> what a browser-side emulator consumes. The obstacle is not architectural,
-> it is the zero-dependency rule — the obvious route is xterm.js. So this
-> belongs in an ecosystem package (`ansimax-web`) that may either take that
-> dependency or render to canvas directly, and not in the core.
-
 ---
 
 ### ✅ Phase 17 — Layout engine, forms, and the rest of the gallery
@@ -316,17 +305,11 @@ its box.
       a box size rather than pixels
 - [x] **`createStatusBar`, `createToasts`, `createMenu`, `createMenuBar`**
 
-> **What is still Textual's.** A gallery is more than a dozen widgets, and
-> `textual serve` has no answer here yet. What this phase changes is that the
-> next widget is an afternoon rather than an argument about who decides its
-> width.
-
 ---
 
 ### ✅ Phase 18 — Cell renderer, grids, and a test driver
 
-Shipped in **v1.14.0**. Started as "finish what is missing" and turned into the
-floor under it: checking the renderer against a real terminal showed it was
+Shipped in **v1.14.0**. The floor under everything else: checking the renderer against a real terminal showed it was
 wrong on almost any coloured frame.
 
 - [x] **A frame is cells** — one glyph and one interned style each, in typed
@@ -340,8 +323,15 @@ wrong on almost any coloured frame.
 - [x] **Sixteen more widgets**, from `createSelect` to `createMarkdownView`
 - [x] **`createPilot`** — an application driven from a test, end to end
 
-> **What is still Textual's:** a directory tree, highlighting inside an editor,
-> and `textual serve`.
+Completed in **v1.14.1**:
+
+- [x] **Themes for whole applications** — `styles: 'dracula'`, with types, classes and
+      states on every widget
+- [x] **The gallery complete: 41 widgets** — folders, JSON, bytes, differences, a
+      calendar, lists of any node; an editor that highlights 14 languages with a
+      lexer that follows each edit
+- [x] **A frame as a picture** — `frameToSvg`, `pilot.svg()`, and the documentation's
+      captures taken with them
 
 ---
 

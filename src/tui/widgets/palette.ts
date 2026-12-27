@@ -21,8 +21,9 @@
 import type { KeyEvent } from '../../input/index.js';
 import { ALIGN_DEFAULTS, alignScore } from '../../fuzzy/index.js';
 import type { AlignWeights } from '../../fuzzy/index.js';
-import type { NodeSpec } from '../component.js';
+import type { NodeSpec, ViewContext } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
+import { cursorPart, exactly, part } from './shared.js';
 
 /** Something the palette can run. @since 1.12.0 */
 export interface Command {
@@ -167,15 +168,27 @@ export const createCommandPalette = (options: CommandPaletteOptions): CommandPal
     if (reportChange(lastReported, next, options.onChange)) lastReported = next;
   };
 
-  const render = (): string[] => {
-    const out = [`> ${query}`];
+  const render = (ctx?: ViewContext): string[] => {
+    const caret = ctx?.focused === true ? '\x1b[7m \x1b[27m' : '';
+    const out = [`> ${query}${caret}`];
     for (let i = 0; i < matches.length; i++) {
       const entry = matches[i] as PaletteMatch;
       const mark = i === cursor ? '▸ ' : '  ';
       const hint = typeof entry.command.hint === 'string' && entry.command.hint !== ''
         ? `  ${entry.command.hint}`
         : '';
-      out.push(`${mark}${entry.command.title}${hint}`);
+      if (ctx === undefined) {
+        out.push(`${mark}${entry.command.title}${hint}`);
+        continue;
+      }
+      // The letters that matched, so it is plain why a command is in the list.
+      const lit = new Set(entry.positions);
+      const title = [...entry.command.title].reduce(({ text, at }, char) => ({
+        text: text + (lit.has(at) ? part(ctx, 'match', char, (t) => `\x1b[1m${t}\x1b[22m`) : char),
+        at: at + char.length,
+      }), { text: '', at: 0 }).text;
+      const row = exactly(`${mark}${title}${hint}`, ctx.width);
+      out.push(i === cursor ? cursorPart(ctx, row) : row);
     }
     return out;
   };
@@ -184,7 +197,13 @@ export const createCommandPalette = (options: CommandPaletteOptions): CommandPal
     spec: {
       ...(typeof options.id === 'string' ? { id: options.id } : {}),
       focusable: true,
-      view: () => render().join('\n'),
+      view: (ctx) => render(ctx).join('\n'),
+      onClick: (event) => {
+        if (event.localY < 1 || event.localY > matches.length) return false;
+        cursor = event.localY - 1;
+        announce();
+        return api.run();
+      },
     } satisfies NodeSpec,
 
     get value() { return selected(); },
@@ -260,7 +279,7 @@ export const createCommandPalette = (options: CommandPaletteOptions): CommandPal
 
   rerank();
   lastReported = selected();
-  return wired(api);
+  return wired(api, 'palette', options);
 };
 
 /**

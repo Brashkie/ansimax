@@ -22,7 +22,7 @@ import type { KeyEvent } from '../../input/index.js';
 import { padEnd, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
-import { exactly, fitLabel, highlight } from './shared.js';
+import { cursorPart, exactly, fitLabel, highlight, part, ticked } from './shared.js';
 
 const real = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -85,13 +85,14 @@ export const createCheckbox = (options: CheckboxOptions): Checkbox => {
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: !disabled,
+    ...(disabled ? { state: ['disabled'] } : {}),
     height: 1,
     view: (ctx) => {
       const box = `[${checked ? on : off}]`;
       const room = Math.max(0, ctx.width - visibleLen(box) - 1);
       const text = fitLabel(label, room);
       const body = exactly(text === '' ? box : `${box} ${text}`, ctx.width);
-      return highlight(body, ctx.focused && !disabled);
+      return ctx.focused && !disabled ? cursorPart(ctx, body) : ticked(ctx, body, box, checked);
     },
     onClick: () => {
       if (disabled) return false;
@@ -126,7 +127,7 @@ export const createCheckbox = (options: CheckboxOptions): Checkbox => {
       checked = options?.checked === true;
       reportChange(was, checked, options?.onChange);
     },
-  });
+  }, 'checkbox', options);
 };
 
 // ── switch ───────────────────────────────────────────────────────────────
@@ -180,6 +181,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: !disabled,
+    ...(disabled ? { state: ['disabled'] } : {}),
     height: 1,
     view: (ctx) => {
       const state = `[${padEnd(on ? onText : offText, span)}]`;
@@ -189,7 +191,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
       if (visibleLen(`${text} ${state}`) > ctx.width) {
         return exactly(`${text} ${state}`, ctx.width);
       }
-      return `${text} ${highlight(state, ctx.focused && !disabled)}`;
+      return `${text} ${ctx.focused && !disabled ? cursorPart(ctx, state) : ticked(ctx, state, state, on)}`;
     },
     onClick: () => {
       if (disabled) return false;
@@ -236,7 +238,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
       on = options?.on === true;
       reportChange(was, on, options?.onChange);
     },
-  });
+  }, 'switch', options);
 };
 
 // ── radio group ──────────────────────────────────────────────────────────
@@ -329,20 +331,25 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
     return -1;
   };
 
-  const render = (width: number, focused = false): string[] =>
+  const render = (
+    width: number, focused = false, mark: (row: string) => string = (row) => highlight(row, true),
+    tint: (row: string, dot: string, chosen: boolean) => string = (row) => row,
+  ): string[] =>
     list.map((option, i) => {
       const dot = `(${option.value === selected ? on : off})`;
       const room = Math.max(0, width - visibleLen(dot) - 1);
       const text = fitLabel(option.label ?? option.value, room);
       const body = exactly(`${dot} ${text}`, width);
-      return highlight(body, focused && i === cursor && !disabled);
+      return focused && i === cursor && !disabled ? mark(body) : tint(body, dot, option.value === selected);
     });
 
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: !disabled,
+    ...(disabled ? { state: ['disabled'] } : {}),
     height: Math.max(1, list.length),
-    view: (ctx) => render(ctx.width, ctx.focused).join('\n'),
+    view: (ctx) => render(ctx.width, ctx.focused, (row) => cursorPart(ctx, row),
+      (row, dot, chosen) => ticked(ctx, row, dot, chosen)).join('\n'),
     onClick: (event: NodeGestureEvent) => {
       if (disabled) return false;
       return moveTo(event.localY);
@@ -381,7 +388,7 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
       selected = start >= 0 ? (list[start] as RadioOption).value : null;
       reportChange(was, selected, options?.onChange);
     },
-  });
+  }, 'radio-group', options);
 };
 
 // ── slider ───────────────────────────────────────────────────────────────
@@ -484,6 +491,7 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: !disabled,
+    ...(disabled ? { state: ['disabled'] } : {}),
     height: 1,
     view: (ctx) => {
       const shown = showValue ? format(current) : '';
@@ -497,21 +505,28 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
       // With no range at all there is one position, and it is the end.
       const ratio = span === 0 ? 1 : (current - min) / span;
       const at = Math.round(ratio * Math.max(0, room - 1));
-      const bar = `${fill.repeat(at)}${thumb}${track.repeat(Math.max(0, room - at - 1))}`;
-      return `${prefix}${highlight(bar, ctx.focused && !disabled)}${suffix}`;
+      const rest = track.repeat(Math.max(0, room - at - 1));
+      const bar = ctx.styled === true
+        ? `${part(ctx, 'fill', fill.repeat(at) + thumb)}${part(ctx, 'track', rest)}`
+        : highlight(`${fill.repeat(at)}${thumb}${rest}`, ctx.focused && !disabled);
+      return `${prefix}${bar}${suffix}`;
     },
-    onClick: (event: NodeGestureEvent) => {
+    onDrag: (event: NodeGestureEvent) => pointAt(event.localX, true),
+    onClick: (event: NodeGestureEvent) => pointAt(event.localX, false),
+  };
+
+  /** Put the thumb where the pointer is. A drag may run past either end. */
+  function pointAt(x: number, drag: boolean): boolean {
       if (disabled) return false;
       const prefix = label === '' ? 0 : visibleLen(label) + 1;
-      const at = event.localX - prefix;
+      const at = drag ? Math.max(0, x - prefix) : x - prefix;
       if (at < 0 || trackRoom <= 0) return false;
       // The clicked cell's position in the range, with the last cell meaning
       // the maximum — so a click on the right end reaches it exactly.
       const furthest = Math.max(1, trackRoom - 1);
       set(min + ((max - min) * Math.min(at, furthest)) / furthest);
       return true;
-    },
-  };
+  }
 
   return wired({
     get spec(): NodeSpec {
@@ -566,5 +581,5 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
       current = quantize(real(options?.value, min));
       reportChange(was, current, options?.onChange);
     },
-  });
+  }, 'slider', options);
 };

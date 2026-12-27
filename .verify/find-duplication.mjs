@@ -42,6 +42,10 @@ const walk = (dir) => {
 
 const files = walk(SRC);
 
+// As the triage below writes them: on Windows `relative` answers `src\\ascii`,
+// which matched none of it and reported every accepted repeat as new.
+const nameOf = (file) => relative(ROOT, file).replaceAll('\\', '/');
+
 // Strip comments so a shared explanation does not read as shared code, and so
 // two copies that drifted only in their comments still match.
 const stripComments = (text) => text
@@ -67,7 +71,7 @@ const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12
 const bodies = new Map();
 
 for (const file of files) {
-  const rel = relative(ROOT, file);
+  const rel = nameOf(file);
   const raw = readFileSync(file, 'utf8');
   const text = stripComments(raw);
 
@@ -112,7 +116,7 @@ const repeatedBodies = [...bodies.values()]
 const tables = new Map();
 
 for (const file of files) {
-  const rel = relative(ROOT, file);
+  const rel = nameOf(file);
   const text = stripComments(readFileSync(file, 'utf8'));
   const DECL = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)[^=\n]*=\s*([{[])/g;
   let m;
@@ -151,7 +155,7 @@ const repeatedTables = [...tables.values()]
 const valueSets = new Map();
 
 for (const file of files) {
-  const rel = relative(ROOT, file);
+  const rel = nameOf(file);
   const text = stripComments(readFileSync(file, 'utf8'));
   const DECL = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)[^=\n]*=\s*\{/g;
   let m;
@@ -225,7 +229,7 @@ for (let i = 0; i < entries.length; i++) {
 const BOX = /[\u2500-\u257f\u2580-\u259f]/;
 const glyphOwners = new Map();
 for (const file of files) {
-  const rel = relative(ROOT, file);
+  const rel = nameOf(file);
   const text = stripComments(readFileSync(file, 'utf8'));
   const LITERAL = /(['"])((?:\\.|(?!\1)[^\\])*)\1/g;
   let m;

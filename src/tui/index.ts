@@ -219,6 +219,33 @@ import {
   solveLayout as _solveLayout, usesSizing as _usesSizing,
 } from './layout.js';
 
+// ── v1.14.1 — styles wired in, and the last of the gallery ─────────────
+export { themeRules, themeStyles } from './theme-styles.js';
+export type { LayoutExtras } from './component.js';
+export {
+  createDiffView, createDirectoryTree, createHexView, createJsonView,
+} from './widgets/explore.js';
+export type {
+  DiffView, DiffViewOptions, DirectoryTree, DirectoryTreeOptions,
+  HexView, HexViewOptions, JsonView, JsonViewOptions,
+} from './widgets/explore.js';
+export {
+  createCalendar, createListView, createPlaceholder, createSpinner, createTitleBar,
+} from './widgets/extras.js';
+export type {
+  Calendar, CalendarOptions, ListViewItem, ListView, ListViewOptions, SpinnerOptions,
+} from './widgets/extras.js';
+
+import { themeRules as _themeRules, themeStyles as _themeStyles } from './theme-styles.js';
+import {
+  createDiffView as _diffView, createDirectoryTree as _directoryTree,
+  createHexView as _hexView, createJsonView as _jsonView,
+} from './widgets/explore.js';
+import {
+  createCalendar as _calendar, createListView as _listView, createPlaceholder as _placeholder,
+  createSpinner as _spinner, createTitleBar as _titleBar,
+} from './widgets/extras.js';
+
 /** Namespace form, for the default export. */
 export const tui = {
   app: _createApp,
@@ -290,4 +317,16 @@ export const tui = {
   scrollView: _createScrollView,
   switcher: _createSwitcher,
   pilot: _createPilot,
+  // v1.14.1
+  themeRules: _themeRules,
+  themeStyles: _themeStyles,
+  diffView: _diffView,
+  directoryTree: _directoryTree,
+  hexView: _hexView,
+  jsonView: _jsonView,
+  calendar: _calendar,
+  listView: _listView,
+  placeholder: _placeholder,
+  spinner: _spinner,
+  titleBar: _titleBar,
 };

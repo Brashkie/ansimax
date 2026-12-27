@@ -1144,6 +1144,7 @@ const SIMPLE_RANGES: readonly (readonly [number, number])[] = [
   [0x2b1d, 0x2b4f],
   [0x2b51, 0x2b54],
   [0x2b56, 0x2bff],
+  [0xe000, 0xf8ff],   // private use: Powerline and icon fonts
 ];
 
 // NOT claimed, on purpose: U+E000–U+F8FF, the private use area. Every code
@@ -1152,15 +1153,81 @@ const SIMPLE_RANGES: readonly (readonly [number, number])[] = [
 // two columns wide, and no property of the code point says so. Trusting the
 // checker here would measure right in Node and wrong on screen.
 
+/**
+ * The same promise at two columns: one unit, one grapheme, width two, joining
+ * nothing. A line of Japanese or Chinese is made of these and cost 25 µs to
+ * measure while they went through the segmenter (v1.14.1).
+ *
+ * Hangul syllables qualify because what could extend one, a trailing jamo, is
+ * itself in no range here and sends the string down the exact path.
+ */
+const WIDE_RANGES: readonly (readonly [number, number])[] = [
+  [0x3001, 0x3029],   // CJK punctuation and brackets
+  [0x3041, 0x3096],   // hiragana, up to its combining voice marks
+  [0x309b, 0x30ff],   // the rest of hiragana, katakana
+  [0x3105, 0x312f],   // bopomofo
+  [0x3400, 0x9fff],   // ideographs
+  [0xac00, 0xd7a3],   // Hangul syllables
+  [0xff01, 0xff60],   // fullwidth forms
+];
+
 /** Lazily built on first use, because filling it costs 64 KB of writes. */
 let SIMPLE_TABLE: Uint8Array | null = null;
 
-const simpleTable = (): Uint8Array => {
+/**
+ * Where the next plain ASCII character or escape after `from` is.
+ *
+ * Either always starts a new glyph, so what comes before can be segmented by
+ * itself instead of along with the rest of the text.
+ */
+export const plainAfter = (text: string, from: number): number => {
+  let at = from + 1;
+  while (at < text.length) {
+    const c = text.charCodeAt(at);
+    if (c === 0x1b || (c >= 0x20 && c < 0x7f)) break;
+    at++;
+  }
+  return at;
+};
+
+/** Per code unit: 1 or 2 columns when it always stands alone, else 0. */
+export const simpleTable = (): Uint8Array => {
   if (SIMPLE_TABLE !== null) return SIMPLE_TABLE;
   const table = new Uint8Array(0x10000);
   for (const [lo, hi] of SIMPLE_RANGES) table.fill(1, lo, hi + 1);
+  for (const [lo, hi] of WIDE_RANGES) table.fill(2, lo, hi + 1);
   SIMPLE_TABLE = table;
   return table;
+};
+
+// Per code point from U+1F000: 1 for an emoji that is a grapheme by itself.
+let EMOJI_TABLE: Uint8Array | null = null;
+const EMOJI_FROM = 0x1f000;
+const EMOJI_TO = 0x1fb00;
+
+/**
+ * Whether the pair at `at` is an emoji that nothing around it joins.
+ *
+ * Skin tones and flag letters are left out, since they exist to join, and what
+ * follows has to be something that stands alone: a joiner, a selector or a
+ * tone after it makes one glyph of both.
+ */
+const loneEmoji = (s: string, at: number, table: Uint8Array): boolean => {
+  const cp = s.codePointAt(at) as number;
+  if (cp < EMOJI_FROM || cp >= EMOJI_TO) return false;
+  if (EMOJI_TABLE === null) {
+    EMOJI_TABLE = new Uint8Array(EMOJI_TO - EMOJI_FROM);
+    for (let c = EMOJI_FROM; c < EMOJI_TO; c++) {
+      const joins = (c >= 0x1f1e6 && c <= 0x1f1ff) || (c >= 0x1f3fb && c <= 0x1f3ff);
+      if (!joins && /^\p{Emoji_Presentation}$/u.test(String.fromCodePoint(c))) EMOJI_TABLE[c - EMOJI_FROM] = 1;
+    }
+  }
+  if (EMOJI_TABLE[cp - EMOJI_FROM] === 0) return false;
+  if (at + 2 >= s.length) return true;
+  const next = s.charCodeAt(at + 2);
+  if (table[next] !== 0) return true;
+  const after = s.codePointAt(at + 2) as number;
+  return after >= EMOJI_FROM && after < EMOJI_TO && EMOJI_TABLE[after - EMOJI_FROM] === 1;
 };
 
 /**
@@ -1169,7 +1236,7 @@ const simpleTable = (): Uint8Array => {
  * ASCII is answered without touching the table at all, so the case that was
  * already fast does not get slower to make another case fast.
  */
-const simpleWidth = (s: string): number => {
+const simpleWidth = (s: string, escapes: boolean): number => {
   // First pass: exactly the ASCII loop this replaced, so the case that was
   // already fast does not pay a single extra instruction to make another
   // case fast. Measured: folding the two passes into one with a lazy table
@@ -1182,13 +1249,28 @@ const simpleWidth = (s: string): number => {
   if (i === s.length) return s.length;
 
   const table = simpleTable();
+  let extra = 0;       // columns beyond one per code unit
   for (; i < s.length; i++) {
     const code = s.charCodeAt(i);
     if (code >= 0x20 && code <= 0x7e) continue;
     // `charCodeAt` never returns above 0xFFFF, so the table always covers it.
-    if (table[code] !== 1) return -1;
+    const columns = table[code] as number;
+    if (columns === 1) continue;
+    if (columns === 2) extra++;
+    else if (escapes && code === 0x1b && s.charCodeAt(i + 1) === 0x5b) {
+      // `ESC [ parameters letter`, which is every colour there is. Stepping
+      // over it here saves writing the text out again without it. What it
+      // separates stands alone on both sides, so nothing joins across it.
+      let end = i + 2;
+      let c = s.charCodeAt(end);
+      while ((c >= 0x30 && c <= 0x39) || c === 0x3b || c === 0x3f) c = s.charCodeAt(++end);
+      if (!((c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a))) return -1;
+      extra -= end + 1 - i;
+      i = end;
+    } else if (loneEmoji(s, i, table)) i++;   // two units, two columns: even
+    else return -1;
   }
-  return s.length;
+  return s.length + extra;
 };
 
 export const visibleLen = (str: string): number => {
@@ -1206,14 +1288,15 @@ export const visibleLen = (str: string): number => {
   //
   // Anything else (control chars, any code point above U+007E) falls through
   // to the exact path below, so the result is always identical.
-  const fast = simpleWidth(str);
+  const fast = simpleWidth(str, true);
   if (fast >= 0) return fast;
 
   const clean = stripAnsi(str);
   // Coloured text is the common case in this library — a table cell or panel
   // title is usually ASCII wrapped in escapes. Once the escapes are gone the
   // same shortcut applies, so check again rather than segmenting.
-  const fastClean = simpleWidth(clean);
+  // What is left of a broken one is text by now, and is not looked at again.
+  const fastClean = simpleWidth(clean, false);
   if (fastClean >= 0) return fastClean;
 
   let width = 0;
@@ -1293,18 +1376,23 @@ export const isEmoji = (char: string): boolean => {
 
 export const sliceAnsi = (str: string, start: number, end?: number): string => {
   if (!str) return '';
-  const total = visibleLen(str);
   const sStart = Math.max(0, start);
-  const sEnd = end === undefined ? total : Math.max(sStart, end);
-  if (sStart >= total) return '';
+  const sEnd = end === undefined ? Number.POSITIVE_INFINITY : Math.max(sStart, end);
+  const table = simpleTable();
+  const n = str.length;
 
   let out = '';
   let visible = 0;
   let i = 0;
   let hasAnsi = false;
 
-  while (i < str.length) {
-    if (str[i] === '\x1b') {
+  // Once through, taking a character at a time where it can be taken alone and
+  // asking the segmenter only about the stretches where it cannot. It used to
+  // re-segment the whole remainder for every character, which made cutting a
+  // long line quadratic (v1.14.1).
+  scan: while (i < n) {
+    const code = str.charCodeAt(i);
+    if (code === 0x1b) {
       ANSI_RE_STICKY.lastIndex = i;
       const match = ANSI_RE_STICKY.exec(str);
       if (match) {
@@ -1316,27 +1404,30 @@ export const sliceAnsi = (str: string, start: number, end?: number): string => {
         continue;
       }
     }
-
     if (visible >= sEnd) break;
-    // Walk one grapheme at a time
-    // (Use [...str.slice(i)] iteration limited to one)
-    const remaining = str.slice(i);
-    const iter = graphemes(remaining);
-    const first = iter.next();
-    /* istanbul ignore next — defensive: while loop guards against i >= str.length */
-    if (first.done) break;
-    const g = first.value as string;
-    const gWidth = charWidth(g);
 
-    // A wide glyph that would cross the end is left out, not let through: the
-    // caller asked for these columns and no others.
-    if (visible + gWidth > sEnd) break;
-    if (visible + gWidth > sStart) {
-      out += g;
+    const width = table[code] as number;
+    const next = i + 1 < n ? str.charCodeAt(i + 1) : 0x20;
+    if (width !== 0 && (next === 0x1b || table[next] !== 0)) {
+      if (visible + width > sEnd) break;
+      if (visible + width > sStart) out += str[i];
+      visible += width;
+      i++;
+      continue;
     }
-    visible += gWidth;
-    i += g.length;
+
+    for (const g of graphemes(str.slice(i, plainAfter(str, i)))) {
+      if (visible >= sEnd) break scan;
+      const w = charWidth(g);
+      // A wide glyph that would cross the end is left out, not let through: the
+      // caller asked for these columns and no others.
+      if (visible + w > sEnd) break scan;
+      if (visible + w > sStart) out += g;
+      visible += w;
+      i += g.length;
+    }
   }
+  if (i >= n && visible <= sStart) return '';
 
   // Add a closing reset if we emitted any ANSI code
   if (hasAnsi) out += '\x1b[0m';

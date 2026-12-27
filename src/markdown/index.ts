@@ -22,7 +22,7 @@ export type {
   // v1.4.11
   MarkdownPalette, FootnoteState,
 } from './types.js';
-export type { TokenKind, Token } from './syntax.js';
+export type { TokenKind, Token, Lexer, LineSpan } from './syntax.js';
 
 // Parsing
 export { parseBlocks, collectLinkRefs, normalizeRefLabel, collectFootnotes } from './block-parser.js';
@@ -38,7 +38,7 @@ export { parseInline } from './inline-parser.js';
 export { render } from './renderer.js';
 
 // v1.4.5 — Syntax highlighting
-export { highlight, tokenize, isHighlightSupported } from './syntax.js';
+export { highlight, tokenize, isHighlightSupported, createLexer, tokenColor } from './syntax.js';
 
 // ─────────────────────────────────────────────
 //  Namespace (used by the main ansimax barrel + default export)

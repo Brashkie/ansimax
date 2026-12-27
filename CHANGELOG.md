@@ -3,6 +3,86 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.14.1] — Every widget, in colour, and pictures to prove it
+
+The gallery is complete: 41 widgets, every one of them drawn by a theme. Taking
+its pictures for the README found more bugs than the tests had.
+
+### Fixed — published in 1.14.0
+
+- **A widget changed from code was not redrawn.** `clock.set('12:01')`,
+  `log.append(…)` or `bar.advance()` from a timer changed the widget, and nobody
+  saw it until the next key or click. Calling a method now draws again.
+- **The process stayed alive after `app.done`, and after the last prompt.** Input
+  was set flowing and never paused, so the shell prompt did not come back without
+  `process.exit()`. It is left as it was found.
+- **`createDataTable`, `createTree` and `createTextArea` showed no cursor**, and the
+  editor no selection. `createTabs` ignored clicks.
+- **None of them took the size of its box**: ten rows, whatever there was. Without
+  a `height` or a `width` they now fill it. `createLogView` ignored the `height`
+  it was given.
+- **`onMount` ran only for what was in the tree at the start.** It now runs when a
+  node comes in, and its teardown when it leaves.
+- **A toast stayed until something else redrew.** It goes when its time is up.
+- **`createTextArea` had no `Ctrl+Home` or `Ctrl+End`**, and after a paste that
+  shortened the text the view could be left below its end.
+- **A style over text that was already painted stopped at the first reset** inside
+  it. `applyStyle` goes on.
+- **`npm run verify` failed on Windows** with `spawnSync npm.cmd EINVAL`: Node no
+  longer starts a `.cmd` without a shell. npm is run by its own script now.
+
+### Added
+
+- **`createApp({ styles })`** — the name of a theme, a stylesheet, or a function
+  that answers either and is asked on every draw. Every widget has a type, classes
+  and states (`focus`, `focus-within`, `hover`, `disabled`, `invalid`) to style.
+  `themeRules(name)` gives a theme's rules to extend; `borderColor` is a property.
+- **Widgets:** `createDirectoryTree`, `createJsonView`, `createHexView`,
+  `createDiffView`, `createCalendar`, `createListView`, `createSpinner`,
+  `createTitleBar`, `createPlaceholder`.
+- **`createTextArea`** — `language` (js, ts, json, bash, python, rust, go, c, c++,
+  zig, sql, yaml, toml, css), `lineNumbers`, `wrap`, `readOnly`, `placeholder`, and
+  the mouse: double click for a word, triple for a line, drag, wheel.
+- **`createInput`** — `suggest`, `validate` with `.error`, and `kind: 'integer' |
+  'number'`. `createMaskedInput` takes a `value`.
+- **`tooltip`** on any node (needs `mouse: 'motion'`), and `contentWidth` for a view
+  that fills what it is given.
+- **`frameToSvg`** and **`pilot.svg()`** — a frame as a picture, from its cells.
+- **`diffText`** — the shortest line diff (Myers), checked against the longest
+  common subsequence. `diffLines` still compares line 5 with line 5.
+- **`createLexer`** — tokens that follow an edit, and `tokenColor`.
+- `examples/gallery` — every widget, live: `node examples/gallery/index.mjs`.
+
+### Faster
+
+Against 1.14.0, same machine, median of 15 alternating runs.
+
+```
+                                   1.14.0     1.14.1
+sliceAnsi, a coloured line         119 µs     3.3 µs
+visibleLen, CJK                   25.6 µs     0.4 µs
+visibleLen, coloured cell         0.21 µs    0.14 µs
+one of 200 rows changes            246 µs     209 µs
+```
+
+- **Width in one pass.** Escapes, CJK, lone emoji and icon fonts no longer need
+  `Intl.Segmenter`: 49,936 characters checked one by one against it, 0 wrong.
+- **A key in the editor reads again only the tokens it can have changed**: 32 µs in
+  a file of 1,056 lines, where reading it all takes 2,237. 0 of 28,800 random edits
+  differed from reading everything.
+
+### Changed
+
+- With no `height`, `createDataTable`, `createTree` and `createTextArea` are as tall
+  as their box rather than ten rows. Give a `height` to keep it.
+- The README is a third of what it was. Configuration, error codes, examples and
+  development moved to `docs/`, and there is a [widgets guide](docs/widgets.md).
+
+```
+jest               5,530 tests / 76 suites
+coverage           100% statements · functions · lines
+```
+
 ## [1.14.0] — Cells, grids, and widgets that work where you put them
 
 A frame used to be strings, and a string that holds colour has no columns. It is
@@ -99,9 +179,6 @@ encodeQR, version 2 / 40    128 / 6,574  29 / 1,727
 - In a `layout: 'grid'`, `'auto'` tracks are exactly as big as their contents.
 - `verify:algos` explains each difference it now expects from 1.12.2, rather than
   requiring identity from functions that were wrong.
-
-Not here yet: a directory tree, syntax highlighting inside `createTextArea`, and
-the `type` / `classes` styling the widget contract describes.
 
 ```
 jest               5,460 tests / 72 suites
@@ -5121,7 +5198,7 @@ tokenizeCode('const x = 42;', 'js');
 //   → [{ kind: 'keyword', text: 'const' }, ...]
 
 // Check support before highlighting
-isHighlightSupported('rust');   // false
+isHighlightSupported('cobol');   // false
 isHighlightSupported('js');     // true
 ```
 

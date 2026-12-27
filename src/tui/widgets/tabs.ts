@@ -20,10 +20,10 @@
 
 import type { KeyEvent } from '../../input/index.js';
 import { padBoth, visibleLen } from '../../utils/helpers.js';
-import type { NodeSpec } from '../component.js';
+import type { NodeSpec, ViewContext } from '../component.js';
 import type { Widget, WidgetOptions } from '../widget.js';
 import { wired } from '../widget.js';
-import { exactly } from './shared.js';
+import { cursorPart, exactly, part } from './shared.js';
 
 /** One tab. @since 1.12.0 */
 export interface TabItem {
@@ -89,7 +89,8 @@ const whole = (value: unknown, fallback: number): number => (
  */
 export const createTabs = (options: TabsOptions): Tabs => {
   const tabs = Array.isArray(options?.tabs) ? options.tabs.slice() : [];
-  const width = Math.max(1, whole(options?.width, 80));
+  const fixedWidth = Number.isFinite(options?.width);
+  let width = Math.max(1, whole(options?.width, 80));
   const wrap = options?.wrap !== false;
 
   const selectable = (index: number): boolean => (
@@ -133,21 +134,26 @@ export const createTabs = (options: TabsOptions): Tabs => {
     return false;
   };
 
-  const strip = (): string => {
+  const strip = (ctx?: ViewContext): string => {
     const parts: string[] = [];
     for (let i = 0; i < tabs.length; i++) {
       const tab = tabs[i] as TabItem;
       // The active tab is marked by brackets rather than only by colour,
       // because a terminal without colour is a terminal someone is using.
       const label = i === active ? `[${tab.title}]` : ` ${tab.title} `;
-      parts.push(tab.disabled === true ? label.replace(/\S/g, '·') : label);
+      const text = tab.disabled === true ? label.replace(/\S/g, '·') : label;
+      if (ctx === undefined) parts.push(text);
+      else if (i !== active) parts.push(part(ctx, 'tab', text));
+      else if (ctx.focused) parts.push(cursorPart(ctx, text));
+      else parts.push(part(ctx, 'tab', text, undefined, ['active']));
     }
     return parts.join('│');
   };
 
-  const render = (): string[] => {
-    const head = strip();
-    const rule = '─'.repeat(Math.max(0, Math.min(width, visibleLen(head))));
+  const render = (ctx?: ViewContext): string[] => {
+    const head = strip(ctx);
+    const line = '─'.repeat(Math.max(0, ctx === undefined ? Math.min(width, visibleLen(head)) : width));
+    const rule = ctx === undefined ? line : part(ctx, 'rule', line);
     const pane = tabs[active]?.content;
     const body = typeof pane === 'function' ? pane() : '';
     return [head, rule, ...String(body).split('\n')];
@@ -157,7 +163,24 @@ export const createTabs = (options: TabsOptions): Tabs => {
     spec: {
       ...(typeof options.id === 'string' ? { id: options.id } : {}),
       focusable: true,
-      view: () => render().join('\n'),
+      view: (ctx) => {
+        if (!fixedWidth) width = Math.max(1, ctx.width);
+        return render(ctx).join('\n');
+      },
+      onClick: (event) => {
+        if (event.localY !== 0) return false;
+        let end = 0;
+        for (const tab of tabs) {
+          end += visibleLen(tab.title) + 2;
+          if (event.localX < end) {
+            api.select(tab.id);
+            return true;
+          }
+          end += 1;       // the bar between two tabs belongs to neither
+          if (event.localX < end) return false;
+        }
+        return false;
+      },
     } satisfies NodeSpec,
 
     get value() { return tabs[active]?.id ?? ''; },
@@ -191,7 +214,7 @@ export const createTabs = (options: TabsOptions): Tabs => {
     },
   };
 
-  return wired(api);
+  return wired(api, 'tabs', options);
 };
 
 /** How a {@link createModal} behaves. @since 1.12.0 */
@@ -315,5 +338,5 @@ export const createModal = (options: ModalOptions): Modal => {
     reset(): void { setOpen(initial, 'programmatic'); },
   };
 
-  return wired(api);
+  return wired(api, 'modal', options);
 };

@@ -29,10 +29,11 @@
  * mutation the caller is expected to notice, and not through a second
  * callback per field. One signal per widget keeps a form's wiring linear.
  *
- * Styling is the fifth thing, and it comes free: a widget sets `type` and
- * optional `classes` on its nodes, so {@link createStyleSheet} addresses it
- * with `table`, `.selected`, `row:focus` and so on without the widget
- * importing anything about styling.
+ * Styling is the fifth thing, and it comes free: a widget's node says its
+ * `type` and takes the caller's `classes`, and its view draws the parts that
+ * matter — the cursor, a header — through `ctx.paint`. {@link createStyleSheet}
+ * then addresses it as `data-table`, `.mine` or `cursor.data-table:focus`, and
+ * the widget knows nothing about colours.
  *
  * @module
  * @since 1.12.0
@@ -40,6 +41,7 @@
 
 import type { KeyEvent } from '../input/index.js';
 import type { NodeSpec } from './component.js';
+import { observing, signal, type Signal } from './signal.js';
 
 /**
  * The shape every widget in this library returns.
@@ -74,6 +76,66 @@ export interface WidgetOptions<T> {
   classes?: readonly string[];
 }
 
+// What is read to draw each widget, and written when it is changed from code.
+const beats = new WeakMap<NodeSpec, Signal<number>>();
+
+/** Have whatever shows this node draw again. @internal */
+export const wake = (spec: NodeSpec): void => {
+  // Not from inside a draw: what is being drawn already has the change, and
+  // asking for another from there would never end.
+  if (!observing()) beats.get(spec)?.update((n) => n + 1);
+};
+
+/** Methods that only look. Anything else a widget has may change it. */
+const READS: ReadonlySet<string> = new Set([
+  'render', 'renderDropdown', 'sizes', 'active', 'isExpanded', 'expandedIds',
+]);
+
+/**
+ * Make a widget draw itself again when one of its methods is called.
+ *
+ * A key or a click redraws the application, so a widget that is only used never
+ * needed this. One that is told something does: `clock.set('12:01')` from a
+ * timer changed the clock and nobody saw it until the next key was pressed.
+ *
+ * @internal
+ */
+export const alive = <W extends { readonly spec: NodeSpec }>(widget: W): W => {
+  const { spec } = widget;
+  if (!beats.has(spec)) {
+    const beat = signal(0);
+    beats.set(spec, beat);
+    const { view } = spec;
+    if (view !== undefined) {
+      spec.view = (ctx) => {
+        beat.get();
+        return view(ctx);
+      };
+    } else {
+      const own = Object.getOwnPropertyDescriptor(spec, 'children');
+      Object.defineProperty(spec, 'children', {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          beat.get();
+          return own?.get === undefined ? own?.value : own.get.call(spec);
+        },
+      });
+    }
+  }
+  const methods = widget as unknown as Record<string, unknown>;
+  for (const name of Object.keys(widget)) {
+    if (READS.has(name) || typeof Object.getOwnPropertyDescriptor(widget, name)?.value !== 'function') continue;
+    const method = methods[name] as (...args: unknown[]) => unknown;
+    methods[name] = (...args: unknown[]) => {
+      const result = method.apply(widget, args);
+      wake(spec);
+      return result;
+    };
+  }
+  return widget;
+};
+
 let unnamed = 0;
 
 /**
@@ -85,15 +147,21 @@ let unnamed = 0;
  * application forwarded each key by hand. The id is there because focus is
  * held by id, and a node without one could never be given it.
  *
+ * From 1.14.1 it also draws again when one of its methods is called.
+ *
  * @since 1.14.0
  */
 export const wired = <W extends { readonly spec: NodeSpec; handleKey(event: KeyEvent): boolean }>(
   widget: W,
+  type?: string,
+  options?: { classes?: readonly string[] } | null,
 ): W => {
   const spec = widget.spec;
+  if (type !== undefined && spec.type === undefined) spec.type = type;
+  if (Array.isArray(options?.classes)) spec.classes = [...(spec.classes ?? []), ...options.classes];
   if (spec.onKey === undefined) spec.onKey = (event) => widget.handleKey(event);
   if (spec.id === undefined) spec.id = `widget-${++unnamed}`;
-  return widget;
+  return alive(widget);
 };
 
 /**

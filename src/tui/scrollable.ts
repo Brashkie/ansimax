@@ -71,6 +71,8 @@ export interface Scrollable {
   readonly viewport: Viewport;
   /** Tell it the content changed. */
   setContent(content: ScrollableContent): void;
+  /** Change how many rows are visible, keeping the cursor in view. @since 1.14.1 */
+  setHeight(rows: number): void;
   /** Move the cursor by `delta` rows, clamped or wrapped. */
   moveBy(delta: number): boolean;
   /** Put the cursor on an exact row. */
@@ -128,13 +130,13 @@ export const createScrollable = (
   let rows = Math.max(0, whole(content?.rows, 0));
   let contentWidth = Math.max(0, whole(content?.width, 0));
 
-  const height = Math.max(1, whole(options?.height, 1));
+  let height = Math.max(1, whole(options?.height, 1));
   const viewWidth = Math.max(0, whole(options?.viewWidth, 0));
   const margin = Math.max(0, whole(options?.margin, 0));
   const wrap = options?.wrap === true;
   // One row of overlap, so the line the eye stopped on is still on screen
   // after a page — the convention every pager follows.
-  const pageSize = Math.max(1, whole(options?.pageSize, Math.max(1, height - 1)));
+  const pageSize = (): number => Math.max(1, whole(options?.pageSize, Math.max(1, height - 1)));
 
   let cursorRaw = 0;
   let column = 0;
@@ -192,6 +194,10 @@ export const createScrollable = (
       if (detached !== null) detached = clamp(detached, 0, Math.max(0, rows - height));
     },
 
+    setHeight(next: number): void {
+      height = Math.max(1, whole(next, height));
+    },
+
     moveBy(delta: number): boolean {
       return setCursor(cursor() + whole(delta, 0));
     },
@@ -231,8 +237,8 @@ export const createScrollable = (
         case 'down': return this.moveBy(1);
         case 'left': return this.scrollBy(-1);
         case 'right': return this.scrollBy(1);
-        case 'pageup': return this.moveBy(-pageSize);
-        case 'pagedown': return this.moveBy(pageSize);
+        case 'pageup': return this.moveBy(-pageSize());
+        case 'pagedown': return this.moveBy(pageSize());
         case 'home': return this.moveTo(0);
         case 'end': return this.moveTo(lastRow());
         default: return false;

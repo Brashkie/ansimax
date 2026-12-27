@@ -22,14 +22,14 @@ import { editLine, renderCaret, type LineEditor } from '../../utils/editing.js';
 import { visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
-import { exactly, highlight } from './shared.js';
+import { exactly, fitLabel, highlight, part } from './shared.js';
 
 // ── button ───────────────────────────────────────────────────────────────
 
 /**
- * How a button reads. The names are the semantic ones a stylesheet will
- * address — `button.primary`, `button.error` — not colours, because which
- * colour "error" is belongs to the sheet.
+ * How a button reads. The names are classes a stylesheet addresses —
+ * `button.primary`, `button.error` — not colours, because which colour "error"
+ * is belongs to the sheet.
  *
  * @since 1.14.0
  */
@@ -42,6 +42,8 @@ export interface ButtonOptions extends WidgetOptions<number> {
   onPress?: () => void;
   variant?: ButtonVariant;
   disabled?: boolean;
+  /** Shown beside the pointer. Needs `mouse: 'motion'`. @since 1.14.1 */
+  tooltip?: string;
 }
 
 /**
@@ -60,11 +62,7 @@ export interface Button extends Widget<number> {
   /**
    * Which semantic variant this is.
    *
-   * Reported rather than rendered. Colour belongs to the stylesheet, and the
-   * tree does not read styling off a node, so the widget's part is to say
-   * what it is and let the application ask the sheet about it. Accepting the
-   * option and doing nothing visible with it, which is where this started,
-   * is a documented feature that does nothing.
+   * It becomes a class on the button's node, for the stylesheet to colour.
    */
   readonly variant: ButtonVariant;
   /** Press it, as a key or a click would. */
@@ -86,6 +84,7 @@ export const createButton = (options: ButtonOptions): Button => {
   const variant: ButtonVariant = options?.variant ?? 'default';
 
   let presses = 0;
+  let hovered = false;
 
   const press = (): void => {
     if (disabled) return;
@@ -99,9 +98,26 @@ export const createButton = (options: ButtonOptions): Button => {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: !disabled,
     height: 1,
+    // Room for the brackets it has without colours, so both look the same size.
+    contentWidth: visibleLen(label) + 4,
+    get state() {
+      return [...(disabled ? ['disabled'] : []), ...(hovered && !disabled ? ['hover'] : [])];
+    },
+    ...(typeof options?.tooltip === 'string' ? { tooltip: options.tooltip } : {}),
     view: (ctx) => {
-      const face = `[ ${label} ]`;
-      return highlight(exactly(face, ctx.width), ctx.focused && !disabled);
+      if (ctx.styled !== true) {
+        return highlight(exactly(`[ ${label} ]`, ctx.width), ctx.focused && !disabled);
+      }
+      // A coloured block says where the button ends, so brackets need not.
+      const shown = fitLabel(label, Math.max(0, ctx.width - 2));
+      const room = Math.max(0, ctx.width - visibleLen(shown) - 2);
+      const before = ' '.repeat(Math.floor(room / 2));
+      const row = `${before}${part(ctx, 'label', ` ${shown} `)}`;
+      return [...new Array<string>(Math.floor(Math.max(0, ctx.height - 1) / 2)).fill(''), row];
+    },
+    onHover: (event: NodeGestureEvent) => {
+      hovered = event.phase === 'enter';
+      return true;
     },
     onClick: () => {
       if (disabled) return false;
@@ -136,7 +152,7 @@ export const createButton = (options: ButtonOptions): Button => {
       presses = 0;
       reportChange(was, presses, options?.onChange);
     },
-  });
+  }, 'button', { classes: [...(variant === 'default' ? [] : [variant]), ...(options?.classes ?? [])] });
 };
 
 // ── input ────────────────────────────────────────────────────────────────
@@ -154,11 +170,32 @@ export interface InputOptions extends WidgetOptions<string> {
   /** Called on `Enter`. Returning nothing still claims the key. */
   onSubmit?: (value: string) => void;
   disabled?: boolean;
+  /**
+   * Only take what could become a number: `'integer'`, or `'number'` with a
+   * decimal point. Half-typed values such as `-` are let through. @since 1.14.1
+   */
+  kind?: 'text' | 'integer' | 'number';
+  /**
+   * What to offer after what was typed: words to choose from, or a function
+   * from the value to the whole suggestion. It is shown dimmed after the caret,
+   * and `Right` or `End` at the end of the text takes it. @since 1.14.1
+   */
+  suggest?: readonly string[] | ((value: string) => string | null | undefined);
+  /**
+   * What is wrong with a value, or `null`. The field gets the `invalid` state,
+   * and {@link Input.error} has the message. An empty field is not wrong until
+   * something was typed in it. @since 1.14.1
+   */
+  validate?: (value: string) => string | null | undefined;
 }
 
 /** @since 1.14.0 */
 export interface Input extends Widget<string> {
   readonly disabled: boolean;
+  /** What `validate` has against the value now, or `null`. @since 1.14.1 */
+  readonly error: string | null;
+  /** The suggestion on offer, whole, or `null`. @since 1.14.1 */
+  readonly suggestion: string | null;
   /** Where the caret sits, in code points. */
   readonly caret: number;
   /** Replace the text; the caret lands at the end. */
@@ -202,6 +239,24 @@ export const createInput = (options: InputOptions = {}): Input => {
 
   const initial = typeof options?.value === 'string' ? options.value : '';
   const ed: LineEditor = { value: initial, caret: [...initial].length };
+
+  const allowed = options?.kind === 'integer' ? /^-?\d*$/
+    : options?.kind === 'number' ? /^-?\d*\.?\d*$/ : null;
+  let touched = initial !== '';
+
+  const error = (): string | null => {
+    if (ed.value !== '') touched = true;
+    return touched ? options?.validate?.(ed.value) ?? null : null;
+  };
+  const suggestion = (): string | null => {
+    const { suggest } = options ?? {};
+    if (suggest === undefined || ed.value === '') return null;
+    const typed = ed.value.toLowerCase();
+    const found = typeof suggest === 'function' ? suggest(ed.value)
+      : suggest.find((word) => word.length > ed.value.length && word.toLowerCase().startsWith(typed));
+    return typeof found === 'string' && found.length > ed.value.length
+      && found.toLowerCase().startsWith(typed) ? found : null;
+  };
 
   /** First visible character, in code points. */
   let window = 0;
@@ -253,15 +308,30 @@ export const createInput = (options: InputOptions = {}): Input => {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: !disabled,
     height: 1,
+    get state() {
+      return [...(disabled ? ['disabled'] : []), ...(error() === null ? [] : ['invalid'])];
+    },
     view: (ctx) => {
       const room = Math.max(0, ctx.width);
       if (room === 0) return '';
       const chars = glyphs();
       follow(chars, room);
       if (ed.value === '' && placeholder !== '' && !ctx.focused) {
-        return exactly(renderCaret('', 0, placeholder), room);
+        return part(ctx, 'placeholder', exactly(placeholder, room), (t) => renderCaret('', 0, t));
       }
       const text = visible(chars, room);
+      const offer = ctx.focused && !password && ed.caret === chars.length ? suggestion() : null;
+      if (offer !== null) {
+        // The caret sits on the first letter on offer, as it would if typed.
+        const rest = [...offer].slice(chars.length);
+        const [first = ''] = rest;
+        const free = room - visibleLen(text) - visibleLen(first);
+        if (free >= 0) {
+          return `${text}\x1b[7m${first}\x1b[27m${part(
+            ctx, 'suggestion', exactly(rest.slice(1).join(''), free), (t) => `\x1b[2m${t}\x1b[22m`,
+          )}`;
+        }
+      }
       // Only a focused field draws a caret; an unfocused one showing an
       // inverted cell reads as the thing you are typing into.
       const body = ctx.focused && !disabled ? renderCaret(text, ed.caret - window, '') : text;
@@ -287,6 +357,11 @@ export const createInput = (options: InputOptions = {}): Input => {
     if (disabled || typeof text !== 'string') return false;
     const clean = [...text.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '')];
     if (clean.length === 0 || length() + clean.length > maxLength) return false;
+    if (allowed !== null) {
+      const chars = [...ed.value];
+      chars.splice(ed.caret, 0, ...clean);
+      if (!allowed.test(chars.join(''))) return false;
+    }
     change(() => {
       const chars = [...ed.value];
       chars.splice(ed.caret, 0, ...clean);
@@ -311,6 +386,12 @@ export const createInput = (options: InputOptions = {}): Input => {
     },
     get caret(): number {
       return ed.caret;
+    },
+    get error(): string | null {
+      return error();
+    },
+    get suggestion(): string | null {
+      return suggestion();
     },
     get disabled(): boolean {
       return disabled;
@@ -342,6 +423,21 @@ export const createInput = (options: InputOptions = {}): Input => {
       const inserts = event.name === 'space'
         || (!event.ctrl && !event.meta && [...event.name].length === 1 && event.name >= ' ');
       if (inserts && length() >= maxLength) return true;
+      if (inserts && allowed !== null) {
+        insert(event.name === 'space' ? ' ' : event.name);
+        return true;
+      }
+      if ((event.name === 'right' || event.name === 'end') && !event.ctrl && !event.meta
+        && ed.caret === length()) {
+        const offer = suggestion();
+        if (offer !== null) {
+          change(() => {
+            ed.value = offer;
+            ed.caret = [...offer].length;
+          });
+          return true;
+        }
+      }
 
       const before = ed.value;
       const acted = editLine(ed, event);
@@ -354,9 +450,10 @@ export const createInput = (options: InputOptions = {}): Input => {
         ed.value = initial;
         ed.caret = [...initial].length;
         window = 0;
+        touched = initial !== '';
       });
     },
-  });
+  }, 'input', options);
 };
 
 // ── masked input ─────────────────────────────────────────────────────────
@@ -381,6 +478,8 @@ const SLOTS: Readonly<Record<string, RegExp>> = {
 export interface MaskedInputOptions extends WidgetOptions<string> {
   /** For example `9999-9999-9999-9999` or `AA-99`. */
   mask: string;
+  /** What it holds to begin with, with its separators or without. @since 1.14.1 */
+  value?: string;
   /** Drawn in the empty slots. One character. */
   prompt?: string;
   onSubmit?: (value: string) => void;
@@ -427,7 +526,7 @@ export const createMaskedInput = (options: MaskedInputOptions): MaskedInput => {
   const slotCount = cells.reduce((n, _, i) => (isSlot(i) ? n + 1 : n), 0);
 
   /** One entry per mask cell; a literal's entry is the literal itself. */
-  let filled: (string | null)[] = cells.map((c, i) => (isSlot(i) ? null : c));
+  let filled: (string | null)[] = [];
   let at = 0;
 
   const skipForward = (from: number): number => {
@@ -441,7 +540,18 @@ export const createMaskedInput = (options: MaskedInputOptions): MaskedInput => {
     return i;
   };
 
-  at = skipForward(0);
+  /** Fill the slot at the caret, if the character is one it takes. */
+  const place = (char: string): void => {
+    if (at >= cells.length || !(SLOTS[cells[at] as string] as RegExp).test(char)) return;
+    filled[at] = char;
+    at = skipForward(at + 1);
+  };
+  const start = (): void => {
+    filled = cells.map((c, i) => (isSlot(i) ? null : c));
+    at = skipForward(0);
+    if (typeof options?.value === 'string') for (const char of options.value) place(char);
+  };
+  start();
 
   const text = (): string => {
     // Up to the last filled slot, then stop — a field does not advertise how
@@ -481,14 +591,7 @@ export const createMaskedInput = (options: MaskedInputOptions): MaskedInput => {
     },
   };
 
-  /** Fill the slot at the caret, if the character is one it takes. */
-  const put = (char: string): void => {
-    if (at >= cells.length || !(SLOTS[cells[at] as string] as RegExp).test(char)) return;
-    change(() => {
-      filled[at] = char;
-      at = skipForward(at + 1);
-    });
-  };
+  const put = (char: string): void => change(() => place(char));
 
   const change = (run: () => void): void => {
     const was = text();
@@ -565,10 +668,7 @@ export const createMaskedInput = (options: MaskedInputOptions): MaskedInput => {
       return true;
     },
     reset(): void {
-      change(() => {
-        filled = cells.map((c, i) => (isSlot(i) ? null : c));
-        at = skipForward(0);
-      });
+      change(start);
     },
-  });
+  }, 'masked-input', options);
 };

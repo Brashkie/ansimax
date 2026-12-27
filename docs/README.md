@@ -18,6 +18,10 @@ Pick the document that matches your project setup:
 | [`examples-mjs.md`](./examples-mjs.md) | **JavaScript ESM** (`.mjs` / `"type":"module"`) | Modern JavaScript with `import`/`export` |
 | [`examples-cjs.md`](./examples-cjs.md) | **JavaScript CommonJS** (`.cjs` / classic Node) | Legacy or simple Node scripts with `require()` |
 | [`showcase.md`](./showcase.md) | **Complete app** | A single end-to-end JavaScript app combining all modules |
+| [`widgets.md`](./widgets.md) · [`widgets.es.md`](./widgets.es.md) | **Widgets** | Every widget with its picture and its code |
+| [`examples.md`](./examples.md) · [`examples.es.md`](./examples.es.md) | **Programs** | The runnable files that ship with the package |
+| [`reference.md`](./reference.md) · [`reference.es.md`](./reference.es.md) | **Reference** | Global configuration and every error code |
+| [`development.md`](./development.md) · [`development.es.md`](./development.es.md) | **Development** | Tests, benchmarks, releases, captures |
 | [`gallery.md`](./gallery.md) · [`gallery.es.md`](./gallery.es.md) | **Gallery** | Every feature with a screenshot and a runnable example |
 | [`roadmap.md`](./roadmap.md) · [`roadmap.es.md`](./roadmap.es.md) | **Roadmap** | Every phase, item by item, with the version each shipped in |
 | [`release-notes.md`](./release-notes.md) · [`release-notes.es.md`](./release-notes.es.md) | **Release notes** | Every release with the examples that came with it |
@@ -112,7 +116,7 @@ For any of these, your `package.json` needs:
 ```json
 {
   "dependencies": {
-    "ansimax": "^1.3.2"
+    "ansimax": "^1.14.1"
   }
 }
 ```

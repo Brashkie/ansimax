@@ -8,6 +8,57 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.14.1 — Every widget, in colour, and pictures to prove it
+
+<img src="../media/tui-dashboard.gif" alt="A dashboard in the terminal" width="720"/>
+
+A theme is one word now, and it reaches every widget:
+
+```js
+import { createApp, createDirectoryTree } from 'ansimax';
+
+const files = createDirectoryTree({ path: '.' });
+await createApp({ styles: 'nord', root: files.spec }).done;
+```
+
+A widget that is told something draws itself again, so this works with no key
+pressed in between:
+
+```js
+import { createDigits, createPilot } from 'ansimax';
+
+const clock = createDigits({ value: '1' });
+const pilot = createPilot({ width: 10, height: 3, root: clock.spec });
+const before = pilot.text();
+clock.set('2');
+await pilot.settle();
+console.log(pilot.text() !== before);   // true
+pilot.stop();
+```
+
+**If you use the TUI or the prompts, upgrade for the fixes.** These were in 1.14.0:
+
+| in 1.14.0 | now |
+|---|---|
+| a widget changed from a timer was seen at the next key | it is drawn |
+| the process stayed alive after the application or the last prompt | it ends |
+| tables, trees and the editor showed no cursor | they do |
+| they were ten rows tall, whatever their box | they fill it |
+| `onMount` ran only for what was there at the start | it runs when a node comes and goes |
+| a toast stayed until something redrew | it goes when its time is up |
+| `npm run verify` failed on Windows | it runs |
+
+New: folders, JSON, bytes, differences, a calendar, lists of any node, a spinner, a
+title bar and a placeholder; an editor that highlights 14 languages; fields that
+suggest and validate; tooltips; and `frameToSvg`, which turns a frame into a
+picture. Each with its image and code in **[the widgets guide](widgets.md)**.
+
+Measured against 1.14.0: `sliceAnsi` on a coloured line 119 → 3.3 µs, and the width
+of CJK text 25.6 → 0.4 µs. A key in a highlighted file of 1,056 lines costs 32 µs;
+reading the file again would cost 2,237.
+
+---
+
 ### v1.14.0 — Cells, grids, and widgets that work where you put them
 
 The base of the renderer is new. A frame used to be strings, and a string that
@@ -2450,7 +2501,7 @@ import { highlightCode, tokenizeCode, isHighlightSupported } from 'ansimax';
 
 highlightCode('const x = 42;', 'js');    // ANSI-colored string
 tokenizeCode('const x = 42;', 'js');     // [{ kind, text }, ...]
-isHighlightSupported('rust');            // false
+isHighlightSupported('cobol');            // false
 ```
 
 Drop-in replacement for `1.4.4`.

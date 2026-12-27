@@ -26,6 +26,7 @@ import { visibleLen } from '../utils/helpers.js';
 import type { KeyEvent, MouseEvent } from '../input/index.js';
 import type { Gesture } from './gestures.js';
 import type { Dispose } from './signal.js';
+import { applyStyle, type ResolvedStyle, type StyleSheet } from './styles.js';
 
 /** Where a node ended up in the rendered frame, in cells from the top left. */
 export interface Rect {
@@ -42,6 +43,15 @@ export interface ViewContext {
   /** The frame's size, for a view that wants to fill it. */
   width: number;
   height: number;
+  /** True when the application has a stylesheet. @since 1.14.1 */
+  styled?: boolean;
+  /**
+   * Draw a part of this node the way the stylesheet says that part looks: a
+   * selector of its own, with the node's `type` as a class and its states. So
+   * `cursor` styles every cursor and `cursor.table` a table's. Without a sheet
+   * the text comes back as it is. @since 1.14.1
+   */
+  paint?: (part: string, text: string, state?: readonly string[]) => string;
 }
 
 /** A mouse event, with coordinates relative to the node that received it. */
@@ -88,6 +98,20 @@ export type Layout = 'rows' | 'columns' | 'grid';
 
 /** A node of the tree. */
 export interface NodeSpec extends SizingSpec {
+  /** What kind of node this is, for a stylesheet: `button`, `table`. @since 1.14.1 */
+  type?: string;
+  /** Its classes, for a stylesheet: `.primary`. @since 1.14.1 */
+  classes?: readonly string[];
+  /**
+   * States it is in beyond `focus` and `focus-within`, which the application
+   * works out by itself: `disabled`, `hover`, anything a sheet names. @since 1.14.1
+   */
+  state?: readonly string[];
+  /**
+   * Shown beside the pointer while it rests on this node. Needs
+   * `mouse: 'motion'`. @since 1.14.1
+   */
+  tooltip?: string;
   /** For {@link TuiTree.focus} and for finding a node in a test. */
   id?: string;
   /**
@@ -104,6 +128,11 @@ export interface NodeSpec extends SizingSpec {
   layout?: Layout;
   /** Blank cells between children. Default `0`. */
   gap?: number;
+  /**
+   * How many columns the content needs, for a view that fills whatever it is
+   * given and so cannot be asked by drawing it. @since 1.14.1
+   */
+  contentWidth?: number;
   /** Whether this node can take focus. Default `false`. */
   focusable?: boolean;
   /**
@@ -206,7 +235,10 @@ export interface NodeSpec extends SizingSpec {
    * @since 1.12.0
    */
   onDrag?: (event: NodeGestureEvent) => EventResult;
-  /** Run when the node first appears. Any function it returns is teardown. */
+  /**
+   * Run when the node comes into the tree. Any function it returns runs when it
+   * leaves, or when the application stops.
+   */
   // A mount hook with no teardown to register returns nothing, and that is
   // `void`, not `undefined`.
   // biome-ignore lint/suspicious/noConfusingVoidType: `undefined` rejects `() => { work(); }`
@@ -261,6 +293,14 @@ export interface LayoutResult {
   focusable: LaidOutNode[];
 }
 
+/** What an application adds to a tree when it lays it out. @since 1.14.1 */
+export interface LayoutExtras {
+  /** Resolves each node's look from its `type`, `id`, `classes` and state. */
+  styles?: StyleSheet;
+  /** A floating node over all the rest, which nothing can click or focus. */
+  overlay?: NodeSpec | null;
+}
+
 const blockLines = (block: string | string[]): string[] => {
   if (Array.isArray(block)) return block.length === 0 ? [] : block;
   if (typeof block !== 'string') return [];
@@ -295,6 +335,7 @@ export const layoutTree = (
   size: { width: number; height: number },
   focusedId: string | null,
   last?: LayoutResult | null,
+  extra: LayoutExtras = {},
 ): LayoutResult => {
   const nodes: LaidOutNode[] = [];
   const focusable: LaidOutNode[] = [];
@@ -371,7 +412,9 @@ export const layoutTree = (
     return { node, lines };
   };
 
-  if (usesSizing(root)) return layoutBoxes(root, size, focusedId, last?.painted);
+  if (usesSizing(root) || extra.styles !== undefined || extra.overlay != null) {
+    return layoutBoxes(root, size, focusedId, last?.painted, extra);
+  }
 
   const { lines } = walk(root, null, 0, 0, 0);
   return { lines, nodes, focusable };
@@ -401,6 +444,7 @@ const layoutBoxes = (
   size: { width: number; height: number },
   focusedId: string | null,
   last: PaintedFrame | undefined,
+  { styles, overlay }: LayoutExtras,
 ): LayoutResult => {
   const nodes: LaidOutNode[] = [];
   const focusable: LaidOutNode[] = [];
@@ -411,7 +455,30 @@ const layoutBoxes = (
     /** What pass 1 drew, and the box it drew into, so pass 3 can reuse it. */
     drawn: string[];
     drawnIn: { width: number; height: number } | null;
+    /** Whether focus is on this node or inside it. */
+    holds: boolean;
   }
+
+  const statesOf = (spec: NodeSpec, focused: boolean, holds: boolean): string[] => [
+    ...(focused ? ['focus'] : []), ...(holds ? ['focus-within'] : []), ...(spec.state ?? []),
+  ];
+  const contextOf = (
+    spec: NodeSpec, focused: boolean, box: { width: number; height: number },
+  ): ViewContext => {
+    const { width, height } = box;
+    if (styles === undefined) return { focused, width, height };
+    return {
+      focused,
+      width,
+      height,
+      styled: true,
+      paint: (part, text, state) => styles.apply(text, {
+        type: part,
+        classes: [...(spec.type === undefined ? [] : [spec.type]), ...(spec.classes ?? [])],
+        state: [...statesOf(spec, focused, focused), ...(state ?? [])],
+      }),
+    };
+  };
 
   // ── pass 1: measure ──
   const measure = (
@@ -431,6 +498,7 @@ const layoutBoxes = (
       if (alike.width !== width || alike.height !== height) alike = { width, height };
       return {
         spec, children: NO_KIDS, ownRows: 0, drawn: NO_ROWS, drawnIn: null, intrinsic: alike,
+        holds: spec.id !== undefined && spec.id === focusedId,
       };
     }
     const focused = typeof spec.id === 'string' && spec.id === focusedId;
@@ -439,7 +507,7 @@ const layoutBoxes = (
       width: Math.max(0, avail.width - pad.width),
       height: Math.max(0, avail.height - pad.height),
     };
-    const own = spec.view ? blockLines(spec.view({ focused, ...inner })) : [];
+    const own = spec.view ? blockLines(spec.view(contextOf(spec, focused, inner))) : [];
 
     const kids = Array.isArray(spec.children) ? spec.children : [];
     const columns = spec.layout === 'columns';
@@ -466,7 +534,7 @@ const layoutBoxes = (
       alongKids = extent.height;
     }
 
-    const ownWidth = blockWidth(own);
+    const ownWidth = spec.contentWidth ?? blockWidth(own);
     const intrinsic = columns
       ? {
           width: Math.max(ownWidth, alongKids) + pad.width,
@@ -477,7 +545,12 @@ const layoutBoxes = (
           height: own.length + alongKids + pad.height,
         };
 
-    return { spec, children, intrinsic, ownRows: own.length, drawn: own, drawnIn: inner };
+    return {
+      spec, children, intrinsic, ownRows: own.length, drawn: own,
+      // One that is told its size may draw differently once it has been.
+      drawnIn: spec.onLayout === undefined ? inner : null,
+      holds: focused || children.some((kid) => kid.holds),
+    };
   };
 
   const NO_KIDS: Measured[] = [];
@@ -487,6 +560,9 @@ const layoutBoxes = (
 
   // ── pass 2: solve ──
   const solved = solveLayout(measured, size);
+  // Laid out on its own over the same frame, so the tree does not know of it.
+  const above = overlay == null ? null : measure({ children: [overlay] }, size);
+  if (above !== null) solved.push(...solveLayout(above, size));
   const boxOf = new Map<LayoutNodeInput, SolvedBox>();
   for (const entry of solved) boxOf.set(entry.input, entry);
 
@@ -497,9 +573,16 @@ const layoutBoxes = (
   const byDepth: PaintedBox[][] = [];
   const LAYER = 1024;
 
-  const draw = (node: Measured, parent: LaidOutNode | null, depth: number): void => {
+  const looks = new Map<LaidOutNode, ResolvedStyle>();
+  // What the root has for a parent: text and background belong to the screen, so
+  // that everything inherits them and nothing has to paint over what it is on.
+  const screen = styles?.resolve({ type: 'screen' });
+
+  const draw = (
+    node: Measured, parent: LaidOutNode | null, depth: number, ghost = false,
+  ): void => {
     const spec = node.spec;
-    const layer = (parent?.layer ?? 0) + (spec.float === undefined ? 0 : 1);
+    const layer = (parent?.layer ?? (ghost ? 1000 : 0)) + (spec.float === undefined ? 0 : 1);
     const placed = boxOf.get(node);
     if (placed === undefined) return;   // scrolled out of sight, see solveLayout
     const { box, content } = placed;
@@ -519,7 +602,7 @@ const layoutBoxes = (
     const own = !seen ? NO_ROWS
       : measuredHere ? node.drawn
         : spec.view
-          ? blockLines(spec.view({ focused, width: content.width, height: content.height }))
+          ? blockLines(spec.view(contextOf(spec, focused, content)))
           : NO_ROWS;
 
     const laid: LaidOutNode = {
@@ -532,22 +615,44 @@ const layoutBoxes = (
       clip: placed.clip,
       own,
     };
-    nodes.push(laid);
-    if (spec.focusable === true) focusable.push(laid);
-    if (parent !== null) parent.children.push(laid);
+    if (!ghost) {
+      nodes.push(laid);
+      if (spec.focusable === true) focusable.push(laid);
+      if (parent !== null) parent.children.push(laid);
+    }
+
+    let ink: { text: string; border: string; fill: boolean } | null = null;
+    if (styles !== undefined) {
+      const inherit = parent === null ? screen : looks.get(parent);
+      const look = styles.resolve({
+        ...(spec.type === undefined ? {} : { type: spec.type }),
+        ...(spec.id === undefined ? {} : { id: spec.id }),
+        ...(spec.classes === undefined ? {} : { classes: spec.classes }),
+        state: statesOf(spec, focused, node.holds),
+        ...(inherit === undefined ? {} : { inherit }),
+      });
+      looks.set(laid, look);
+      ink = {
+        text: inkOf(look),
+        border: look.borderColor === undefined ? '' : inkOf({ color: look.borderColor }),
+        fill: look.bg !== undefined && (parent === null || look.bg !== inherit?.bg),
+      };
+    }
 
     if (seen) {
       const order = layer * LAYER + Math.min(depth, LAYER - 1);
       const level = byDepth[order];
-      const drawn = paintedBox(own, placed, spec);
+      const drawn = paintedBox(own, placed, spec, ink);
       if (level === undefined) byDepth[order] = [drawn];
       else level.push(drawn);
     }
 
-    for (const kid of node.children) draw(kid, laid, depth + 1);
+    for (const kid of node.children) draw(kid, laid, depth + 1, ghost);
   };
 
   draw(measured, null, 0);
+  // Its wrapper is only there to lay it out, and would cover the frame.
+  for (const node of above?.children ?? []) draw(node, null, 0, true);
 
   // A space is transparent, so a parent's padding shows through to whatever is
   // under it rather than erasing it — which is what lets a bordered panel hold
@@ -565,6 +670,20 @@ const layoutBoxes = (
     nodes,
     focusable,
   };
+};
+
+// A style as one painted character, which is the form the cells can read back.
+// Remembered because a frame resolves the same few looks over and over.
+const INKS = new Map<string, string>();
+const inkOf = (look: ResolvedStyle): string => {
+  const key = `${look.color}|${look.bg}|${look.bold}${look.dim}${look.italic}${look.underline}${look.strikethrough}${look.inverse}`;
+  const known = INKS.get(key);
+  if (known !== undefined) return known;
+  const painted = applyStyle('x', look);
+  const ink = painted === 'x' ? '' : painted;
+  if (INKS.size > 4096) INKS.clear();
+  INKS.set(key, ink);
+  return ink;
 };
 
 /** How many cells a node's border and padding take, per axis. */

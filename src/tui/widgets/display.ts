@@ -16,8 +16,8 @@ import { link as hyperlink } from '../../utils/ansi.js';
 import { stripAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
 import type { Size } from '../layout.js';
-import { reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { exactly, highlight, whole } from './shared.js';
+import { alive, reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
+import { cursorPart, exactly, highlight, part, whole } from './shared.js';
 
 const idOf = (options: { id?: string } | undefined): { id?: string } => (
   typeof options?.id === 'string' ? { id: options.id } : {}
@@ -80,14 +80,17 @@ export const createCollapsible = (options: CollapsibleOptions): Collapsible => {
       ...idOf(options),
       focusable: true,
       height: 1,
-      view: (ctx) => highlight(exactly(`${open ? '▾' : '▸'} ${title}`, ctx.width), ctx.focused),
+      view: (ctx) => {
+        const row = exactly(`${open ? '▾' : '▸'} ${title}`, ctx.width);
+        return ctx.focused ? cursorPart(ctx, row) : row;
+      },
       onClick: () => {
         set(!open);
         return true;
       },
     } as NodeSpec,
     handleKey,
-  });
+  }, 'collapsible', options);
   const body: NodeSpec = { padding: [0, 0, 0, 2], children: inside };
   const spec: NodeSpec = {
     height: 'auto',
@@ -96,7 +99,7 @@ export const createCollapsible = (options: CollapsibleOptions): Collapsible => {
     },
   };
 
-  return {
+  return alive({
     get spec(): NodeSpec {
       return spec;
     },
@@ -108,7 +111,7 @@ export const createCollapsible = (options: CollapsibleOptions): Collapsible => {
     reset(): void {
       set(initial);
     },
-  };
+  });
 };
 
 // ── link ─────────────────────────────────────────────────────────────────
@@ -120,6 +123,7 @@ export interface LinkOptions {
   /** Called on `Enter`. The terminal opens a click by itself. */
   onOpen?: (url: string) => void;
   id?: string;
+  classes?: readonly string[];
 }
 
 /** @since 1.14.0 */
@@ -150,7 +154,7 @@ export const createLink = (options: LinkOptions): Link => {
     height: 1,
     view: (ctx) => {
       const shown = visibleLen(text) > ctx.width ? exactly(text, ctx.width) : text;
-      return hyperlink(highlight(`\x1b[4m${shown}\x1b[24m`, ctx.focused), url);
+      return hyperlink(`\x1b[4m${ctx.focused ? cursorPart(ctx, shown) : shown}\x1b[24m`, url);
     },
   };
   return wired({
@@ -165,7 +169,7 @@ export const createLink = (options: LinkOptions): Link => {
       event !== null && typeof event === 'object' && event.name === 'return' && open()
     ),
     reset(): void { /* a link has nothing to put back */ },
-  });
+  }, 'link', options);
 };
 
 // ── digits ───────────────────────────────────────────────────────────────
@@ -246,8 +250,8 @@ export interface Digits {
 /** A large readout: a clock, a score, a total. Not focusable. @since 1.14.0 */
 export const createDigits = (options: { value?: string | number; id?: string } = {}): Digits => {
   let value = String(options?.value ?? '');
-  const spec: NodeSpec = { ...idOf(options), height: 3, view: () => bigDigits(value) };
-  return {
+  const spec: NodeSpec = { ...idOf(options), type: 'digits', height: 3, view: () => bigDigits(value) };
+  return alive({
     spec,
     get value(): string {
       return value;
@@ -255,7 +259,7 @@ export const createDigits = (options: { value?: string | number; id?: string } =
     set(next: string | number): void {
       value = String(next);
     },
-  };
+  });
 };
 
 // ── rule ─────────────────────────────────────────────────────────────────
@@ -278,9 +282,10 @@ export const createRule = (options: RuleOptions = {}): { readonly spec: NodeSpec
   const title = typeof options?.title === 'string' && options.title !== '' ? ` ${options.title} ` : '';
   return {
     spec: vertical
-      ? { ...idOf(options), width: 1, view: (ctx) => new Array<string>(Math.max(1, ctx.height)).fill(line) }
+      ? { ...idOf(options), type: 'rule', width: 1, view: (ctx) => new Array<string>(Math.max(1, ctx.height)).fill(line) }
       : {
           ...idOf(options),
+          type: 'rule',
           height: 1,
           view: (ctx) => {
             const room = ctx.width - visibleLen(title);
@@ -341,9 +346,10 @@ export const createLiveSparkline = (options: LiveSparklineOptions = {}): LiveSpa
   };
   for (const value of options?.values ?? []) push(value);
 
-  return {
+  return alive({
     spec: {
       ...idOf(options),
+      type: 'chart',
       height: 1,
       view: (ctx) => {
         const shown = tail(ctx.width);
@@ -361,7 +367,7 @@ export const createLiveSparkline = (options: LiveSparklineOptions = {}): LiveSpa
       count = 0;
       next = 0;
     },
-  };
+  });
 };
 
 // ── progress ─────────────────────────────────────────────────────────────
@@ -391,9 +397,10 @@ export const createProgressBar = (options: ProgressBarSpec = {}): ProgressBar =>
   const total = typeof options?.total === 'number' && options.total > 0 ? options.total : 100;
   const clamp = (n: number): number => (Number.isFinite(n) ? Math.min(total, Math.max(0, n)) : 0);
   let value = clamp(options?.value ?? 0);
-  return {
+  return alive({
     spec: {
       ...idOf(options),
+      type: 'progress',
       height: 1,
       view: (ctx) => {
         const done = value / total;
@@ -401,8 +408,9 @@ export const createProgressBar = (options: ProgressBarSpec = {}): ProgressBar =>
         const room = Math.max(0, ctx.width - label.length);
         const eighths = Math.floor(done * room * 8);
         const full = Math.floor(eighths / 8);
-        const part = full < room ? EIGHTHS[eighths % 8] as string : '';
-        return '█'.repeat(full) + part + ' '.repeat(Math.max(0, room - full - 1)) + label;
+        const tip = full < room ? EIGHTHS[eighths % 8] as string : '';
+        const rest = Math.max(0, room - full - (tip === '' ? 0 : 1));
+        return part(ctx, 'fill', '█'.repeat(full) + tip) + ' '.repeat(rest) + label;
       },
     },
     get value(): number {
@@ -414,7 +422,7 @@ export const createProgressBar = (options: ProgressBarSpec = {}): ProgressBar =>
     advance(by = 1): void {
       value = clamp(value + by);
     },
-  };
+  });
 };
 
 // ── key hints ────────────────────────────────────────────────────────────
@@ -440,6 +448,7 @@ export const createKeyHints = (options: {
 }): { readonly spec: NodeSpec } => ({
   spec: {
     ...idOf(options),
+    type: 'key-hints',
     height: 1,
     view: (ctx) => {
       const hints = typeof options.hints === 'function' ? options.hints() : options.hints;
@@ -448,7 +457,7 @@ export const createKeyHints = (options: {
       for (const { key, label } of hints) {
         const width = visibleLen(key) + visibleLen(label) + (used === 0 ? 3 : 5);
         if (used + width > ctx.width) break;
-        out += `${used === 0 ? '' : '  '}${highlight(` ${key} `, true)} ${label}`;
+        out += `${used === 0 ? '' : '  '}${part(ctx, 'key', ` ${key} `, (t) => highlight(t, true))} ${label}`;
         used += width;
       }
       return out;
@@ -580,7 +589,7 @@ export const createMarkdownView = (options: MarkdownViewOptions): MarkdownView =
     reset(): void {
       to(0);
     },
-  });
+  }, 'markdown', options);
 };
 
 // ── scroll view ──────────────────────────────────────────────────────────
@@ -675,7 +684,7 @@ export const createScrollView = (options: ScrollViewOptions): ScrollView => {
     reset(): void {
       to(0);
     },
-  });
+  }, 'scroll-view', options);
 };
 
 // ── switcher ─────────────────────────────────────────────────────────────
@@ -715,7 +724,7 @@ export const createSwitcher = (options: {
       return shown === undefined ? [] : [shown];
     },
   };
-  return {
+  return alive({
     spec,
     get value(): string {
       return current;
@@ -727,5 +736,5 @@ export const createSwitcher = (options: {
       reportChange(was, current, options?.onChange);
       return true;
     },
-  };
+  });
 };

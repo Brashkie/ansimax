@@ -30,9 +30,12 @@
 import type { KeyEvent } from '../../input/index.js';
 import type { Selection, SelectionPoint } from '../../buffer/selection.js';
 import { normalizeSelection } from '../../buffer/selection.js';
-import { graphemes } from '../../utils/helpers.js';
-import type { NodeSpec } from '../component.js';
+import color from '../../colors/index.js';
+import { createLexer, isHighlightSupported, tokenColor, type LineSpan } from '../../markdown/syntax.js';
+import { graphemes, padEnd, sliceAnsi, visibleLen } from '../../utils/helpers.js';
+import type { NodeSpec, ViewContext } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
+import { highlight, part } from './shared.js';
 
 /** How a {@link createTextArea} behaves. @since 1.12.0 */
 export interface TextAreaOptions extends WidgetOptions<string> {
@@ -49,6 +52,19 @@ export interface TextAreaOptions extends WidgetOptions<string> {
   undoCoalesceMs?: number;
   /** Largest undo history. Default `200`. */
   undoLimit?: number;
+  /**
+   * Colour the text as this language: `ts`, `python`, `rust`, `zig` and the
+   * rest {@link isHighlightSupported} knows. @since 1.14.1
+   */
+  language?: string;
+  /** Number the lines. Default `false`. @since 1.14.1 */
+  lineNumbers?: boolean;
+  /** Fold long lines at the edge instead of scrolling sideways. Default `false`. @since 1.14.1 */
+  wrap?: boolean;
+  /** Move and select, and change nothing. Default `false`. @since 1.14.1 */
+  readOnly?: boolean;
+  /** Shown while it is empty. @since 1.14.1 */
+  placeholder?: string;
   /** Clock, in milliseconds. Default `Date.now`. */
   now?: () => number;
 }
@@ -84,6 +100,8 @@ const whole = (value: unknown, fallback: number): number => (
 );
 
 const WORD = /[\p{L}\p{N}_]/u;
+const VERTICAL: ReadonlySet<string> = new Set(['up', 'down', 'pageup', 'pagedown']);
+const MOTIONS: ReadonlySet<string> = new Set([...VERTICAL, 'left', 'right', 'home', 'end']);
 
 /**
  * Where a line may be cut, as offsets into it.
@@ -162,8 +180,16 @@ const snap = (line: string, x: number): number => {
  * @since 1.12.0
  */
 export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
-  const height = Math.max(1, whole(options?.height, 10));
-  const width = Math.max(1, whole(options?.width, 60));
+  // Stated, these hold; left out, they are whatever box it is given.
+  const fixedHeight = Number.isFinite(options?.height);
+  const fixedWidth = Number.isFinite(options?.width);
+  let height = Math.max(1, whole(options?.height, 10));
+  let width = Math.max(1, whole(options?.width, 60));
+  const lexer = typeof options?.language === 'string' && isHighlightSupported(options.language)
+    ? createLexer(options.language) : null;
+  const wrap = options?.wrap === true;
+  const readOnly = options?.readOnly === true;
+  const placeholder = typeof options?.placeholder === 'string' ? options.placeholder : '';
   const coalesceMs = Math.max(0, whole(options?.undoCoalesceMs, 600));
   const undoLimit = Math.max(1, whole(options?.undoLimit, 200));
   const clock = typeof options?.now === 'function' ? options.now : Date.now;
@@ -175,8 +201,16 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
   // The column the cursor would like to be in, which survives passing
   // through lines too short to hold it.
   let goalColumn = 0;
+  // The same for folded text, where it is a column of the row and not of the
+  // line. Forgotten by anything that is not a vertical move.
+  let goalCell: number | null = null;
+  // The first line on screen and, when folding, which of its rows.
   let scrollY = 0;
+  let scrollRow = 0;
+  /** Columns scrolled off the left. */
   let scrollX = 0;
+  // Set by the wheel, which moves the view and leaves the cursor where it is.
+  let detached = false;
 
   const past: Snapshot[] = [];
   const future: Snapshot[] = [];
@@ -294,7 +328,84 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
     return moved;
   };
 
+  const gutter = (): number => (
+    options?.lineNumbers === true ? String(lines.length).length + 2 : 0
+  );
+  const room = (): number => Math.max(1, width - gutter());
+
+  /**
+   * Where each row of a folded line starts, as offsets into it.
+   *
+   * After a space where there is one, and through a word only when it is longer
+   * than the row.
+   */
+  const rowsOf = (y: number): number[] => {
+    const line = lines[y] as string;
+    if (!wrap || visibleLen(line) < room()) return [0];
+    const starts = [0];
+    let columns = 0;
+    let space = -1;
+    for (let at = 0; at < line.length;) {
+      const stop = after(line, at);
+      const wide = visibleLen(line.slice(at, stop));
+      if (columns + wide > room()) {
+        const from = space > (starts[starts.length - 1] as number) ? space : at;
+        starts.push(from);
+        columns = visibleLen(line.slice(from, at));
+        space = -1;
+      }
+      columns += wide;
+      if (line[at] === ' ') space = stop;
+      at = stop;
+    }
+    return starts;
+  };
+  /** Which row of its line an offset is on. */
+  const rowAt = (starts: readonly number[], x: number): number => {
+    let row = 0;
+    while (row + 1 < starts.length && (starts[row + 1] as number) <= x) row++;
+    return row;
+  };
+  /** The offset on a row nearest a column, never inside a character. */
+  const offsetAt = (y: number, row: number, column: number): number => {
+    const line = lines[y] as string;
+    const starts = rowsOf(y);
+    const from = starts[row] as number;
+    const last = row + 1 === starts.length;
+    const to = last ? line.length : starts[row + 1] as number;
+    let at = from;
+    let seen = 0;
+    while (at < to) {
+      const stop = after(line, at);
+      seen += visibleLen(line.slice(at, stop));
+      if (seen > column) return at;
+      at = stop;
+    }
+    // The end of a folded row is the start of the next one, so stay before it.
+    return last ? to : before(line, to);
+  };
+
   const moveVertical = (delta: number, extend: boolean): boolean => {
+    if (wrap) {
+      let { y } = cursor;
+      let starts = rowsOf(y);
+      let row = rowAt(starts, cursor.x);
+      goalCell ??= visibleLen((lines[y] as string).slice(starts[row], cursor.x));
+      const column = goalCell;
+      for (let left = Math.abs(delta); left > 0; left--) {
+        row += Math.sign(delta);
+        if (row >= 0 && row < starts.length) continue;
+        const next = y + Math.sign(delta);
+        if (next < 0 || next >= lines.length) {
+          row -= Math.sign(delta);
+          break;
+        }
+        y = next;
+        starts = rowsOf(y);
+        row = delta > 0 ? 0 : starts.length - 1;
+      }
+      return moveTo({ x: offsetAt(y, row, column), y }, extend);
+    }
     const y = Math.min(Math.max(0, cursor.y + delta), lines.length - 1);
     if (y === cursor.y) return false;
     // The goal column, not the current one: this is what lets the cursor
@@ -353,27 +464,178 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
     return true;
   };
 
-  /** Keep the cursor on screen, in both axes. */
-  const followCursor = (): void => {
-    if (cursor.y < scrollY) scrollY = cursor.y;
-    else if (cursor.y >= scrollY + height) scrollY = cursor.y - height + 1;
-    if (cursor.x < scrollX) scrollX = cursor.x;
-    else if (cursor.x >= scrollX + width) scrollX = cursor.x - width + 1;
-    scrollY = Math.max(0, Math.min(scrollY, Math.max(0, lines.length - height)));
-    scrollX = Math.max(0, scrollX);
+  /** Move the top of the view by rows, folded ones included. */
+  const scrollRows = (delta: number): boolean => {
+    const was = [scrollY, scrollRow];
+    for (let left = Math.abs(delta); left > 0; left--) {
+      if (delta < 0) {
+        if (scrollRow > 0) scrollRow--;
+        else if (scrollY > 0) {
+          scrollY--;
+          scrollRow = rowsOf(scrollY).length - 1;
+        }
+      } else if (rowsBelow(height) > height) {
+        if (scrollRow + 1 < rowsOf(scrollY).length) scrollRow++;
+        else {
+          scrollY++;
+          scrollRow = 0;
+        }
+      }
+    }
+    return was[0] !== scrollY || was[1] !== scrollRow;
+  };
+  /** How many rows there are from the top of the view, counted up to `most` + 1. */
+  const rowsBelow = (most: number): number => {
+    let rows = -scrollRow;
+    for (let y = scrollY; y < lines.length && rows <= most; y++) rows += rowsOf(y).length;
+    return rows;
   };
 
-  const render = (): string[] => {
-    followCursor();
-    const out: string[] = [];
-    for (let i = scrollY; i < Math.min(lines.length, scrollY + height); i++) {
-      out.push((lines[i] as string).slice(scrollX, scrollX + width));
+  /** Keep the cursor on screen, in both axes. */
+  const followCursor = (): void => {
+    if (scrollY >= lines.length) {
+      scrollY = lines.length - 1;
+      scrollRow = 0;
+    }
+    scrollRow = Math.min(scrollRow, rowsOf(scrollY).length - 1);
+    if (detached) return;
+    const row = rowAt(rowsOf(cursor.y), cursor.x);
+    if (cursor.y < scrollY || (cursor.y === scrollY && row < scrollRow)) {
+      scrollY = cursor.y;
+      scrollRow = row;
+    } else {
+      // Back from the cursor by a screenful: if that is past the top of the
+      // view, the cursor is past its bottom.
+      let y = cursor.y;
+      let at = row;
+      for (let left = height - 1; left > 0 && (y > 0 || at > 0); left--) {
+        if (at > 0) at--;
+        else {
+          y--;
+          at = rowsOf(y).length - 1;
+        }
+      }
+      if (y > scrollY || (y === scrollY && at > scrollRow)) {
+        scrollY = y;
+        scrollRow = at;
+      }
+    }
+    // Text that got shorter should not leave the view hanging below its end.
+    while ((scrollY > 0 || scrollRow > 0) && rowsBelow(height) < height && scrollRows(-1)) { /* up */ }
+
+    if (wrap) {
+      scrollX = 0;
+      return;
+    }
+    const column = visibleLen((lines[cursor.y] as string).slice(0, cursor.x));
+    if (column < scrollX) scrollX = column;
+    else if (column >= scrollX + room()) scrollX = column - room() + 1;
+  };
+
+  /** The text between two offsets of a line, drawn: colours, selection, cursor. */
+  const draw = (ctx: ViewContext, y: number, start: number, from: number, to: number): string => {
+    const line = lines[y] as string;
+    const selection = selectionNow();
+    const range = selection === null ? null : normalizeSelection(selection);
+    const picked = range === null || y < range.from.y || y > range.to.y ? null : [
+      y === range.from.y ? range.from.x : 0, y === range.to.y ? range.to.x : line.length + 1,
+    ] as const;
+    const spans = lexer?.spans(start + from, start + to) ?? [];
+    const caret = ctx.focused && y === cursor.y ? cursor.x : -1;
+
+    // Every place the look changes, in order.
+    const cuts = new Set([from, to]);
+    const cut = (x: number): void => {
+      if (x > from && x < to) cuts.add(x);
+    };
+    for (const span of spans) {
+      cut(from + span.from);
+      cut(from + span.to);
+    }
+    if (picked !== null) {
+      cut(picked[0]);
+      cut(picked[1]);
+    }
+    if (caret >= 0 && caret < line.length) {
+      cut(caret);
+      cut(after(line, caret));
+    }
+    const stops = [...cuts].sort((a, b) => a - b);
+
+    let out = '';
+    let next = 0;
+    for (let i = 0; i + 1 < stops.length; i++) {
+      const at = stops[i] as number;
+      const text = line.slice(at, stops[i + 1]);
+      while (next < spans.length && from + (spans[next] as LineSpan).to <= at) next++;
+      const span = spans[next];
+      let piece = text;
+      if (span !== undefined && from + span.from <= at) {
+        piece = part(ctx, `syntax-${span.kind}`, text, (t) => color.hex(tokenColor(span.kind) as string)(t));
+      }
+      if (picked !== null && at >= picked[0] && at < picked[1]) {
+        piece = part(ctx, 'selection', piece, (t) => highlight(t, true));
+      }
+      out += at === caret ? highlight(text, true) : piece;
+    }
+    if (caret === line.length && to === line.length) out += highlight(' ', true);
+    else if (picked !== null && picked[1] > line.length && to === line.length) {
+      out += part(ctx, 'selection', ' ', (t) => highlight(t, true));   // the line break, selected
     }
     return out;
   };
 
+  const render = (ctx?: ViewContext): string[] => {
+    followCursor();
+    const out: string[] = [];
+    const wide = gutter();
+    if (ctx !== undefined) lexer?.update(text());
+    let start = 0;
+    if (lexer !== null) for (let y = 0; y < scrollY; y++) start += (lines[y] as string).length + 1;
+
+    for (let y = scrollY; y < lines.length && out.length < height; y++) {
+      const line = lines[y] as string;
+      const starts = rowsOf(y);
+      const current = ctx?.focused === true && y === cursor.y;
+      for (let row = y === scrollY ? scrollRow : 0; row < starts.length && out.length < height; row++) {
+        const to = starts[row + 1] ?? line.length;
+        let shown = ctx === undefined ? line.slice(starts[row], to) : draw(ctx, y, start, starts[row] as number, to);
+        if (!wrap) shown = sliceAnsi(shown, scrollX, scrollX + room());
+        if (ctx !== undefined) {
+          if (line === '' && lines.length === 1 && placeholder !== '' && !ctx.focused) {
+            shown = part(ctx, 'placeholder', placeholder, (t) => `\x1b[2m${t}\x1b[22m`);
+          }
+          if (current) shown = part(ctx, 'current', padEnd(shown, room()));
+        }
+        if (wide === 0) out.push(shown);
+        else {
+          const label = `${row === 0 ? String(y + 1).padStart(wide - 1) : ' '.repeat(wide - 1)} `;
+          out.push((ctx === undefined ? label
+            : part(ctx, 'line-number', label, (t) => `\x1b[2m${t}\x1b[22m`, current ? ['current'] : [])) + shown);
+        }
+      }
+      start += line.length + 1;
+    }
+    return out;
+  };
+
+  /** The place in the text a cell of the widget shows. */
+  const placeAt = (localX: number, localY: number): SelectionPoint => {
+    let y = scrollY;
+    let row = scrollRow + Math.max(0, localY);
+    while (y < lines.length - 1 && row >= rowsOf(y).length) {
+      row -= rowsOf(y).length;
+      y++;
+    }
+    row = Math.min(row, rowsOf(y).length - 1);
+    return { x: offsetAt(y, row, Math.max(0, localX - gutter()) + scrollX), y };
+  };
+
   const handleKey = (event: KeyEvent): boolean => {
     if (event === null || typeof event !== 'object') return false;
+    detached = false;
+    if (!VERTICAL.has(event.name)) goalCell = null;
+    if (readOnly && !(MOTIONS.has(event.name) || (event.ctrl && event.name === 'a'))) return false;
     const extend = event.shift === true;
     const { name } = event;
 
@@ -384,6 +646,13 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
         case 'a': anchor = { x: 0, y: 0 }; cursor = clampPoint({ x: Number.MAX_SAFE_INTEGER, y: lines.length - 1 }); return true;
         case 'left': return moveTo(wordBoundary(-1), extend);
         case 'right': return moveTo(wordBoundary(1), extend);
+        // The ends of the text rather than of the line.
+        case 'home': goalColumn = 0; return moveTo({ x: 0, y: 0 }, extend);
+        case 'end': {
+          const y = lines.length - 1;
+          goalColumn = (lines[y] as string).length;
+          return moveTo({ x: goalColumn, y }, extend);
+        }
         default: return false;
       }
     }
@@ -415,7 +684,11 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
       case 'backspace': return backspace();
       case 'delete': return forwardDelete();
       case 'return': insertText('\n'); return true;
-      case 'tab': insertText('  '); return true;
+      // Shift+Tab is left to the application: it is the way out.
+      case 'tab':
+        if (extend) return false;
+        insertText('  ');
+        return true;
       default: break;
     }
 
@@ -434,9 +707,49 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
     spec: {
       ...(typeof options.id === 'string' ? { id: options.id } : {}),
       focusable: true,
-      view: () => render().join('\n'),
-      onPaste: (text) => {
-        insertText(text);
+      view: (ctx) => {
+        if (!fixedWidth) width = Math.max(1, ctx.width);
+        return render(ctx).join('\n');
+      },
+      onLayout: (size) => {
+        if (!fixedHeight && size.height > 0) height = size.height;
+      },
+      onPaste: (pasted) => {
+        if (readOnly) return false;
+        insertText(pasted);
+        return true;
+      },
+      onMouse: (event) => {
+        if (event.wheel === null) return false;
+        detached = true;
+        return scrollRows(event.wheel === 'up' ? -3 : 3);
+      },
+      onClick: (event) => {
+        const at = placeAt(event.localX, event.localY);
+        goalCell = null;
+        moveTo(at, false);
+        goalColumn = cursor.x;
+        // Twice takes the word, three times the line.
+        if (event.count === 2) {
+          const line = lines[at.y] as string;
+          let from = at.x;
+          let to = at.x;
+          while (from > 0 && WORD.test(line[from - 1] as string)) from--;
+          while (to < line.length && WORD.test(line[to] as string)) to++;
+          anchor = { x: from, y: at.y };
+          cursor = { x: to, y: at.y };
+        } else if (event.count >= 3) {
+          anchor = { x: 0, y: at.y };
+          cursor = { x: (lines[at.y] as string).length, y: at.y };
+        }
+        return true;
+      },
+      onDrag: (event) => {
+        if (event.phase === 'start') {
+          moveTo(placeAt(event.localX - event.dx, event.localY - event.dy), false);
+        }
+        moveTo(placeAt(event.localX, event.localY), true);
+        goalColumn = cursor.x;
         return true;
       },
     } satisfies NodeSpec,
@@ -448,6 +761,7 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
 
     setValue(next: string): void {
       checkpoint(true);
+      detached = false;
       lines = (typeof next === 'string' ? next : '').split('\n');
       cursor = clampPoint(cursor);
       anchor = null;
@@ -476,5 +790,5 @@ export const createTextArea = (options: TextAreaOptions = {}): TextArea => {
     },
   };
 
-  return wired(api);
+  return wired(api, 'text-area', options);
 };

@@ -465,7 +465,7 @@ describe('createTextArea (v1.12.0)', () => {
     const editor = createTextArea({ value: 'one\ntwo', id: 'notes', now: () => 0 });
     expect(editor.spec.id).toBe('notes');
     expect(editor.spec.focusable).toBe(true);
-    expect((editor.spec.view as () => string)()).toBe('one\ntwo');
+    expect((editor.spec.view as (c: object) => string)({ focused: false, width: 30, height: 5 })).toBe('one\ntwo');
   });
 });
 
@@ -835,18 +835,18 @@ describe('every widget renders through its spec (v1.12.0)', () => {
   // application.
   it('renders a table, tabs, a modal and a palette from their specs', () => {
     const table = createDataTable<File>({ columns, rows: files, width: 30, height: 3 });
-    expect((table.spec.view as () => string)()).toContain('Name');
+    expect((table.spec.view as (c: object) => string)({ focused: false, width: 30, height: 5 })).toContain('Name');
 
     const tabs = createTabs({ tabs: [{ id: 'a', title: 'A', content: () => 'pane' }], id: 'nav' });
-    expect((tabs.spec.view as () => string)()).toContain('pane');
+    expect((tabs.spec.view as (c: object) => string)({ focused: false, width: 30, height: 5 })).toContain('pane');
     expect(tabs.spec.id).toBe('nav');
 
     const modal = createModal({ content: () => 'body', open: true, id: 'dlg' });
-    expect((modal.spec.view as () => string)()).toContain('body');
+    expect((modal.spec.view as (c: object) => string)({ focused: false, width: 30, height: 5 })).toContain('body');
     expect(modal.spec.id).toBe('dlg');
 
     const palette = createCommandPalette({ commands: [{ id: 'x', title: 'X' }], id: 'cmd' });
-    expect((palette.spec.view as () => string)()).toContain('X');
+    expect((palette.spec.view as (c: object) => string)({ focused: false, width: 30, height: 5 })).toContain('X');
     expect(palette.spec.id).toBe('cmd');
   });
 

@@ -9,6 +9,7 @@
  * @since 1.14.0
  */
 
+import type { ViewContext } from '../component.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 
 const MARK_ON = '\x1b[7m';
@@ -17,6 +18,22 @@ const MARK_OFF = '\x1b[27m';
 /** Reverse video while `on`, untouched otherwise. */
 export const highlight = (text: string, on: boolean): string => (
   on ? `${MARK_ON}${text}${MARK_OFF}` : text
+);
+
+/**
+ * A part of a widget, as the stylesheet draws it — or, with no stylesheet, as
+ * `plain` does. A terminal without colour still has to show where you are.
+ */
+export const part = (
+  ctx: ViewContext, name: string, text: string,
+  plain: (text: string) => string = (t) => t, state?: readonly string[],
+): string => (
+  ctx.styled === true && ctx.paint !== undefined ? ctx.paint(name, text, state) : plain(text)
+);
+
+/** The row or cell a widget's cursor is on. Quieter while focus is elsewhere. */
+export const cursorPart = (ctx: ViewContext, text: string): string => (
+  part(ctx, 'cursor', text, (t) => (ctx.focused ? highlight(t, true) : `\x1b[1m${t}\x1b[22m`))
 );
 
 /** A label cut to the room there is, never wrapped. */
@@ -39,4 +56,20 @@ export const exactly = (text: string, width: number): string => (
 /** A finite whole number, or `fallback`. */
 export const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
+);
+
+/**
+ * Tell the application what was chosen, if anything was and it asked.
+ *
+ * Reports whether it did, which is what makes `Enter` travel on when it did not.
+ */
+export const announce = (chosen: string | null, tell: ((value: string) => void) | undefined): boolean => {
+  if (chosen === null || typeof tell !== 'function') return false;
+  tell(chosen);
+  return true;
+};
+
+/** `row` with the tick box it starts with coloured by whether it is ticked. */
+export const ticked = (ctx: ViewContext, row: string, box: string, on: boolean): string => (
+  row.startsWith(box) ? part(ctx, on ? 'fill' : 'track', box) + row.slice(box.length) : row
 );

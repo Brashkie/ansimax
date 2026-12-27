@@ -57,6 +57,8 @@ export interface PromptInput {
   setRawMode?: (mode: boolean) => unknown;
   resume?: () => unknown;
   pause?: () => unknown;
+  /** Node's own: whether something was already reading. @since 1.14.1 */
+  readonly readableFlowing?: boolean | null;
   setEncoding?: (encoding: string) => unknown;
   on: (event: string, listener: (...args: unknown[]) => void) => unknown;
   removeListener: (event: string, listener: (...args: unknown[]) => void) => unknown;
@@ -231,6 +233,8 @@ export const runSession = <T>(
 
   return new Promise<T | typeof PROMPT_CANCELLED | typeof PROMPT_BACK>((resolve) => {
     let settled = false;
+    /** Whether it was this prompt that set the input flowing. */
+    let woken = false;
     let listener: ((...args: unknown[]) => void) | null = null;
 
     const teardown = (): void => {
@@ -244,6 +248,8 @@ export const runSession = <T>(
       }
       try {
         inp.setRawMode?.(false);
+        // Left flowing, it would keep the process alive after the last answer.
+        if (woken) inp.pause?.();
       } catch {
         /* ignore */
       }
@@ -303,6 +309,7 @@ export const runSession = <T>(
 
     try {
       inp.setRawMode?.(true);
+      woken = inp.readableFlowing !== true;
       inp.resume?.();
       inp.setEncoding?.('utf8');
       inp.on('data', listener);

@@ -22,6 +22,7 @@ import type { KeyEvent } from '../../input/index.js';
 import { BOX_CHARS, type BoxCharStyle } from '../../utils/box-chars.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
+import { cursorPart, part } from './shared.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -125,11 +126,12 @@ export const createSplit = (options: SplitOptions = {}): Split => {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
     ...(columns ? { width: 1 } : { height: 1 }),
-    view: (ctx) => (
-      columns
-        ? Array.from({ length: Math.max(1, ctx.height) }, () => glyph).join('\n')
-        : glyph.repeat(Math.max(1, ctx.width))
-    ),
+    view: (ctx) => {
+      const mark = ctx.focused ? cursorPart(ctx, glyph) : part(ctx, 'rule', glyph);
+      return columns
+        ? Array.from({ length: Math.max(1, ctx.height) }, () => mark).join('\n')
+        : mark.repeat(Math.max(1, ctx.width));
+    },
     onDrag: (event: NodeGestureEvent) => {
       const position = columns ? event.at.x : event.at.y;
       if (event.phase === 'start') {
@@ -209,5 +211,5 @@ export const createSplit = (options: SplitOptions = {}): Split => {
     reset(): void {
       move(whole(options?.at, Math.floor(total / 2)));
     },
-  });
+  }, 'split', options);
 };

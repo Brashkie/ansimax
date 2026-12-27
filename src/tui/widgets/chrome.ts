@@ -12,6 +12,8 @@
 
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
+import { alive, wake } from '../widget.js';
+import { part } from './shared.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -113,12 +115,13 @@ export const createStatusBar = (options: StatusBarOptions = {}): StatusBar => {
 
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    type: 'status-bar',
     height: 1,
     // No `focusable`: a Tab stop on a status bar is a Tab stop nobody wanted.
     view: (ctx) => render(ctx.width),
   };
 
-  return {
+  return alive({
     get spec(): NodeSpec {
       return spec;
     },
@@ -128,7 +131,7 @@ export const createStatusBar = (options: StatusBarOptions = {}): StatusBar => {
       if (Array.isArray(groups?.center)) center = [...groups.center];
       if (Array.isArray(groups?.right)) right = [...groups.right];
     },
-  };
+  });
 };
 
 // ── toasts ───────────────────────────────────────────────────────────────
@@ -182,12 +185,9 @@ export interface Toasts {
 /**
  * Marks that measure one cell.
  *
- * `✓` and `✗` are the obvious choices and both measure **two**: they are
- * East-Asian-ambiguous, and this library resolves ambiguous width to 2, which
- * is the conservative answer — reserving a cell too many leaves a gap, while
- * reserving one too few overlaps the next column. Correct, and it would put a
- * one-cell hole in every success notice. These are the nearest glyphs that
- * measure what they look like.
+ * Chosen while this library still measured `✓` and `✗` as two columns, which
+ * left a hole in every notice. It no longer does (v1.14.0), so `marks` can name
+ * those; these stay the default because applications already show them.
  */
 const DEFAULT_MARKS: Record<ToastKind, string> = {
   info: 'i',
@@ -199,15 +199,10 @@ const DEFAULT_MARKS: Record<ToastKind, string> = {
 /**
  * Transient notices, stacked.
  *
- * Expiry happens **on read**, not on a timer. A notice does not need to
- * disappear at the instant it expires — it needs to be gone the next time the
- * frame is drawn, and resolving it that way means no timer to clear, no
- * callback firing into a stopped app, and a test that can advance the clock by
- * a number instead of by waiting.
- *
- * That does mean a notice stays on screen until something else causes a
- * redraw. An application that wants them to vanish on their own schedules a
- * redraw, which it is already doing for its animations.
+ * What has expired is decided **on read**, against the clock, so a test can
+ * advance time by a number instead of by waiting. A timer only asks for the
+ * frame in which a notice is no longer there; it holds nothing up, and a notice
+ * nobody is showing asks nobody.
  *
  * @example
  * ```js
@@ -252,10 +247,11 @@ export const createToasts = (options: ToastsOptions = {}): Toasts => {
 
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
-    view: (ctx) => render(ctx.width).join('\n'),
+    type: 'toasts',
+    view: (ctx) => render(ctx.width).map((row, i) => part(ctx, `toast-${(live[i] as Toast).kind}`, row)),
   };
 
-  return {
+  return alive({
     get spec(): NodeSpec {
       return spec;
     },
@@ -274,6 +270,10 @@ export const createToasts = (options: ToastsOptions = {}): Toasts => {
       // Newest wins: a notice that arrived while three were up is the one the
       // reader is waiting for.
       if (live.length > max) live.splice(0, live.length - max);
+      if (life < 2 ** 31) {
+        const timer = setTimeout(() => wake(spec), life + 1);
+        (timer as unknown as { unref?: () => void }).unref?.();
+      }
       return id;
     },
 
@@ -286,5 +286,5 @@ export const createToasts = (options: ToastsOptions = {}): Toasts => {
     clear(): void {
       live = [];
     },
-  };
+  });
 };

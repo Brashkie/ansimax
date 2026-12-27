@@ -16,7 +16,7 @@
  * @since 1.14.0
  */
 
-import { charWidth, graphemes } from '../utils/helpers.js';
+import { charWidth, graphemes, plainAfter } from '../utils/helpers.js';
 
 /** The second column of a two-column glyph. */
 export const CONTINUATION = 0;
@@ -59,6 +59,8 @@ export interface CellPool {
   readonly styleIds: Map<string, number>;
   /** Per style: what an SGR sequence turns it into. */
   readonly after: (Map<string, number> | undefined)[];
+  /** Per base style: what a text style looks like on top of it. */
+  readonly over: (Map<number, number> | undefined)[];
   /** Per style: how a *blank* cell of it looks, so invisible ink compares equal. */
   readonly blank: number[];
   /** `from` then `to` → the cheapest escape between them. */
@@ -71,7 +73,7 @@ export interface CellPool {
 
 const createPool = (): CellPool => {
   const pool: CellPool = {
-    styles: [], styleIds: new Map(), after: [], blank: [], transitions: [],
+    styles: [], styleIds: new Map(), after: [], over: [], blank: [], transitions: [],
     clusters: [], clusterIds: new Map(), overhang: [],
   };
   internStyle(pool, { fg: 0, bg: 0, ul: 0, attrs: 0, link: '' });   // number 0
@@ -96,6 +98,64 @@ const internStyle = (pool: CellPool, s: Style): number => {
     pool.blank[id] = internStyle(pool, { ...s, ul: 0 });
   }
   return id;
+};
+
+/**
+ * A text style on top of a base one: what the text says wins, and what it
+ * leaves alone comes from underneath. It is what makes a reset inside a panel
+ * go back to the panel's colours and not to the terminal's.
+ */
+const composed = (within: CellPool, base: number, text: number): number => {
+  if (base === 0) return text;
+  let row = within.over[base];
+  if (row === undefined) {
+    row = new Map();
+    within.over[base] = row;
+  }
+  const known = row.get(text);
+  if (known !== undefined) return known;
+  const under = within.styles[base] as Style;
+  const top = within.styles[text] as Style;
+  const id = internStyle(within, {
+    fg: top.fg === 0 ? under.fg : top.fg,
+    bg: top.bg === 0 ? under.bg : top.bg,
+    ul: top.ul === 0 ? under.ul : top.ul,
+    attrs: under.attrs | top.attrs,
+    link: top.link === '' ? under.link : top.link,
+  });
+  row.set(text, id);
+  return id;
+};
+
+/** A style, spelt out for something that is not a terminal. */
+export const cellLook = (within: CellPool, id: number): {
+  fg: { kind: number; value: number };
+  bg: { kind: number; value: number };
+  bold: boolean; dim: boolean; italic: boolean; underline: boolean; strike: boolean; inverse: boolean;
+} => {
+  const { fg, bg, attrs } = within.styles[id] as Style;
+  // Kinds are 0 for the default, 1 and 2 for an index, 3 for an RGB value.
+  const split = (c: number): { kind: number; value: number } => ({ kind: c >>> 24, value: c & 0xffffff });
+  const has = (bits: number): boolean => (attrs & bits) !== 0;
+  return {
+    fg: split(fg),
+    bg: split(bg),
+    bold: has(BOLD),
+    dim: has(DIM),
+    italic: has(ITALIC),
+    underline: has(UNDERLINE_MASK),
+    strike: has(STRIKE),
+    inverse: has(INVERSE),
+  };
+};
+
+/** The number of the style `sample`'s first character is drawn in. */
+export const styleOf = (within: CellPool, sample: string, base = 0): number => {
+  const cell: CellGrid = {
+    width: 1, height: 1, pool: within, glyphs: new Uint32Array(1).fill(SPACE), styles: new Uint32Array(1),
+  };
+  paintRow(cell, sample, 0, 0, { base });
+  return cell.styles[0] as number;
 };
 
 /**
@@ -402,6 +462,8 @@ export interface PaintOptions {
    * Default none: every cell is painted.
    */
   transparent?: number;
+  /** The style the text sits on: its colours wherever the text names none. */
+  base?: number;
 }
 
 /**
@@ -425,7 +487,10 @@ export const paintRow = (
   const n = text.length;
 
   let column = x;
-  let style = 0;
+  const under = opts.base ?? 0;
+  // What the escapes say, and what that looks like here.
+  let said = 0;
+  let style = under;
   // Sequences this does not model — an image, a cursor save — ride along with
   // the glyph after them, so they are neither lost nor counted as columns.
   let carried = '';
@@ -483,23 +548,25 @@ export const paintRow = (
       const end = escapeEnd(text, i);
       const kind = text.charCodeAt(i + 1);
       if (kind === 0x5b && text.charCodeAt(end - 1) === 0x6d) {
-        let memo = within.after[style];
+        let memo = within.after[said];
         if (memo === undefined) {
           memo = new Map();
-          within.after[style] = memo;
+          within.after[said] = memo;
         }
         const body = text.slice(i + 2, end - 1);
         let next = memo.get(body);
         if (next === undefined) {
-          next = internStyle(within, applySgr(within.styles[style] as Style, body));
+          next = internStyle(within, applySgr(within.styles[said] as Style, body));
           memo.set(body, next);
         }
-        style = next;
+        said = next;
+        style = composed(within, under, said);
       } else if (kind === 0x5d && text.startsWith('8;', i + 2)) {
         const tail = text.charCodeAt(end - 1) === 0x07 ? 1 : 2;
         const target = text.slice(i + 4, end - tail);
         const link = target.endsWith(';') ? '' : target;
-        style = internStyle(within, { ...within.styles[style] as Style, link });
+        said = internStyle(within, { ...within.styles[said] as Style, link });
+        style = composed(within, under, said);
       } else {
         carried += text.slice(i, end);
       }
@@ -517,13 +584,7 @@ export const paintRow = (
       continue;
     }
 
-    // Up to the next plain ASCII character, which always starts a new glyph.
-    let end = i + 1;
-    while (end < n) {
-      const c = text.charCodeAt(end);
-      if (c === 0x1b || (c >= 0x20 && c < 0x7f)) break;
-      end++;
-    }
+    const end = plainAfter(text, i);
     const chunk = text.slice(i, end);
     const only = chunk.codePointAt(0) as number;
     if (carried === '' && chunk.length === (only > 0xffff ? 2 : 1)) {

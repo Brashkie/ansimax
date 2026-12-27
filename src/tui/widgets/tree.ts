@@ -37,9 +37,10 @@
 import type { KeyEvent } from '../../input/index.js';
 import { TREE_INDENT, treeChars, type TreeStyle } from '../../trees/chars.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
-import type { NodeGestureEvent, NodeSpec } from '../component.js';
+import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
+import { cursorPart, part } from './shared.js';
 
 /**
  * One node of the structure the tree draws.
@@ -65,6 +66,11 @@ export interface TreeItem<T = unknown> {
   expandable?: boolean;
   /** Anything the caller wants back with the selection. */
   data?: T;
+  /**
+   * Draw the label when it depends on how the application looks, through
+   * `ctx.paint`. It has to be as wide as {@link label}. @since 1.14.1
+   */
+  draw?: (ctx: ViewContext) => string;
 }
 
 /** What is selected right now. @since 1.12.1 */
@@ -205,8 +211,11 @@ const isBranch = <T>(node: TreeItem<T>): boolean =>
  * @since 1.12.1
  */
 export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
+  // Stated, these hold; left out, they are whatever box it is given.
+  const fixedHeight = Number.isFinite(options?.height);
+  const fixedWidth = Number.isFinite(options?.width);
   const height = Math.max(1, whole(options?.height, 10));
-  const width = Math.max(1, whole(options?.width, 40));
+  let width = Math.max(1, whole(options?.width, 40));
   const guides = options?.guides !== false;
   const chars = treeChars(options?.style);
   // With guides on the indentation *is* the connector, so its width is the
@@ -378,7 +387,7 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
     return parts.reverse().join('');
   };
 
-  const render = (): string[] => {
+  const render = (ctx?: ViewContext): string[] => {
     const all = rows();
     const view = scroll.viewport;
     const out: string[] = [];
@@ -389,9 +398,14 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
     for (let at = view.start; at < view.end && at < all.length; at++) {
       const row = all[at] as Row<T>;
       const twisty = row.branch ? `${expanded.has(row.node.id) ? open : closed} ` : '';
-      const text = `${prefixOf(all, at)}${twisty}${row.node.label}`;
+      const prefix = prefixOf(all, at);
+      const text = `${ctx === undefined ? prefix : part(ctx, 'guide', prefix)}${twisty}${
+        ctx !== undefined && typeof row.node.draw === 'function' ? row.node.draw(ctx) : row.node.label}`;
       const shown = visibleLen(text) > width ? truncateAnsi(text, width) : text;
-      out.push(padEnd(shown, width));
+      const line = padEnd(shown, width);
+      out.push(ctx !== undefined && at === scroll.cursor ? cursorPart(ctx, padEnd(
+        truncateAnsi(`${prefix}${twisty}${row.node.label}`, width), width,
+      )) : line);
     }
     return out;
   };
@@ -540,7 +554,14 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
-    view: () => render().join('\n'),
+    view: (ctx) => {
+      if (!fixedWidth) width = Math.max(1, ctx.width);
+      return render(ctx).join('\n');
+    },
+    onLayout: (size) => {
+      if (!fixedHeight && size.height > 0) scroll.setHeight(size.height);
+    },
+    onMouse: (event) => event.wheel !== null && scroll.scrollRows(event.wheel === 'up' ? -3 : 3),
     onClick: (event: NodeGestureEvent) => {
       const all = rows();
       const at = scroll.viewport.start + event.localY;
@@ -567,5 +588,5 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
   // change to it, and firing `onChange` from the factory would call back
   // before the caller holds the object it is being told about.
   selectedId = current()?.node.id ?? null;
-  return wired(api);
+  return wired(api, 'tree', options);
 };
