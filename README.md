@@ -15,9 +15,9 @@ _Colour · gradients · ASCII art · layout · charts · images · prompts · a 
 <table align="center">
 <tr>
 <td align="center"><strong>0</strong><br/><sub>runtime deps</sub></td>
-<td align="center"><strong>508</strong><br/><sub>exports</sub></td>
-<td align="center"><strong>5,563</strong><br/><sub>tests</sub></td>
-<td align="center"><strong>43</strong><br/><sub>widgets</sub></td>
+<td align="center"><strong>514</strong><br/><sub>exports</sub></td>
+<td align="center"><strong>5,599</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>48</strong><br/><sub>widgets</sub></td>
 <td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
 <td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
 <td align="center"><strong>≥18</strong><br/><sub>Node</sub></td>
@@ -32,7 +32,7 @@ _Colour · gradients · ASCII art · layout · charts · images · prompts · a 
 
 <div align="center">
 
-<img src="media/tui-trailer.gif" alt="Games, landscapes and effects running in a terminal" width="860"/>
+<img src="media/tui-trailer.gif" alt="Anime, games and landscapes running in a terminal" width="860"/>
 
 <sub>Everything above is text in a terminal, drawn with ansimax. [Video](media/tui-trailer.mp4) · [play them](docs/arcade.md)</sub>
 
@@ -115,6 +115,43 @@ console.log(themes.primary('cyberpunk primary'));
 
 ---
 
+## 🎌 Anime, in a terminal
+
+Drawn and animated with ansimax, a frame at a time. No image files: eight pixels share each
+character, and what you see is text.
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Awakening</strong><br/><img src="media/tui-awakening.gif" alt="Awakening" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Duel</strong><br/><img src="media/tui-duel.gif" alt="Duel" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Spell</strong><br/><img src="media/tui-spell.gif" alt="Spell" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Summer</strong><br/><img src="media/tui-summer.gif" alt="Summer" width="420"/></td>
+</tr>
+</table>
+
+And letters that move, of the kind any keyboard has:
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Inked</strong><br/><img src="media/tui-inked.gif" alt="Inked" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Ring</strong><br/><img src="media/tui-ring.gif" alt="Ring" width="420"/></td>
+</tr>
+</table>
+
+Your own animations play too. Any GIF, PNG, JPEG or video:
+
+```bash
+node node_modules/ansimax/examples/arcade/play.mjs cat.gif             # PNG, JPEG or GIF
+node node_modules/ansimax/examples/arcade/play.mjs photo.png ascii
+node node_modules/ansimax/examples/arcade/play.mjs film.mp4 ascii         # any video, if ffmpeg is installed
+```
+
+All of them, and how they are made: **[docs/arcade.md](docs/arcade.md)**.
+
+---
+
 ## 🕹️ Games, landscapes and effects
 
 Half a character is a pixel, so a terminal is a screen. Five games to play, four
@@ -130,16 +167,12 @@ node node_modules/ansimax/examples/arcade/index.mjs
 <td align="center" width="50%" valign="top"><strong>Maze</strong><br/><img src="media/tui-maze.gif" alt="Maze" width="420"/></td>
 </tr>
 <tr>
-<td align="center" width="50%" valign="top"><strong>Starship</strong><br/><img src="media/tui-starship.gif" alt="Starship" width="420"/></td>
 <td align="center" width="50%" valign="top"><strong>Bricks</strong><br/><img src="media/tui-bricks.gif" alt="Bricks" width="420"/></td>
-</tr>
-<tr>
 <td align="center" width="50%" valign="top"><strong>Andes</strong><br/><img src="media/tui-andes.gif" alt="Andes" width="420"/></td>
-<td align="center" width="50%" valign="top"><strong>City in the rain</strong><br/><img src="media/tui-city.gif" alt="City in the rain" width="420"/></td>
 </tr>
 <tr>
+<td align="center" width="50%" valign="top"><strong>City in the rain</strong><br/><img src="media/tui-city.gif" alt="City in the rain" width="420"/></td>
 <td align="center" width="50%" valign="top"><strong>Planet</strong><br/><img src="media/tui-planet.gif" alt="Planet" width="420"/></td>
-<td align="center" width="50%" valign="top"><strong>Fire</strong><br/><img src="media/tui-fire.gif" alt="Fire" width="420"/></td>
 </tr>
 </table>
 
@@ -163,7 +196,7 @@ const ball = createStage({
 await createApp({ root: ball.spec }).done;             // Ctrl+C
 ```
 
-All fifteen, their keys, and how to write a game: **[docs/arcade.md](docs/arcade.md)**.
+All of them, their keys, and how to write a game: **[docs/arcade.md](docs/arcade.md)**.
 
 ---
 
@@ -234,6 +267,23 @@ await app.done;
 <td align="center" width="50%"><strong>Menus, tabs, dialogs</strong><br/><img src="media/tui-overlays.png" alt="Menus, tabs, dialogs" width="420"/></td>
 </tr>
 </table>
+
+<table>
+<tr>
+<td align="center" width="50%"><strong>Somebody who talks, and answers to choose</strong><br/><img src="media/tui-story.gif" alt="Somebody who talks, and answers to choose" width="420"/></td>
+<td align="center" width="50%"><strong>Pictures and GIFs, four ways</strong><br/><img src="media/tui-picture.gif" alt="Pictures and GIFs, four ways" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%"><strong>Titles with effects</strong><br/><img src="media/tui-banners.gif" alt="Titles with effects" width="420"/></td>
+<td align="center" width="50%"><strong>Cards from column to column</strong><br/><img src="media/tui-kanban.gif" alt="Cards from column to column" width="420"/></td>
+</tr>
+</table>
+
+<div align="center">
+
+<img src="media/tui-activity.gif" alt="A year of commits" width="860"/>
+
+</div>
 
 <table>
 <tr>
@@ -422,7 +472,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,563 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,599 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -444,7 +494,7 @@ For a full-screen application, these are the frameworks people reach for:
 | Bracketed paste | ✅ (v1.12.1) | ✅ | ✅ | ✅ |
 | Kitty keyboard protocol | opt-in (v1.12.1) | ✅ | **auto-detected** | ✅ |
 | Command palette | ✅ | ✅ | — | — |
-| Widgets in the box | **43** | ✅ | via packages | a basic set |
+| Widgets in the box | **48** | ✅ | via packages | a basic set |
 | Themes for every widget | ✅ (v1.14.1) | ✅ | — | — |
 | Syntax highlighting in the editor | ✅ (v1.14.1) | ✅ | — | via crates |
 | Diff, hex and JSON viewers | ✅ (v1.14.1) | partial | — | via crates |
@@ -465,7 +515,7 @@ written from the formats rather than wrapped from elsewhere.
 | | |
 |---|---|
 | **[Widgets](docs/widgets.md)** | Every widget with its picture and its code |
-| **[Games, landscapes and effects](docs/arcade.md)** | Fifteen scenes, how to play them, and how to draw your own |
+| **[Anime, games, landscapes and letters](docs/arcade.md)** | Twenty-three scenes, how to play them, and how to draw your own |
 | **[Gallery](docs/gallery.md)** | Everything else, feature by feature, with a runnable example each |
 | **[Examples](docs/examples.md)** | Programs to run, and snippets by module in TypeScript, ESM and CommonJS |
 | **[Configuration and errors](docs/reference.md)** | Global options, and every `ANSIMAX_*` code |
@@ -516,8 +566,8 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **17** | Layout engine, forms, and the rest of the gallery | 11/11 |
 | ✅ | **18** | Cell renderer, grids, and a test driver | 16/16 |
 
-**Phase 18, extended in v1.15.0** — the renderer rebuilt on cells, two-axis layout,
-themes for whole applications, 43 widgets that work by being in the tree, and
+**Phase 18, extended in v1.15.1** — the renderer rebuilt on cells, two-axis layout,
+themes for whole applications, 48 widgets that work by being in the tree, and
 `createPilot` to test an application with.
 
 **Phase 16 is a separate project, not a release of this package.** AXB is a
@@ -552,18 +602,18 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](CHANGELOG.md)**.
 
-### v1.15.0 — Games, pages of widgets, tables that scroll sideways, and documents
+### v1.15.1 — Anime, letters that move, and five new widgets
 
-- **`createStage`** puts pixels that move in an application, and `examples/arcade` has five
-  games, four landscapes and six effects made with it.
-- **Tabs hold widgets**, not only text, and each page keeps its state.
-- **Tables scroll sideways**, with `fixedColumns` and `fixedRows` that stay. Before,
-  columns past the edge could not be reached.
-- **`createMarkdownViewer`** reads documents that link to each other, with a way back
-  and a table of contents.
-- **`createProgressBar({ eta: true })`** says how long is left.
-- **Markdown folds to its width**, with `wrap: true` or inside a widget.
-- **A table of 60 columns draws in 41 µs**, from 315.
+- **`createImage`** shows a PNG, a JPEG or an animated GIF, as big as there is room for.
+- **`createBanner`** is a title with an effect: fire, glitch, rain, wave and four more.
+- **`createDialogue`** is somebody talking, a letter at a time, with answers to choose.
+- **`createKanban`** has cards that go from column to column, by keyboard or by mouse.
+- **`createActivity`** is a year of days, darker where there was more.
+- **`createStage`** draws in four modes, eight pixels to a character, with smooth shapes.
+- **`decodeGIF`** reads animated GIF, written from the format.
+- **Fixed:** the last letter of a `gradient` came out in its first colour, and
+  `loader.tasks` wiped each task it finished.
+- **Every picture of the guides is new**, and taken by a script.
 
 ## 🤝 Contributing
 

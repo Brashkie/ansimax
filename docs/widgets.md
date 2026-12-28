@@ -410,7 +410,126 @@ const radar = createStage({
 await createApp({ root: { border: 'rounded', title: 'radar', children: [radar.spec] } }).done;
 ```
 
-Fifteen of them to play and to read, and everything it can do: **[arcade.md](arcade.md)**.
+Twenty-three made with it, and everything it can do: **[arcade.md](arcade.md)**.
+
+## Pictures and animations
+
+`createImage`
+
+A PNG, a JPEG, a GIF or your own pixels, as big as there is room for. One with several
+frames plays while it is on screen; `Space` stops it, and `←` and `→` go one at a time.
+
+<img src="../media/tui-picture.gif" alt="One animation, four ways" width="760"/>
+
+```js
+import { createApp, createImage } from 'ansimax';
+
+const cat = createImage({
+  source: 'cat.gif',       // a path, the bytes of a file, a grid of pixels, or several
+  mode: 'fine',            // fine · blocks · ascii · braille
+  fit: 'contain',          // contain · cover · stretch
+});
+await createApp({ root: { border: 'rounded', title: 'cat', children: [cat.spec] } }).done;
+```
+
+`pause`, `seek`, `setSource`, `loop`, `speed` and `onEnd` do what they say.
+
+## Titles with effects
+
+`createBanner`
+
+Big letters, or a drawing of your own in characters, that move.
+
+<img src="../media/tui-banners.gif" alt="Six of the effects" width="640"/>
+
+```js
+import { createApp, createBanner } from 'ansimax';
+
+const title = createBanner({
+  text: 'hello',
+  effect: 'fire',          // flow · shine · wave · decode · glitch · fire · rain · type · none
+});
+const cat = createBanner({ text: '', effect: 'wave', art: [' /\\_/\\ ', '( o.o )', ' > ^ < '] });
+
+await createApp({ root: { layout: 'rows', children: [title.spec, cat.spec] } }).done;
+```
+
+## Somebody who talks
+
+`createDialogue`
+
+One line at a time, a letter at a time, with a portrait beside it if there is one. `Enter`
+finishes the line and then goes on, and the arrows choose an answer. With `goto`, a story
+has branches.
+
+<img src="../media/tui-story.gif" alt="A conversation with two answers" width="640"/>
+
+```js
+import { createDialogue } from 'ansimax';
+
+const talk = createDialogue({
+  lines: [
+    { name: 'Kaede', text: 'So. What do we do?', choices: [
+      { label: 'Close it, quietly.' },
+      { label: 'Go in.', goto: 'fight' },
+    ] },
+    { name: 'Kaede', text: 'You have never done anything quietly.', goto: null },
+    { id: 'fight', name: 'Kaede', text: 'I was hoping you would say that.' },
+  ],
+  onEnd: () => console.log('the end'),
+});
+
+talk.next();                     // says the rest of the line
+talk.handleKey({ name: 'down' });
+talk.next();
+console.log(talk.line.id);       // fight
+```
+
+A `portrait` is any node: a `createImage`, or a `createStage` that moves its mouth.
+
+## Cards in columns
+
+`createKanban`
+
+The arrows choose a card and `Shift` takes it along; so do `H`, `J`, `K` and `L`, for the
+terminals that keep `Shift` with an arrow for themselves. With the mouse, drag it.
+
+<img src="../media/tui-kanban.gif" alt="A board with four columns" width="640"/>
+
+```js
+import { createKanban } from 'ansimax';
+
+const board = createKanban({
+  columns: [
+    { id: 'todo', title: 'To do', cards: [{ id: 'csv', title: 'Export to CSV', note: 'api' }] },
+    { id: 'doing', title: 'Doing', limit: 2, cards: [] },
+    { id: 'done', title: 'Done', cards: [] },
+  ],
+  onMove: ({ card, from, to }) => console.log(`${card.title}: ${from} > ${to}`),
+});
+board.move('csv', 'doing');                    // Export to CSV: todo > doing
+console.log(board.columns[1].cards.length);    // 1
+```
+
+## A year of days
+
+`createActivity`
+
+How much there was on each day, a week to a column. As many weeks as fit, up to a year. The
+levels come from the days that had something, so one enormous day does not dim the rest.
+
+<img src="../media/tui-activity.gif" alt="A year of commits" width="760"/>
+
+```js
+import { createActivity } from 'ansimax';
+
+const commits = createActivity({
+  end: '2026-12-31',
+  data: { '2026-12-24': 1, '2026-12-27': 14, '2026-12-28': 9 },
+  describe: (date, count) => `${count} commits on ${date}`,
+});
+console.log(commits.total);      // 24
+```
 
 ## Themes
 

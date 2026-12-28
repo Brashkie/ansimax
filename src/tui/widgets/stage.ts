@@ -9,7 +9,7 @@
  * @since 1.15.0
  */
 
-import { adaptiveBg, adaptiveFg, colorLevel } from '../../colors/internal.js';
+import { cellSize, mosaicMode, mosaicRows, type MosaicMode } from '../../images/mosaic.js';
 import type { KeyEvent } from '../../input/index.js';
 import type { NodeSpec } from '../component.js';
 import { wake, wired, type Widget, type WidgetOptions } from '../widget.js';
@@ -29,6 +29,11 @@ export interface Pixels {
   rect(x: number, y: number, width: number, height: number, color: number, alpha?: number): void;
   /** A filled circle with soft edges. */
   disc(x: number, y: number, radius: number, color: number, alpha?: number): void;
+  /**
+   * A filled shape with smooth edges, from its corners as `[x, y, x, y, …]`.
+   * Where it crosses itself stays full. @since 1.15.1
+   */
+  polygon(points: readonly number[], color: number, alpha?: number): void;
   line(x0: number, y0: number, x1: number, y1: number, color: number, alpha?: number): void;
   /**
    * A drawing made of rows of characters, each looked up in `palette`. What the
@@ -41,6 +46,11 @@ export interface Pixels {
 export interface StageOptions extends WidgetOptions<number> {
   /** Draw a frame. `time` and `step` are in seconds: since the start, and since the last. */
   draw: (pixels: Pixels, time: number, step: number) => void;
+  /**
+   * How the pixels are drawn: `'blocks'`, `'fine'`, `'ascii'` or `'braille'`. All
+   * but the first hold twice as many each way. Default `'blocks'`. @since 1.15.1
+   */
+  mode?: MosaicMode;
   /** Pixels across and down. Default as many as its box holds. */
   width?: number;
   height?: number;
@@ -67,12 +77,73 @@ export interface PixelStage extends Widget<number> {
 /** `under` with `over` on it, `alpha` of the way. */
 const blend = (under: number, over: number, alpha: number): number => {
   if (alpha <= 0) return under;
+  if (alpha >= 1) return over;
   const a = Math.round(alpha * 256);
   // Red and blue at once, with a byte between them for what they carry.
   const rb = under & 0xff00ff;
   const g = under & 0x00ff00;
   return (((rb + ((((over & 0xff00ff) - rb) * a) >> 8)) & 0xff00ff)
     | ((g + ((((over & 0x00ff00) - g) * a) >> 8)) & 0x00ff00)) >>> 0;
+};
+
+const LINES = 4;
+
+/**
+ * How much of each pixel a shape covers.
+ *
+ * Four lines are drawn through every row of pixels. Along each, how far across
+ * the shape starts and stops is exact, so near-vertical edges are smooth whatever
+ * their slope and only near-horizontal ones are in steps, of a quarter.
+ */
+const fillPolygon = (
+  points: readonly number[], width: number, height: number,
+  put: (x: number, y: number, cover: number) => void,
+): void => {
+  const count = points.length >> 1;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const y = points[i * 2 + 1] as number;
+    if (!Number.isFinite(y) || !Number.isFinite(points[i * 2])) return;
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  const covered = new Float32Array(width);
+  for (let py = Math.max(0, Math.floor(top)); py < Math.min(height, bottom); py++) {
+    let first = width;
+    let end = 0;
+    for (let line = 0; line < LINES; line++) {
+      const y = py + (line + 0.5) / LINES;
+      const crossings: [x: number, way: number][] = [];
+      for (let i = 0; i < count; i++) {
+        const j = i + 1 === count ? 0 : i + 1;
+        const y0 = points[i * 2 + 1] as number;
+        const y1 = points[j * 2 + 1] as number;
+        if (y0 <= y === y1 <= y) continue;
+        const x0 = points[i * 2] as number;
+        crossings.push([x0 + ((y - y0) / (y1 - y0)) * ((points[j * 2] as number) - x0), y1 > y0 ? 1 : -1]);
+      }
+      crossings.sort((a, b) => a[0] - b[0]);
+      let inside = 0;
+      crossings.forEach(([x, way], i) => {
+        inside += way;
+        if (inside === 0) return;
+        const from = Math.max(0, x);
+        const to = Math.min(width, (crossings[i + 1] as [number, number])[0]);
+        if (to <= from) return;
+        const last = Math.min(width - 1, Math.floor(to));
+        first = Math.min(first, Math.floor(from));
+        end = Math.max(end, last + 1);
+        for (let px = Math.floor(from); px <= last; px++) {
+          covered[px] = (covered[px] as number) + (Math.min(to, px + 1) - Math.max(from, px)) / LINES;
+        }
+      });
+    }
+    for (let px = first; px < end; px++) {
+      put(px, py, Math.min(1, covered[px] as number));
+      covered[px] = 0;
+    }
+  }
 };
 
 const createPixels = (width: number, height: number): Pixels => {
@@ -114,6 +185,12 @@ const createPixels = (width: number, height: number): Pixels => {
         }
       }
     },
+    polygon(points, color, alpha = 1): void {
+      fillPolygon(points, width, height, (px, py, cover) => {
+        const at = py * width + px;
+        data[at] = blend(data[at] as number, color, cover * alpha);
+      });
+    },
     line(x0, y0, x1, y1, color, alpha = 1): void {
       const steps = Math.min(10_000, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1)));
       for (let i = 0; i <= steps; i++) set(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, color, alpha);
@@ -127,67 +204,6 @@ const createPixels = (width: number, height: number): Pixels => {
       });
     },
   };
-};
-
-// The code of each colour, which a frame asks for thousands of times. Made anew
-// when the terminal turns out to have more colours or fewer.
-let codesFor = -1;
-let fgCodes = new Map<number, string>();
-let bgCodes = new Map<number, string>();
-const code = (color: number, back: boolean): string => {
-  const codes = back ? bgCodes : fgCodes;
-  let known = codes.get(color);
-  if (known === undefined) {
-    if (codes.size > 32_768) codes.clear();
-    known = (back ? adaptiveBg : adaptiveFg)(color >> 16, (color >> 8) & 255, color & 255);
-    codes.set(color, known);
-  }
-  return known;
-};
-
-const SHADES = ' ·:-=+*#%@';
-const light = (color: number): number => (
-  ((color >> 16) * 54 + ((color >> 8) & 255) * 183 + (color & 255) * 19) / 65_536
-);
-
-/** The pixels as rows of text, two of them to a character. */
-const rowsOf = ({ width, height, data }: Pixels): string[] => {
-  const level = colorLevel();
-  if (level !== codesFor) {
-    codesFor = level;
-    fgCodes = new Map();
-    bgCodes = new Map();
-  }
-  const out: string[] = [];
-  for (let y = 0; y < height; y += 2) {
-    let row = '';
-    let above = -1;
-    let below = -1;
-    for (let x = 0; x < width; x++) {
-      const a = data[y * width + x] as number;
-      const b = y + 1 < height ? data[(y + 1) * width + x] as number : 0;
-      if (level === 0) {
-        // With no colour, how light it is still says what it is.
-        row += SHADES[Math.min(SHADES.length - 1, Math.floor(((light(a) + light(b)) / 2) * SHADES.length))];
-        continue;
-      }
-      if (b !== below) {
-        row += code(b, true);
-        below = b;
-      }
-      if (a === b) {
-        row += ' ';
-        continue;
-      }
-      if (a !== above) {
-        row += code(a, false);
-        above = a;
-      }
-      row += '▀';
-    }
-    out.push(level === 0 ? row : `${row}\x1b[0m`);
-  }
-  return out;
 };
 
 /**
@@ -218,6 +234,8 @@ export const createStage = (options: StageOptions): PixelStage => {
   const draw = typeof options?.draw === 'function' ? options.draw : () => {};
   const clock = typeof options?.now === 'function' ? options.now : () => performance.now();
   const interval = 1000 / Math.min(60, Math.max(1, Number.isFinite(options?.fps) ? options.fps as number : 30));
+  const mode = mosaicMode(options?.mode);
+  const [across, down] = cellSize(mode);
   const fixedWidth = Number.isFinite(options?.width) ? Math.max(1, whole(options.width, 1)) : null;
   const fixedHeight = Number.isFinite(options?.height) ? Math.max(1, whole(options.height, 1)) : null;
 
@@ -241,7 +259,7 @@ export const createStage = (options: StageOptions): PixelStage => {
       stale = false;
       step = 0;
       draw(pixels, time, by);
-      rows = rowsOf(pixels);
+      rows = mosaicRows(pixels, mode);
     }
     return rows;
   };
@@ -249,12 +267,12 @@ export const createStage = (options: StageOptions): PixelStage => {
   const spec: NodeSpec = {
     ...(typeof options?.id === 'string' ? { id: options.id } : {}),
     focusable: true,
-    width: fixedWidth ?? '1fr',
-    height: fixedHeight === null ? '1fr' : Math.ceil(fixedHeight / 2),
+    width: fixedWidth === null ? '1fr' : Math.ceil(fixedWidth / across),
+    height: fixedHeight === null ? '1fr' : Math.ceil(fixedHeight / down),
     view: () => frame(),
     onLayout: (box) => {
-      const width = fixedWidth ?? box.width;
-      const height = fixedHeight ?? box.height * 2;
+      const width = fixedWidth ?? box.width * across;
+      const height = fixedHeight ?? box.height * down;
       if (width === pixels.width && height === pixels.height) return;
       pixels = createPixels(width, height);
       rows = [];

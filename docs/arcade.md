@@ -1,16 +1,17 @@
 <div align="center">
 
-# 🕹️ Games, landscapes and effects
+# 🕹️ Anime, games, landscapes and letters
 
 All of it is text in a terminal.
 
 **English** · [Español](arcade.es.md) · [← README](../README.md)
 
-<img src="../media/tui-trailer.gif" alt="Ten scenes, one after another" width="720"/>
+<img src="../media/tui-trailer.gif" alt="Twelve scenes, one after another" width="720"/>
 
 </div>
 
-Five games to play, four landscapes and six effects. They come with the package, so
+Four pieces of anime, five games to play, four landscapes, six effects and four made of
+letters. They come with the package, so
 there is nothing else to install:
 
 ```bash
@@ -28,6 +29,48 @@ node node_modules/ansimax/examples/arcade/index.mjs llama      # straight to one
 
 A pixel is half a character, so the bigger the window and the smaller the font, the more
 there is to see. They look best in a terminal with 24-bit colour.
+
+## Anime
+
+Kaede and the rest were made for this. She is a function: `Kaede(pixels, x, y, size, { open,
+power, talk, wind })` draws her wherever she is needed, with her eyes shut or on fire.
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Awakening</strong><br/><img src="../media/tui-awakening.gif" alt="Awakening" width="420"/><br/><sub>Her eyes are shut. Then they are not: light, fire and lines that run out from behind her.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Duel</strong><br/><img src="../media/tui-duel.gif" alt="Duel" width="420"/><br/><sub>Two swords under a red moon, and one move. The picture turns into ink and paper for as long as it lasts.</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Spell</strong><br/><img src="../media/tui-spell.gif" alt="Spell" width="420"/><br/><sub>A circle that turns, letters nobody can read, and what comes out of it.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Summer</strong><br/><img src="../media/tui-summer.gif" alt="Summer" width="420"/><br/><sub>Clouds the size of cities, two friends on a hill, and the last train far below.</sub></td>
+</tr>
+</table>
+
+## Letters that move
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Inked</strong><br/><img src="../media/tui-inked.gif" alt="Inked" width="420"/><br/><sub>The awakening, in ASCII. Each letter is the one whose ink falls where the light is.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Ring</strong><br/><img src="../media/tui-ring.gif" alt="Ring" width="420"/><br/><sub>A solid, turning and lit from above, made of nothing but letters.</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Dotted</strong><br/><img src="../media/tui-dotted.gif" alt="Dotted" width="420"/><br/><sub>The duel, in braille dots.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Downpour</strong><br/><img src="../media/tui-downpour.gif" alt="Downpour" width="420"/><br/><sub>It rains characters.</sub></td>
+</tr>
+</table>
+
+## Your own animations
+
+Any PNG, JPEG, GIF or video plays in the terminal. `m` changes how it is drawn, `space` stops it,
+and `←` and `→` go a frame at a time:
+
+```bash
+node node_modules/ansimax/examples/arcade/play.mjs cat.gif             # PNG, JPEG or GIF
+node node_modules/ansimax/examples/arcade/play.mjs photo.png ascii
+node node_modules/ansimax/examples/arcade/play.mjs film.mp4 ascii         # any video, if ffmpeg is installed
+```
+
+<img src="../media/tui-picture.gif" alt="One animation, four ways" width="860"/>
 
 ## Games
 
@@ -146,6 +189,18 @@ app.focus('game');
 await app.done;
 ```
 
+How it is drawn is one word, `mode`:
+
+| `mode` | |
+|---|---|
+| `'blocks'` | two pixels to a character, exact. The default |
+| `'fine'` | eight to a character, in the shape and the two colours closest to them |
+| `'ascii'` | eight to a character, as the letter whose ink falls where the light is |
+| `'braille'` | eight to a character, as dots |
+
+The last three have twice the pixels each way, so the same drawing comes out sharper with
+nothing else to change.
+
 What `pixels` can do. Colours are numbers, and what falls outside is left out:
 
 | | |
@@ -154,6 +209,7 @@ What `pixels` can do. Colours are numbers, and what falls outside is left out:
 | `set(x, y, color, alpha)` · `get(x, y)` | one pixel; `alpha` mixes it with what is there |
 | `rect(x, y, width, height, color, alpha)` | a filled rectangle |
 | `disc(x, y, radius, color, alpha)` | a filled circle with soft edges |
+| `polygon([x, y, x, y, …], color, alpha)` | any filled shape, with smooth edges |
 | `line(x0, y0, x1, y1, color, alpha)` | a line |
 | `sprite(rows, x, y, palette, flip)` | a drawing made of characters; one with no colour is transparent |
 | `width` · `height` · `data` | the size, and the colours themselves as a `Uint32Array` |
@@ -173,5 +229,7 @@ Time only passes while the stage is on screen, and never by more than a tenth of
 at once, so nothing jumps after a pause. With `NO_COLOR` it draws with characters by how
 light each pixel is.
 
-The code of all fifteen is in [`examples/arcade/scenes.mjs`](../examples/arcade/scenes.mjs),
-to read and to take from.
+The code of all of them is in `examples/arcade`, to read and to take from:
+[`anime.mjs`](../examples/arcade/anime.mjs), [`ascii.mjs`](../examples/arcade/ascii.mjs),
+[`scenes.mjs`](../examples/arcade/scenes.mjs), and the curves and colours they share in
+[`brush.mjs`](../examples/arcade/brush.mjs).

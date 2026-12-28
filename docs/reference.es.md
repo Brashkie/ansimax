@@ -66,6 +66,12 @@ try {
 | `ANSIMAX_INVALID_FIGLET_HEADER` | `parseFiglet` | `TypeError` | La primera línea no es un header FIGfont válido |
 | `ANSIMAX_INVALID_FIGLET_HEIGHT` | `parseFiglet` | `TypeError` | El header declara altura cero o negativa |
 | `ANSIMAX_GRID_AREA` | `layoutTree`, `createApp` | `RangeError` | Un hijo nombra un área que la grid de su padre no tiene |
+| `ANSIMAX_GIF_INPUT` | `decodeGIF` | `TypeError` | No es un `Uint8Array` |
+| `ANSIMAX_GIF_SIGNATURE` | `decodeGIF` | `RangeError` | El archivo no es un GIF |
+| `ANSIMAX_GIF_EMPTY` | `decodeGIF` | `RangeError` | No tiene ni un cuadro completo |
+| `ANSIMAX_GIF_TOO_LARGE` | `decodeGIF` | `RangeError` | Más píxeles en total que `maxPixels` |
+| `ANSIMAX_IMAGE_SOURCE` | `createImage` | `TypeError` | Ni una ruta, ni bytes, ni píxeles |
+| `ANSIMAX_IMAGE_FORMAT` | `createImage` | `RangeError` | Un archivo que no es PNG, JPEG ni GIF |
 | `ANSIMAX_PILOT_KEY` | `createPilot` | `RangeError` | A `press` se le dio un nombre que no es ninguna tecla |
 | `ANSIMAX_PILOT_NODE` | `createPilot` | `RangeError` | Un clic nombra un nodo que no está en el árbol |
 | `ANSIMAX_TABS_TEXT` | `createTabs().setTabs` | `TypeError` | Se añadió un nodo a pestañas creadas solo con texto |

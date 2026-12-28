@@ -91,6 +91,11 @@ export const nodeReadFile = (path: string): string => (
   (builtin('node:fs') as { readFileSync: (p: string, encoding: string) => string }).readFileSync(path, 'utf8')
 );
 
+/** Any file, as it is. */
+export const nodeReadBytes = (path: string): Uint8Array => (
+  (builtin('node:fs') as { readFileSync: (p: string) => Uint8Array }).readFileSync(path)
+);
+
 /** Join without doubling or dropping the separator. */
 export const joinPath = (base: string, name: string, sep: string): string => {
   if (base.length === 0 || base === '.') return name;

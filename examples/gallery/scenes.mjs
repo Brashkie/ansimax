@@ -10,13 +10,14 @@
  * yields how many milliseconds to stay on each frame.
  */
 import {
-  color, createButton, createCalendar, createCheckbox, createCollapsible, createCommandPalette,
-  createDataTable, createDiffView, createDigits, createDirectoryTree, createHexView, createInput, createJsonView,
+  color, createActivity, createBanner, createButton, createCalendar, createCheckbox, createCollapsible, createCommandPalette,
+  createDataTable, createDialogue, createDiffView, createDigits, createDirectoryTree, createHexView, createImage, createInput, createJsonView, createKanban,
   createKeyHints, createListView, createLiveSparkline, createLogView, createMarkdownView, createMaskedInput,
   createMarkdownViewer, createMenuBar, createModal, createOptionList, createProgressBar, createRadioGroup, createSelectionList,
-  createSlider, createSpinner, createStatusBar, createSwitch, createTabs, createTextArea, createTitleBar,
+  createSlider, createSpinner, createStage, createStatusBar, createSwitch, createTabs, createTextArea, createTitleBar,
   createToasts, lineChart, signal, themes,
 } from 'ansimax';
+import { Kaede } from '../arcade/anime.mjs';
 
 const rows = (children, more = {}) => ({ layout: 'rows', children, ...more });
 const columns = (children, more = {}) => ({ layout: 'columns', children, ...more });
@@ -584,6 +585,177 @@ export const tabs = () => {
       yield 500;
       pilot.press('ctrl+pageup', 'left');
       yield* run(9);
+    },
+  };
+};
+
+// ── things that move ─────────────────────────────────────────────────────
+
+/** Big letters, eight ways. */
+export const banners = () => {
+  const words = [['fire', 'fire'], ['decode', 'decode'], ['glitch', 'glitch'], ['wave', 'wave'], ['shine', 'shine'], ['rain', 'rain']];
+  const made = words.map(([text, effect]) => createBanner({ text, effect }));
+  const cell = (banner, i) => ({
+    width: '1fr', height: 10, border: 'rounded', title: `effect: '${words[i][1]}'`, layout: 'rows',
+    children: [{ height: '1fr' }, banner.spec, { height: '1fr' }],
+  });
+  return {
+    width: 92, height: 31, title: 'banners',
+    root: rows([
+      createTitleBar({ title: 'createBanner' }).spec,
+      ...[0, 2, 4].map((i) => columns([cell(made[i], i), cell(made[i + 1], i + 1)], { height: 10 })),
+    ]),
+    async* play() {
+      for (const banner of made) banner.pause(true);
+      for (let i = 0; i < 70; i++) {
+        for (const banner of made) banner.advance(0.08);
+        yield 80;
+      }
+    },
+  };
+};
+
+/** One animation, drawn four ways. */
+export const picture = () => {
+  const film = createStage({ mode: 'fine', width: 200, height: 150, paused: true, draw: (p, time) => {
+    p.clear(0x1a1838);
+    p.disc(100, 74, 70, 0x2f2a66);
+    p.disc(100, 74, 58, 0x433a8c);
+    const blink = Math.abs(time - 1.6) < 0.12 ? 0 : 1;
+    Kaede(p, 96, 76, 43, { time: (time / 3.2) * 2 * Math.PI / 1.1, open: blink, wind: 1, look: Math.sin(time * 2) });
+  } });
+  const frames = Array.from({ length: 40 }, () => {
+    film.advance(0.08);
+    film.spec.view({ width: 100, height: 38, focused: false });
+    const { width, height, data } = film.pixels;
+    return {
+      delay: 80,
+      pixels: Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_x, x) => {
+        const c = data[y * width + x];
+        return { r: c >> 16, g: (c >> 8) & 255, b: c & 255 };
+      })),
+    };
+  });
+  const made = ['fine', 'blocks', 'ascii', 'braille'].map((mode) => createImage({ id: mode, source: frames, mode, fit: 'cover', paused: true }));
+  const cell = (image, mode) => ({ width: '1fr', height: '1fr', border: 'rounded', title: `mode: '${mode}'`, children: [image.spec] });
+  return {
+    width: 116, height: 43, title: 'createImage',
+    root: rows([
+      createTitleBar({ title: 'createImage' }).spec,
+      columns([cell(made[0], 'fine'), cell(made[1], 'blocks')], { height: '1fr' }),
+      columns([cell(made[2], 'ascii'), cell(made[3], 'braille')], { height: '1fr' }),
+    ]),
+    async* play() {
+      for (let i = 0; i < 40; i++) {
+        for (const image of made) image.seek(i);
+        yield 80;
+      }
+    },
+  };
+};
+
+/** A visual novel, two answers long. */
+export const story = () => {
+  let mood = {};
+  const portrait = createStage({ id: 'portrait', mode: 'fine', paused: true, draw: (p, time) => {
+    for (let y = 0; y < p.height; y++) p.rect(0, y, p.width, 1, [0x241a4a, 0x35245f, 0x5a2f6e, 0x8a3f6c][Math.floor((y / p.height) * 4)]);
+    for (let i = 0; i < 16; i++) p.disc((i * 37 + time * 9) % (p.width + 8) - 4, (i * 53 + time * 6) % p.height, 1, 0xffa8c5, 0.8);
+    const talks = !talk.said;
+    Kaede(p, p.width * 0.46, p.height * 0.47, p.height * 0.27, {
+      time, open: time % 3.4 < 0.12 ? 0 : 1, talk: talks ? 0.5 + 0.5 * Math.sin(time * 16) : 0, wind: 0.6, ...mood,
+    });
+  } });
+  const talk = createDialogue({
+    id: 'talk',
+    portraitWidth: 38,
+    onChoice: (choice) => {
+      mood = choice.goto === 'fight' ? { power: 1 } : {};
+    },
+    lines: [
+      { name: 'Kaede', portrait: portrait.spec, text: 'You are late. The gate has been open since midnight, and nobody else came.' },
+      { name: 'Kaede', portrait: portrait.spec, text: 'So. What do we do?', choices: [
+        { label: 'Close it, quietly.', goto: 'quiet' }, { label: 'Go in.', goto: 'fight' },
+      ] },
+      { id: 'quiet', name: 'Kaede', portrait: portrait.spec, text: 'Quietly. You have never done anything quietly.', goto: null },
+      { id: 'fight', name: 'Kaede', portrait: portrait.spec, text: '...I was hoping you would say that. Stay behind me!', goto: null },
+    ],
+  });
+  talk.spec.height = '1fr';
+  const tick = (ms) => {
+    talk.advance(ms / 1000);
+    portrait.advance(ms / 1000);
+    return ms;
+  };
+  return {
+    width: 92, height: 23, focus: 'talk', title: 'createDialogue',
+    root: rows([
+      createTitleBar({ title: 'the gate' }).spec,
+      rows([talk.spec], { height: '1fr', border: 'rounded', padding: [0, 1] }),
+      createKeyHints({ hints: [{ key: 'enter', label: 'next' }, { key: '↑ ↓', label: 'choose' }] }).spec,
+    ]),
+    async* play(pilot) {
+      const run = function* (seconds) {
+        for (let i = 0; i < seconds * 12.5; i++) yield tick(80);
+      };
+      yield* run(3.4);
+      pilot.press('return');
+      yield* run(1.7);
+      pilot.press('down');
+      yield* run(0.8);
+      pilot.press('return');
+      yield* run(3);
+    },
+  };
+};
+
+/** Cards, from one column to the next. */
+export const kanban = () => {
+  const card = (id, title, note) => ({ id, title, note });
+  const board = createKanban({ id: 'board', columns: [
+    { id: 'todo', title: 'To do', cards: [card('a', 'Dark mode', 'design'), card('b', 'Export to CSV', 'api'), card('c', 'Search as you type', 'web'), card('d', 'Fewer emails', 'talk first')] },
+    { id: 'doing', title: 'Doing', limit: 2, cards: [card('e', 'Log in with a key', 'security')] },
+    { id: 'review', title: 'Review', cards: [card('f', 'Faster tables', '315 to 41 µs')] },
+    { id: 'done', title: 'Done', cards: [card('g', 'Tabs with widgets', 'v1.15.0'), card('h', 'Games', 'v1.15.0')] },
+  ] });
+  return {
+    width: 88, height: 18, focus: 'board', title: 'createKanban',
+    root: rows([
+      createTitleBar({ title: 'this week' }).spec, board.spec,
+      createKeyHints({ hints: [{ key: '← ↑ ↓ →', label: 'choose' }, { key: 'shift+arrow', label: 'move' }, { key: 'enter', label: 'open' }] }).spec,
+    ]),
+    async* play(pilot) {
+      yield 700;
+      for (const keys of ['down', 'L', 'L', 'J', 'left', 'left', 'L', 'right', 'K', 'L']) {
+        pilot.press(keys);
+        yield 520;
+      }
+      yield 900;
+    },
+  };
+};
+
+/** A year, a day at a time. */
+export const activity = () => {
+  const data = {};
+  for (let i = 0; i < 371; i++) {
+    const day = new Date(Date.UTC(2026, 11, 27) - i * 86_400_000);
+    const busy = Math.sin(i / 23) + Math.sin(i / 7.3) * 0.7 + Math.sin(i * 12.9898) * 1.3 - (day.getUTCDay() % 6 === 0 ? 1.4 : 0);
+    if (busy > -0.4) data[day.toISOString().slice(0, 10)] = Math.ceil((busy + 0.5) * 4);
+  }
+  const year = createActivity({ id: 'year', data, end: '2026-12-27', describe: (date, count) => `${date} · ${count === 0 ? 'nothing' : `${count} commits`}` });
+  return {
+    width: 116, height: 13, focus: 'year', title: 'createActivity',
+    root: rows([
+      createTitleBar({ title: 'a year of commits', right: () => `${year.total} in all` }).spec,
+      rows([year.spec], { height: '1fr', border: 'rounded', padding: [0, 1] }),
+    ]),
+    async* play(pilot) {
+      yield 600;
+      for (const key of new Array(6).fill('left').concat('up', 'up', 'left', 'left', 'left', 'up', 'left', 'left')) {
+        pilot.press(key);
+        yield 160;
+      }
+      yield 1000;
     },
   };
 };

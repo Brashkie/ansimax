@@ -7,12 +7,12 @@
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 5.563 tests
+npm test              # Correr los 5.599 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.15.0):
+Cobertura (a v1.15.1):
 
 | Métrica | Score |
 |---|:-:|
@@ -20,8 +20,8 @@ Cobertura (a v1.15.0):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Tests totales** | **5.563** |
-| **Test suites** | 78 |
+| **Tests totales** | **5.599** |
+| **Test suites** | 79 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
 
@@ -99,7 +99,9 @@ sin secret y sin caducidad. Ver los comentarios al inicio de `release.yml`.
 ## 📷 Imágenes y videos
 
 Las capturas del README y de [la guía de widgets](widgets.es.md) las hace un
-script, a partir de las escenas de `examples/gallery` y `examples/arcade`:
+script, a partir de las escenas de `examples/gallery` y `examples/arcade`. Las de
+[la galería](gallery.es.md) salen de `media/prints.mjs`, que corre los ejemplos y filma lo
+que imprimen:
 
 ```bash
 npm run build && node media/capture.mjs            # todas

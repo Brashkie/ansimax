@@ -311,7 +311,7 @@ console.log(components.timeline([
 
 ### Loaders y Progreso
 
-<img src="../media/loaders.png" alt="Vista previa de loaders y barras de progreso" />
+<img src="../media/loaders.gif" alt="Vista previa de loaders y barras de progreso" />
 
 ```js
 import { loader, sleep } from 'ansimax';

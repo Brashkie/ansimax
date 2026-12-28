@@ -3,6 +3,46 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.1] — Anime, letters that move, and five new widgets
+
+### Added
+
+- **`createImage`** — a PNG, a JPEG, an animated GIF or pixels of your own, scaled to its
+  box by the mean of what each pixel stands for. Plays, pauses and steps.
+- **`createBanner`** — big letters, or a drawing in characters, with an effect: `flow`,
+  `shine`, `wave`, `decode`, `glitch`, `fire`, `rain` or `type`.
+- **`createDialogue`** — lines said a letter at a time, with pauses where they are
+  punctuated, portraits, answers to choose, and `goto` for branches.
+- **`createKanban`** — cards in columns, carried with the keyboard or dragged, with limits.
+- **`createActivity`** — a year of days as squares, a week to a column.
+- **`decodeGIF`** — animated GIF, from the format: every frame whole, whatever its
+  disposal, interlacing or transparency.
+- **`createStage({ mode })`** — `'fine'`, `'ascii'` and `'braille'` hold eight pixels to a
+  character. `pixels.polygon` fills any shape with smooth edges.
+- **`frameToSvg`** draws quadrants and braille as shapes, not as whatever a font has.
+- **`examples/arcade`** — four pieces of anime, four animations made of letters, and
+  `play.mjs`, which plays any GIF, PNG or JPEG of yours, and any video if ffmpeg is
+  installed.
+
+### Fixed — published in 1.15.0 and before
+
+- **The last letter of a `gradient` came out in its first colour.** The shift that makes it
+  go round was applied when there was none, and the end wrapped to the beginning.
+- **`loader.tasks` wiped each task it finished** when the next began, and put its tick
+  twice. With `parallel: true` every task was written on the same row.
+
+### Changed
+
+- `loader.tasks({ parallel: true })` writes each task when it ends, and not also when it
+  begins.
+- Every picture of the guides is new, and taken by `media/capture.mjs`.
+
+```
+decodeGIF against Pillow   514 frames, 0 different
+jest                       5,599 tests / 79 suites
+coverage                   100% statements · functions · lines
+```
+
 ## [1.15.0] — Games, pages of widgets, tables that scroll sideways, and documents
 
 ### Added

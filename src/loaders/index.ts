@@ -566,23 +566,21 @@ const runSingleTask = async (
     return taskResult;
   }
 
-  const stop = spin(task.text, {
-    type, color: spinColor, interval, signal,
-    prefix,
-    persist: false,
-    // In parallel mode, multiple spinners would overwrite the same line
-    // and corrupt each other's output. Force reducedMotion so each task
-    // writes its text directly without claiming the cursor or animating.
-    reducedMotion: opts.parallel === true,
-  });
+  // Side by side, spinners would write over each other on the same row, so then
+  // there are none and each task says its line when it ends.
+  const stop = opts.parallel === true
+    ? (line: string, success: boolean): void => {
+        writeln(`${prefix}${success ? `${sgr(FG.green)}✓` : `${sgr(FG.red)}✗`}${reset()} ${line}`);
+      }
+    : spin(task.text, { type, color: spinColor, interval, signal, prefix });
 
   try {
     taskResult.result = await task.fn();
-    stop(applyColor('✓ ' + task.text, successColor), true);
+    stop(applyColor(task.text, successColor), true);
   } catch (err: unknown) {
     taskResult.success = false;
     taskResult.error = err instanceof Error ? err : new Error(String(err));
-    stop(applyColor('✗ ' + task.text + ' — ' + taskResult.error.message, errorColor), false);
+    stop(applyColor(`${task.text} — ${taskResult.error.message}`, errorColor), false);
   }
 
   // Subtasks always run sequentially — parallelism applies only at top level

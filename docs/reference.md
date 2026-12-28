@@ -66,6 +66,12 @@ try {
 | `ANSIMAX_INVALID_FIGLET_HEADER` | `parseFiglet` | `TypeError` | First line is not a valid FIGfont header |
 | `ANSIMAX_INVALID_FIGLET_HEIGHT` | `parseFiglet` | `TypeError` | Header declared zero/negative height |
 | `ANSIMAX_GRID_AREA` | `layoutTree`, `createApp` | `RangeError` | A child names a grid area its parent does not have |
+| `ANSIMAX_GIF_INPUT` | `decodeGIF` | `TypeError` | Not a `Uint8Array` |
+| `ANSIMAX_GIF_SIGNATURE` | `decodeGIF` | `RangeError` | The file is not a GIF |
+| `ANSIMAX_GIF_EMPTY` | `decodeGIF` | `RangeError` | There is not one whole frame in it |
+| `ANSIMAX_GIF_TOO_LARGE` | `decodeGIF` | `RangeError` | More pixels in all than `maxPixels` |
+| `ANSIMAX_IMAGE_SOURCE` | `createImage` | `TypeError` | Neither a path, nor bytes, nor pixels |
+| `ANSIMAX_IMAGE_FORMAT` | `createImage` | `RangeError` | A file that is not a PNG, a JPEG or a GIF |
 | `ANSIMAX_PILOT_KEY` | `createPilot` | `RangeError` | `press` was given a name that is no key |
 | `ANSIMAX_PILOT_NODE` | `createPilot` | `RangeError` | A click names a node that is not in the tree |
 | `ANSIMAX_TABS_TEXT` | `createTabs().setTabs` | `TypeError` | A node was added to tabs that were created with text only |

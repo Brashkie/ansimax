@@ -205,6 +205,15 @@ export type {
   FormAnswers, FieldValue, WizardStep,
 } from './prompts/index.js';
 // v1.10.2 — Phase 9: the reactive TUI framework
+// v1.15.1 — pictures, letters and people that move, and two boards
+export { createActivity, createBanner, createDialogue, createImage, createKanban } from './tui/index.js';
+export type {
+  Activity, ActivityOptions, Kanban, KanbanCard, KanbanColumn, KanbanMove, KanbanOptions,
+  BannerEffect, BannerWidget, BannerWidgetOptions, Dialogue, DialogueChoice, DialogueLine, DialogueOptions,
+  ImageFrame, ImageSource, ImageWidget, ImageWidgetOptions, MosaicMode,
+} from './tui/index.js';
+export { decodeGIF } from './images/gif.js';
+export type { DecodeGIFOptions, GIFFrame, GIFImage } from './images/gif.js';
 // v1.15.0 — documents that link to each other, and rows that stand alone
 export { createMarkdownViewer, createStage } from './tui/index.js';
 export type {
@@ -683,6 +692,8 @@ const solverNs = _solverNs;
 // v1.10.0 — Phase 12 JPEG namespace
 import { jpeg as _jpegNs } from './images/jpeg.js';
 const jpegNs = _jpegNs;
+import { gif as _gifNs } from './images/gif.js';
+const gifNs = _gifNs;
 
 // v1.10.0 — Phase 12 PNG namespace
 import { png as _pngNs } from './images/png.js';
@@ -770,6 +781,7 @@ const ansimax = {
   compress: compressNs,
   png: pngNs,
   jpeg: jpegNs,
+  gif: gifNs,
   prompts: promptsNs,
   protocols: protocolsNs,
   // v1.7.6

@@ -19,7 +19,7 @@ Pick the document that matches your project setup:
 | [`examples-cjs.md`](./examples-cjs.md) | **JavaScript CommonJS** (`.cjs` / classic Node) | Legacy or simple Node scripts with `require()` |
 | [`showcase.md`](./showcase.md) | **Complete app** | A single end-to-end JavaScript app combining all modules |
 | [`widgets.md`](./widgets.md) · [`widgets.es.md`](./widgets.es.md) | **Widgets** | Every widget with its picture and its code |
-| [`arcade.md`](./arcade.md) · [`arcade.es.md`](./arcade.es.md) | **Games, landscapes, effects** | Fifteen scenes to play, and how to draw your own |
+| [`arcade.md`](./arcade.md) · [`arcade.es.md`](./arcade.es.md) | **Anime, games, landscapes, letters** | Twenty-three scenes, and how to draw your own |
 | [`examples.md`](./examples.md) · [`examples.es.md`](./examples.es.md) | **Programs** | The runnable files that ship with the package |
 | [`reference.md`](./reference.md) · [`reference.es.md`](./reference.es.md) | **Reference** | Global configuration and every error code |
 | [`development.md`](./development.md) · [`development.es.md`](./development.es.md) | **Development** | Tests, benchmarks, releases, captures |
@@ -117,7 +117,7 @@ For any of these, your `package.json` needs:
 ```json
 {
   "dependencies": {
-    "ansimax": "^1.15.0"
+    "ansimax": "^1.15.1"
   }
 }
 ```

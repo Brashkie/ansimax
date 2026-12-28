@@ -8,6 +8,46 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.15.1 — Anime, letters that move, and five new widgets
+
+<img src="../media/tui-awakening.gif" alt="Kaede opens her eyes" width="640"/>
+
+Everything `createStage` draws can have eight pixels to a character instead of two. The same
+scene, sharper, or made of letters:
+
+```js
+import { createStage } from 'ansimax';
+
+const moon = createStage({
+  mode: 'ascii',           // blocks · fine · ascii · braille
+  width: 24,
+  height: 24,
+  draw: (pixels) => pixels.disc(12, 12, 9, 0xffd9a0),
+});
+console.log(moon.spec.view({ width: 12, height: 6 }).join('\n'));
+```
+
+Five widgets that were not there, each with its picture and its code in **[the widgets guide](widgets.md)**:
+`createImage`, `createBanner`, `createDialogue`, `createKanban` and `createActivity`.
+
+Your own animations play with one line:
+
+```bash
+node node_modules/ansimax/examples/arcade/play.mjs cat.gif             # PNG, JPEG or GIF
+node node_modules/ansimax/examples/arcade/play.mjs photo.png ascii
+node node_modules/ansimax/examples/arcade/play.mjs film.mp4 ascii         # any video, if ffmpeg is installed
+```
+
+**Fixed, all published before.** The last letter of a `gradient` came out in its first
+colour. `loader.tasks` wiped each task as the next one began, put its tick twice, and with
+`parallel: true` wrote them all on one row. All of it turned up when the old captures were
+taken again.
+
+**To watch when upgrading.** `loader.tasks({ parallel: true })` says each task when it ends,
+and no longer when it begins.
+
+---
+
 ### v1.15.0 — Games, pages of widgets, tables that scroll sideways, and documents
 
 <img src="../media/tui-trailer.gif" alt="Games, landscapes and effects in a terminal" width="640"/>

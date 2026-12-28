@@ -253,12 +253,31 @@ export type { MarkdownViewer, MarkdownViewerOptions } from './widgets/document.j
 export { createStage } from './widgets/stage.js';
 export type { Pixels, PixelStage, StageOptions } from './widgets/stage.js';
 
+// ── v1.15.1 — pictures, letters and people that move, and two boards ────
+export { createBanner, createDialogue, createImage } from './widgets/motion.js';
+export type {
+  BannerEffect, BannerWidget, BannerWidgetOptions, Dialogue, DialogueChoice, DialogueLine, DialogueOptions,
+  ImageFrame, ImageSource, ImageWidget, ImageWidgetOptions,
+} from './widgets/motion.js';
+export { createActivity, createKanban } from './widgets/boards.js';
+export type {
+  Activity, ActivityOptions, Kanban, KanbanCard, KanbanColumn, KanbanMove, KanbanOptions,
+} from './widgets/boards.js';
+export type { MosaicMode } from '../images/mosaic.js';
+
+import { createActivity as _activity, createKanban as _kanban } from './widgets/boards.js';
+import { createBanner as _banner, createDialogue as _dialogue, createImage as _image } from './widgets/motion.js';
 import { createMarkdownViewer as _markdownViewer } from './widgets/document.js';
 import { createStage as _stage } from './widgets/stage.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
   app: _createApp,
+  image: _image,
+  banner: _banner,
+  dialogue: _dialogue,
+  kanban: _kanban,
+  activity: _activity,
   signal: _signal,
   computed: _computed,
   effect: _effect,

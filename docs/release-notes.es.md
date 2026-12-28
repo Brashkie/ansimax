@@ -8,6 +8,46 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.15.1 — Anime, letras que se mueven, y cinco widgets nuevos
+
+<img src="../media/tui-awakening.gif" alt="Kaede abre los ojos" width="640"/>
+
+Todo lo que dibuja `createStage` puede tener ocho píxeles por carácter en vez de dos. La
+misma escena, más nítida, o hecha de letras:
+
+```js
+import { createStage } from 'ansimax';
+
+const moon = createStage({
+  mode: 'ascii',           // blocks · fine · ascii · braille
+  width: 24,
+  height: 24,
+  draw: (pixels) => pixels.disc(12, 12, 9, 0xffd9a0),
+});
+console.log(moon.spec.view({ width: 12, height: 6 }).join('\n'));
+```
+
+Cinco widgets que no existían, cada uno con su imagen y su código en **[la guía de widgets](widgets.es.md)**:
+`createImage`, `createBanner`, `createDialogue`, `createKanban` y `createActivity`.
+
+Tus propias animaciones se ven con una línea:
+
+```bash
+node node_modules/ansimax/examples/arcade/play.mjs gato.gif             # PNG, JPEG o GIF
+node node_modules/ansimax/examples/arcade/play.mjs foto.png ascii
+node node_modules/ansimax/examples/arcade/play.mjs video.mp4 ascii        # cualquier video, si tienes ffmpeg
+```
+
+**Arreglado, todo publicado antes.** La última letra de un `gradient` salía con su primer
+color. `loader.tasks` borraba cada tarea cuando empezaba la siguiente, ponía su marca dos
+veces, y con `parallel: true` las escribía todas en una fila. Todo apareció al volver a hacer
+las capturas antiguas.
+
+**Qué mirar al actualizar.** `loader.tasks({ parallel: true })` nombra cada tarea cuando
+termina, y ya no cuando empieza.
+
+---
+
 ### v1.15.0 — Videojuegos, páginas de widgets, tablas con scroll horizontal, y documentos
 
 <img src="../media/tui-trailer.gif" alt="Videojuegos, paisajes y efectos en una terminal" width="640"/>

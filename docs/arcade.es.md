@@ -1,16 +1,17 @@
 <div align="center">
 
-# 🕹️ Videojuegos, paisajes y efectos
+# 🕹️ Anime, videojuegos, paisajes y letras
 
 Todo esto es texto en una terminal.
 
 [English](arcade.md) · **Español** · [← README](../README.es.md)
 
-<img src="../media/tui-trailer.gif" alt="Diez escenas, una tras otra" width="720"/>
+<img src="../media/tui-trailer.gif" alt="Doce escenas, una tras otra" width="720"/>
 
 </div>
 
-Cinco juegos para jugar, cuatro paisajes y seis efectos. Vienen con el paquete, así que
+Cuatro escenas de anime, cinco juegos para jugar, cuatro paisajes, seis efectos y cuatro
+hechas de letras. Vienen con el paquete, así que
 no hay nada más que instalar:
 
 ```bash
@@ -28,6 +29,48 @@ node node_modules/ansimax/examples/arcade/index.mjs llama      # directo a uno
 
 Un píxel es medio carácter: cuanto más grande la ventana y más chica la letra, más se ve.
 Lucen mejor en una terminal con color de 24 bits.
+
+## Anime
+
+Kaede y los demás se crearon para esto. Ella es una función: `Kaede(pixels, x, y, size,
+{ open, power, talk, wind })` la dibuja donde haga falta, con los ojos cerrados o en llamas.
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Despertar</strong><br/><img src="../media/tui-awakening.gif" alt="Despertar" width="420"/><br/><sub>Tiene los ojos cerrados. Y de pronto no: luz, fuego y líneas que salen de detrás de ella.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Duelo</strong><br/><img src="../media/tui-duel.gif" alt="Duelo" width="420"/><br/><sub>Dos espadas bajo una luna roja, y un solo movimiento. Mientras dura, la imagen se vuelve tinta y papel.</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Hechizo</strong><br/><img src="../media/tui-spell.gif" alt="Hechizo" width="420"/><br/><sub>Un círculo que gira, letras que nadie sabe leer, y lo que sale de ahí.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Verano</strong><br/><img src="../media/tui-summer.gif" alt="Verano" width="420"/><br/><sub>Nubes del tamaño de ciudades, dos amigos en un cerro, y el último tren allá abajo.</sub></td>
+</tr>
+</table>
+
+## Letras que se mueven
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>En tinta</strong><br/><img src="../media/tui-inked.gif" alt="En tinta" width="420"/><br/><sub>El despertar, en ASCII. Cada letra es la que tiene la tinta donde está la luz.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Anillo</strong><br/><img src="../media/tui-ring.gif" alt="Anillo" width="420"/><br/><sub>Un sólido que gira, iluminado desde arriba, hecho solo de letras.</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>En puntos</strong><br/><img src="../media/tui-dotted.gif" alt="En puntos" width="420"/><br/><sub>El duelo, en puntos braille.</sub></td>
+<td align="center" width="50%" valign="top"><strong>Aguacero</strong><br/><img src="../media/tui-downpour.gif" alt="Aguacero" width="420"/><br/><sub>Llueven caracteres.</sub></td>
+</tr>
+</table>
+
+## Tus propias animaciones
+
+Cualquier PNG, JPEG, GIF o video se reproduce en la terminal. `m` cambia la forma de dibujarlo,
+`espacio` lo detiene, y `←` y `→` van cuadro por cuadro:
+
+```bash
+node node_modules/ansimax/examples/arcade/play.mjs gato.gif             # PNG, JPEG o GIF
+node node_modules/ansimax/examples/arcade/play.mjs foto.png ascii
+node node_modules/ansimax/examples/arcade/play.mjs video.mp4 ascii        # cualquier video, si tienes ffmpeg
+```
+
+<img src="../media/tui-picture.gif" alt="Una animación, de cuatro formas" width="860"/>
 
 ## Videojuegos
 
@@ -146,6 +189,18 @@ app.focus('game');
 await app.done;
 ```
 
+La forma de dibujar es una palabra, `mode`:
+
+| `mode` | |
+|---|---|
+| `'blocks'` | dos píxeles por carácter, exactos. Es el de siempre |
+| `'fine'` | ocho por carácter, con la forma y los dos colores más cercanos |
+| `'ascii'` | ocho por carácter, con la letra que tiene la tinta donde está la luz |
+| `'braille'` | ocho por carácter, como puntos |
+
+Los tres últimos tienen el doble de píxeles en cada sentido, así que el mismo dibujo sale
+más nítido sin cambiar nada más.
+
 Lo que sabe hacer `pixels`. Los colores son números, y lo que cae fuera se ignora:
 
 | | |
@@ -154,6 +209,7 @@ Lo que sabe hacer `pixels`. Los colores son números, y lo que cae fuera se igno
 | `set(x, y, color, alpha)` · `get(x, y)` | un píxel; `alpha` lo mezcla con lo que hay |
 | `rect(x, y, width, height, color, alpha)` | un rectángulo lleno |
 | `disc(x, y, radius, color, alpha)` | un círculo lleno de bordes suaves |
+| `polygon([x, y, x, y, …], color, alpha)` | cualquier forma llena, de bordes suaves |
 | `line(x0, y0, x1, y1, color, alpha)` | una línea |
 | `sprite(rows, x, y, palette, flip)` | un dibujo hecho de caracteres; el que no tiene color es transparente |
 | `width` · `height` · `data` | el tamaño, y los colores mismos como `Uint32Array` |
@@ -173,5 +229,7 @@ El tiempo solo pasa mientras el stage está en pantalla, y nunca más de una dé
 segundo de golpe, así que nada salta después de una pausa. Con `NO_COLOR` dibuja con
 caracteres según lo claro que sea cada píxel.
 
-El código de los quince está en [`examples/arcade/scenes.mjs`](../examples/arcade/scenes.mjs),
-para leerlo y copiar de ahí.
+El código de todas está en `examples/arcade`, para leerlo y copiar de ahí:
+[`anime.mjs`](../examples/arcade/anime.mjs), [`ascii.mjs`](../examples/arcade/ascii.mjs),
+[`scenes.mjs`](../examples/arcade/scenes.mjs), y las curvas y colores que comparten en
+[`brush.mjs`](../examples/arcade/brush.mjs).

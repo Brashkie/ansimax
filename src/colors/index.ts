@@ -426,8 +426,9 @@ const _gradientPlain = (
     if (ch === ' ') { out += ch; continue; }
     // Linear t — then optionally easing + phase
     let t = visible === 1 ? 0 : colorIdx / visibleMinus;
-    // Apply phase shift (wraps around)
-    t = (t + phase) % 1;
+    // Shifted, it wraps around. Not shifted, the end is the end: it used to
+    // wrap too, and the last letter came out in the first colour.
+    if (phase !== 0) t = (t + phase) % 1;
     // Apply easing curve
     t = easingFn(t);
     // Clamp to [0,1] in case a custom easing returns out-of-range
@@ -482,7 +483,7 @@ const _gradientAnsiAware = (
     } else {
       // Linear t — then optionally easing + phase
       let t = visible === 1 ? 0 : colorIdx / visibleMinus;
-      t = (t + phase) % 1;
+      if (phase !== 0) t = (t + phase) % 1;
       t = easingFn(t);
       t = Math.min(1, Math.max(0, t));
       const scaled = t * (colorCount - 1);

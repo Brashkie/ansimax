@@ -173,6 +173,13 @@ const LINES: Readonly<Record<string, number>> = {
 };
 const CORNERS: Readonly<Record<string, number>> = { '╭': 6, '╮': 12, '╰': 3, '╯': 9 };
 
+// Which quarters `▖` to `▟` fill: upper left, upper right, lower left, lower right.
+const QUADRANTS = [4, 8, 1, 13, 9, 7, 11, 2, 6, 14];
+// Each braille dot: its bit, its column and its row.
+const BRAILLE = [
+  [0x01, 0, 0], [0x02, 0, 1], [0x04, 0, 2], [0x40, 0, 3], [0x08, 1, 0], [0x10, 1, 1], [0x20, 1, 2], [0x80, 1, 3],
+] as const;
+
 const shapeOf = (
   glyph: string, x: number, y: number, w: number, h: number,
 ): { path: string; stroke: boolean } | null => {
@@ -192,10 +199,26 @@ const shapeOf = (
     return { path: `M${n(a[0])} ${n(a[1])}Q${n(cx)} ${n(cy)} ${n(b[0])} ${n(b[1])}`, stroke: true };
   }
   const code = glyph.codePointAt(0) as number;
-  if (code < 0x2580 || code > 0x2590) return null;
+  if (code > 0x2800 && code < 0x2900) {
+    // Dots, which most fonts leave to another one with other widths.
+    const r = Math.min(w, h / 2) * 0.17;
+    const dots = BRAILLE.filter(([bit]) => (code & bit) !== 0).map(([, col, row]) => (
+      `M${n(x + (0.27 + col * 0.46) * w - r)} ${n(y + (0.125 + row * 0.25) * h)}a${n(r)} ${n(r)} 0 1 0 ${n(r * 2)} 0a${n(r)} ${n(r)} 0 1 0 ${n(-r * 2)} 0`
+    ));
+    return { path: dots.join(''), stroke: false };
+  }
+  if (code < 0x2580 || code > 0x259f || (code > 0x2590 && code < 0x2596)) return null;
   const box = (l: number, t: number, r: number, b: number): { path: string; stroke: boolean } => ({
     path: `M${n(x + l * w)} ${n(y + t * h)}H${n(x + r * w + 0.3)}V${n(y + b * h + 0.3)}H${n(x + l * w)}Z`, stroke: false,
   });
+  if (code >= 0x2596) {
+    const quarters = QUADRANTS[code - 0x2596] as number;
+    return {
+      path: [0, 1, 2, 3].filter((i) => ((quarters >> i) & 1) === 1)
+        .map((i) => box((i & 1) / 2, (i >> 1) / 2, (i & 1) / 2 + 0.5, (i >> 1) / 2 + 0.5).path).join(''),
+      stroke: false,
+    };
+  }
   if (code === 0x2580) return box(0, 0, 1, 0.5);
   if (code <= 0x2588) return box(0, 1 - (code - 0x2580) / 8, 1, 1);
   if (code <= 0x258f) return box(0, 0, (0x2590 - code) / 8, 1);

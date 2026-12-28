@@ -410,7 +410,127 @@ const radar = createStage({
 await createApp({ root: { border: 'rounded', title: 'radar', children: [radar.spec] } }).done;
 ```
 
-Quince para jugar y para leer, y todo lo que sabe hacer: **[arcade.es.md](arcade.es.md)**.
+Veintitrés hechas con él, y todo lo que sabe hacer: **[arcade.es.md](arcade.es.md)**.
+
+## Imágenes y animaciones
+
+`createImage`
+
+Un PNG, un JPEG, un GIF o tus propios píxeles, tan grande como haya sitio. Si tiene varios
+cuadros, se reproduce mientras está en pantalla; `Espacio` lo detiene, y `←` y `→` van de uno
+en uno.
+
+<img src="../media/tui-picture.gif" alt="Una animación, de cuatro formas" width="760"/>
+
+```js
+import { createApp, createImage } from 'ansimax';
+
+const cat = createImage({
+  source: 'cat.gif',       // una ruta, los bytes de un archivo, una grilla de píxeles, o varias
+  mode: 'fine',            // fine · blocks · ascii · braille
+  fit: 'contain',          // contain · cover · stretch
+});
+await createApp({ root: { border: 'rounded', title: 'cat', children: [cat.spec] } }).done;
+```
+
+`pause`, `seek`, `setSource`, `loop`, `speed` y `onEnd` hacen lo que dicen.
+
+## Títulos con efectos
+
+`createBanner`
+
+Letras grandes, o un dibujo tuyo hecho de caracteres, que se mueven.
+
+<img src="../media/tui-banners.gif" alt="Seis de los efectos" width="640"/>
+
+```js
+import { createApp, createBanner } from 'ansimax';
+
+const title = createBanner({
+  text: 'hello',
+  effect: 'fire',          // flow · shine · wave · decode · glitch · fire · rain · type · none
+});
+const cat = createBanner({ text: '', effect: 'wave', art: [' /\\_/\\ ', '( o.o )', ' > ^ < '] });
+
+await createApp({ root: { layout: 'rows', children: [title.spec, cat.spec] } }).done;
+```
+
+## Alguien que habla
+
+`createDialogue`
+
+Una línea a la vez, letra por letra, con un retrato al lado si lo hay. `Enter` termina la
+línea y luego sigue, y las flechas eligen una respuesta. Con `goto`, una historia tiene
+ramas.
+
+<img src="../media/tui-story.gif" alt="Una conversación con dos respuestas" width="640"/>
+
+```js
+import { createDialogue } from 'ansimax';
+
+const talk = createDialogue({
+  lines: [
+    { name: 'Kaede', text: 'So. What do we do?', choices: [
+      { label: 'Close it, quietly.' },
+      { label: 'Go in.', goto: 'fight' },
+    ] },
+    { name: 'Kaede', text: 'You have never done anything quietly.', goto: null },
+    { id: 'fight', name: 'Kaede', text: 'I was hoping you would say that.' },
+  ],
+  onEnd: () => console.log('the end'),
+});
+
+talk.next();                     // dice lo que falta de la línea
+talk.handleKey({ name: 'down' });
+talk.next();
+console.log(talk.line.id);       // fight
+```
+
+Un `portrait` es cualquier nodo: un `createImage`, o un `createStage` que mueve la boca.
+
+## Tarjetas en columnas
+
+`createKanban`
+
+Las flechas eligen una tarjeta y `Shift` se la lleva; también `H`, `J`, `K` y `L`, para las
+terminales que se guardan `Shift` con una flecha. Con el ratón, arrástrala.
+
+<img src="../media/tui-kanban.gif" alt="Un tablero con cuatro columnas" width="640"/>
+
+```js
+import { createKanban } from 'ansimax';
+
+const board = createKanban({
+  columns: [
+    { id: 'todo', title: 'To do', cards: [{ id: 'csv', title: 'Export to CSV', note: 'api' }] },
+    { id: 'doing', title: 'Doing', limit: 2, cards: [] },
+    { id: 'done', title: 'Done', cards: [] },
+  ],
+  onMove: ({ card, from, to }) => console.log(`${card.title}: ${from} > ${to}`),
+});
+board.move('csv', 'doing');                    // Export to CSV: todo > doing
+console.log(board.columns[1].cards.length);    // 1
+```
+
+## Un año de días
+
+`createActivity`
+
+Cuánto hubo cada día, una semana por columna. Tantas semanas como quepan, hasta un año. Los
+niveles salen de los días que tuvieron algo, así que un día enorme no apaga a los demás.
+
+<img src="../media/tui-activity.gif" alt="Un año de commits" width="760"/>
+
+```js
+import { createActivity } from 'ansimax';
+
+const commits = createActivity({
+  end: '2026-12-31',
+  data: { '2026-12-24': 1, '2026-12-27': 14, '2026-12-28': 9 },
+  describe: (date, count) => `${count} commits on ${date}`,
+});
+console.log(commits.total);      // 24
+```
 
 ## Temas
 

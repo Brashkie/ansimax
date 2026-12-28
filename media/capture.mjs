@@ -1,6 +1,6 @@
 /**
- * The pictures and films of the README, taken from `examples/gallery` and
- * `examples/arcade`.
+ * The pictures and films of the README and the guides, taken from
+ * `examples/gallery`, `examples/arcade` and `prints.mjs`.
  *
  *   npm run build && node media/capture.mjs [scene…]
  *
@@ -14,12 +14,16 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createPilot } from 'ansimax';
+import { createPilot, encodePNG, frameToSvg, resetColorSupportCache, themes, visibleLen } from 'ansimax';
+import * as anime from '../examples/arcade/anime.mjs';
+import * as letters from '../examples/arcade/ascii.mjs';
 import * as arcade from '../examples/arcade/scenes.mjs';
 import * as gallery from '../examples/gallery/scenes.mjs';
+import { createScreenOf, films, portrait, stills } from './prints.mjs';
 
 // Nothing here writes to a terminal, so nobody else will say it has colours.
 process.env.FORCE_COLOR ??= '3';
+resetColorSupportCache();
 
 const OUT = dirname(fileURLToPath(import.meta.url));
 const CHROME = process.env.CHROME ?? 'google-chrome';
@@ -50,7 +54,33 @@ const shoot = (svgs, scale, name) => {
 };
 const ffmpeg = (...args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });
 
+/** Put frames together, as a GIF small enough for a page and as a video at full size. */
+const encode = (frames, name, scale, colors, fps = 12.5) => {
+  const BATCH = 12;
+  let list = '';
+  let last = '';
+  for (let at = 0; at < frames.length; at += BATCH) {
+    const some = frames.slice(at, at + BATCH);
+    const { png, W, H } = shoot(some.map((f) => f.svg), scale, `${name}-${at}`);
+    some.forEach((frame, i) => {
+      const file = join(work, `${name}-f${String(at + i).padStart(4, '0')}.png`);
+      ffmpeg('-i', png, '-vf', `crop=${Math.floor(W / 2) * 2}:${Math.floor(H / 2) * 2}:0:${Math.round(i * H)}`, '-frames:v', '1', file);
+      last = `file '${file}'\n`;
+      list += `${last}duration ${frame.ms / 1000}\n`;
+    });
+  }
+  const script = join(work, `${name}.txt`);
+  writeFileSync(script, list + last);
+  const input = ['-f', 'concat', '-safe', '0', '-i', script];
+  ffmpeg(...input, '-vf', `fps=${fps},${fps < 12 ? 'scale=600:-2:flags=area,' : ''}split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
+    join(OUT, `${name}.gif`));
+  ffmpeg(...input, '-vf', 'fps=30', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+    join(OUT, `${name}.mp4`));
+};
+const { bg } = themes.get('dracula');
+
 const wanted = process.argv.slice(2);
+const asked = (name) => wanted.length === 0 || wanted.includes(name);
 
 /** What a game or a landscape does by itself, a frame at a time. */
 const FILM = 1 / 12.5;
@@ -66,7 +96,10 @@ const reel = (made, seconds) => async function* () {
   }
 };
 // How far in to start, and how long to film.
-const REELS = { andes: [0, 10], fire: [2, 3.6], life: [1, 5], llama: [2.5, 6], starship: [4, 6], snake: [24, 6], bricks: [5, 6], maze: [4.5, 8], fireworks: [3, 6], planet: [0, 6] };
+const REELS = {
+  awakening: [0.6, 8], duel: [0, 8.8], summer: [0, 6], spell: [0.2, 7.6], inked: [1.6, 6.4], dotted: [0, 8.8], ring: [0, 7], downpour: [2, 4],
+  andes: [0, 10], fire: [2, 3.6], life: [1, 5], llama: [2.5, 6], starship: [4, 6], snake: [24, 6], bricks: [5, 6], maze: [4.5, 8], fireworks: [3, 6], planet: [0, 6],
+};
 /** The same accidents every time it is filmed. */
 let seed = 7;
 Math.random = () => {
@@ -74,7 +107,9 @@ Math.random = () => {
   return seed / 0x7fffffff;
 };
 
-const scenes = { ...gallery, ...arcade };
+const { Kaede, ...animated } = anime;
+void Kaede;
+const scenes = { ...gallery, ...arcade, ...animated, ...letters };
 for (const [name, make] of Object.entries(scenes)) {
   if (typeof make !== 'function' || (wanted.length > 0 && !wanted.includes(name))) continue;
   seed = 7;
@@ -93,7 +128,6 @@ for (const [name, make] of Object.entries(scenes)) {
     pilot.hover(hover);
     await pilot.settle(20);
   }
-  const { bg } = (await import('ansimax')).themes.get('dracula');
   const picture = () => pilot.svg({ title: name === 'theming' ? '' : `ansimax — ${title ?? name}`, background: bg });
 
   if (stage !== undefined) for await (const ms of reel(made, skip)()) void ms;
@@ -111,37 +145,60 @@ for (const [name, make] of Object.entries(scenes)) {
       if (frames.at(-1)?.svg === svg) frames.at(-1).ms += ms;
       else frames.push({ svg, ms });
     }
-    const BATCH = 12;
-    let list = '';
-    let last = '';
-    for (let at = 0; at < frames.length; at += BATCH) {
-      const some = frames.slice(at, at + BATCH);
-      const { png, W, H } = shoot(some.map((f) => f.svg), options.width > 78 ? 1 : 1.25, `${name}-${at}`);
-      some.forEach((frame, i) => {
-        const file = join(work, `${name}-f${String(at + i).padStart(4, '0')}.png`);
-        ffmpeg('-i', png, '-vf', `crop=${Math.floor(W / 2) * 2}:${Math.floor(H / 2) * 2}:0:${Math.round(i * H)}`, '-frames:v', '1', file);
-        last = `file '${file}'\n`;
-        list += `${last}duration ${frame.ms / 1000}\n`;
-      });
-    }
-    const script = join(work, `${name}.txt`);
-    writeFileSync(script, list + last);
-    const input = ['-f', 'concat', '-safe', '0', '-i', script];
-    ffmpeg(...input, '-vf', `fps=12.5,split[a][b];[a]palettegen=max_colors=${stage === undefined ? 96 : 160}[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
-      join(OUT, `tui-${name}.gif`));
-    ffmpeg(...input, '-vf', 'fps=30', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
-      join(OUT, `tui-${name}.mp4`));
+    encode(frames, `tui-${name}`, options.width > 100 ? 0.8 : options.width > 78 ? 1 : 1.25, stage === undefined ? 96 : options.width > 100 ? 112 : 160, options.width > 100 ? 10 : 12.5);
     console.log(`${name}: ${frames.length} frames`);
   } else console.log(name);
   pilot.stop();
 }
 
+// What the examples of the gallery guide print.
+if (asked('image-ascii-original')) writeFileSync(join(OUT, 'image-ascii-original.png'), encodePNG(portrait()));
+for (const [name, print] of Object.entries(stills)) {
+  if (!asked(name)) continue;
+  const rows = print();
+  const wide = Math.max(44, ...rows.map(visibleLen));
+  const svg = frameToSvg(rows.map((row) => row + ' '.repeat(wide - visibleLen(row))), { title: `ansimax — ${name.replaceAll(/[_-]/g, ' ')}`, background: bg, padding: 16 });
+  ffmpeg('-i', shoot([svg], 1.5, name).png, '-pix_fmt', 'rgba', join(OUT, `${name}.png`));
+  console.log(name);
+}
+for (const [name, { width, height, run }] of Object.entries(films)) {
+  if (!asked(name)) continue;
+  const screen = createScreenOf(width, height);
+  const { write, isTTY, columns } = process.stdout;
+  Object.assign(process.stdout, { isTTY: true, columns: width });
+  process.stdout.write = (text, ...rest) => {
+    screen.write(text);
+    rest.findLast((r) => typeof r === 'function')?.();
+    return true;
+  };
+  const shots = [];
+  const look = () => {
+    const svg = frameToSvg(screen.rows(), { title: 'ansimax', background: bg, padding: 16 });
+    if (shots.at(-1)?.svg === svg) shots.at(-1).ms += 80;
+    else shots.push({ svg, ms: 80 });
+  };
+  const camera = setInterval(look, 80);
+  try {
+    await run();
+  } finally {
+    clearInterval(camera);
+    Object.assign(process.stdout, { isTTY, columns });
+    process.stdout.write = write;
+  }
+  look();
+  shots.at(-1).ms += 900;
+  encode(shots, name === 'loading' ? 'loaders' : name, 1.25, 128);
+  console.log(`${name}: ${shots.length} frames`);
+}
+
 // A second and a bit of each, one after another: the film the README opens with.
-const TRAILER = [['llama', 1], ['planet', 1], ['starship', 1.5], ['aurora', 1], ['maze', 5.5], ['fireworks', 3], ['bricks', 1], ['andes', 1.5], ['tunnel', 1], ['city', 2]];
+const TRAILER = [['awakening', 2], ['duel', 2.7], ['llama', 1], ['ring', 1], ['spell', 3.4], ['starship', 1.5], ['inked', 1.6], ['maze', 5.5], ['summer', 2], ['planet', 1], ['fireworks', 3], ['city', 2]];
 if (wanted.length === 0 || wanted.includes('trailer')) {
   const inputs = TRAILER.flatMap(([name, from]) => ['-ss', String(from), '-t', '1.4', '-i', join(OUT, `tui-${name}.mp4`)]);
-  const joined = `${TRAILER.map((_, i) => `[${i}:v]`).join('')}concat=n=${TRAILER.length}:v=1,fps=`;
-  ffmpeg(...inputs, '-filter_complex', `${joined}10,scale=720:-2:flags=neighbor,split[a][b];[a]palettegen=max_colors=200[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, join(OUT, 'tui-trailer.gif'));
+  // They are not all of a size: each is fitted to the same one.
+  const fitted = TRAILER.map((_, i) => `[${i}:v]fps=25,scale=864:576:force_original_aspect_ratio=decrease,pad=864:576:-1:-1:0x282a36,setsar=1[v${i}]`).join(';');
+  const joined = `${fitted};${TRAILER.map((_, i) => `[v${i}]`).join('')}concat=n=${TRAILER.length}:v=1,fps=`;
+  ffmpeg(...inputs, '-filter_complex', `${joined}10,scale=640:-2,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, join(OUT, 'tui-trailer.gif'));
   ffmpeg(...inputs, '-filter_complex', `${joined}30`, '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(OUT, 'tui-trailer.mp4'));
   console.log('trailer');
 }

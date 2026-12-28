@@ -22,7 +22,10 @@ These examples ship in the npm package and are runnable directly. Find them in [
 | `10-everything.ts` | Comprehensive showcase — every module exercised in one cohesive demo |
 | `gallery/index.mjs` | Every widget, live, with the mouse and every theme |
 | `gallery/scenes.mjs` | The code of each of those screens |
-| `arcade/index.mjs` | Five games, four landscapes and six effects — [see them](arcade.md) |
+| `arcade/index.mjs` | Anime, games, landscapes, effects and letters that move — [see them](arcade.md) |
+| `arcade/play.mjs` | Your own PNG, JPEG, GIF or video, playing in the terminal |
+| `arcade/anime.mjs` | Four pieces of anime, and a character to draw with |
+| `arcade/ascii.mjs` | Four animations made of letters and dots |
 | `arcade/scenes.mjs` | The code of each one, drawn with `createStage` |
 | `all-in-one.mjs` | Full demo in **ESM** (plain JS with `import`) — no TypeScript needed |
 | `all-in-one.cjs` | Full demo in **CommonJS** (plain JS with `require`) — no TypeScript needed |

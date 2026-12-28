@@ -349,6 +349,14 @@ Ampliada en **v1.15.0**:
 - [x] **`createStage`** — píxeles que se mueven, con cinco juegos, cuatro paisajes y seis
       efectos dibujados sobre él
 
+Ampliada en **v1.15.1**:
+
+- [x] **`createImage`** y **`decodeGIF`** — imágenes y animaciones en una caja
+- [x] **`createBanner`** — ocho efectos para un título, o para un dibujo en caracteres
+- [x] **`createDialogue`** — líneas, retratos, respuestas y ramas
+- [x] **`createKanban`** y **`createActivity`**
+- [x] **Cuatro formas de dibujar píxeles**, ocho por carácter, una de ellas con letras
+
 ---
 
 ### 🔵 Fase 16 — Pipeline de estilos AXSS / AXB (proyecto aparte)

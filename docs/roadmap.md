@@ -342,6 +342,14 @@ Extended in **v1.15.0**:
 - [x] **`createStage`** — pixels that move, with five games, four landscapes and six
       effects drawn on it
 
+Extended in **v1.15.1**:
+
+- [x] **`createImage`** and **`decodeGIF`** — pictures and animations in a box
+- [x] **`createBanner`** — eight effects for a title, or for a drawing in characters
+- [x] **`createDialogue`** — lines, portraits, answers and branches
+- [x] **`createKanban`** and **`createActivity`**
+- [x] **Four ways to draw pixels**, eight to a character, one of them in letters
+
 ---
 
 ### 🔵 Phase 16 — AXSS / AXB styling pipeline (separate project)
