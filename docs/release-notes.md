@@ -8,6 +8,80 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.15.0 — Games, pages of widgets, tables that scroll sideways, and documents
+
+<img src="../media/tui-trailer.gif" alt="Games, landscapes and effects in a terminal" width="640"/>
+
+`createStage` puts pixels that move in an application: thirty frames a second, with keys.
+Five games, four landscapes and six effects made with it come in the package:
+
+```bash
+node node_modules/ansimax/examples/arcade/index.mjs
+```
+
+How to write one is in **[arcade.md](arcade.md)**.
+
+<img src="../media/tui-documents.gif" alt="Reading documents that link to each other" width="640"/>
+
+A tab can hold widgets now, not only text:
+
+```js
+import { createInput, createProgressBar, createTabs } from 'ansimax';
+
+const name = createInput({ placeholder: 'name' });
+const upload = createProgressBar({ total: 200, eta: true });
+
+const tabs = createTabs({
+  tabs: [
+    { id: 'form', title: 'Form', content: name.spec },
+    { id: 'jobs', title: 'Jobs', content: { padding: 1, children: [upload.spec] } },
+    { id: 'help', title: 'Help', content: () => 'plain text works too' },
+  ],
+});
+tabs.select('jobs');
+console.log(tabs.value);   // jobs
+```
+
+A table wider than the screen scrolls, and what matters stays in place:
+
+```js
+import { createDataTable } from 'ansimax';
+
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+const table = createDataTable({
+  width: 40,
+  fixedColumns: 1,
+  fixedRows: 1,
+  columns: [
+    { key: 'shop', title: 'Shop', width: 8 },
+    ...months.map((m) => ({ key: m, title: m, width: 8, align: 'right' })),
+  ],
+  rows: [
+    { shop: 'Total', Jan: 900, Feb: 950, Mar: 990, Apr: 1010, May: 1100, Jun: 1200 },
+    { shop: 'Lima', Jan: 500, Feb: 520, Mar: 550, Apr: 560, May: 600, Jun: 650 },
+  ],
+});
+table.scrollToColumn('Jun');
+console.log(table.firstColumn);   // Apr
+```
+
+And `createMarkdownViewer` reads documents that link to each other, with a way back
+and a table of contents. All of it, with pictures, is in
+**[the widgets guide](widgets.md)**.
+
+**Fixed.** In 1.14.1, columns past the edge of a table could not be reached at all;
+`createMarkdownView` cut paragraphs at its edge instead of folding them; and a heading
+that repeated a word of the text before it was given the wrong row.
+
+**Faster.** A table of 60 columns draws in 41 µs, from 315: only the columns on screen
+are worked out.
+
+**To watch when upgrading.** With no `height`, `createMarkdownView` fills its box
+instead of taking 20 rows, and it folds text; `render: { wrap: false }` leaves it as it
+was. In a table that does not fit, `←` and `→` now scroll it.
+
+---
+
 ### v1.14.1 — Every widget, in colour, and pictures to prove it
 
 <img src="../media/tui-dashboard.gif" alt="A dashboard in the terminal" width="720"/>

@@ -455,7 +455,7 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
     // Focus has to land somewhere, and the tree is the only thing that knows
     // where. Three cases need it moved: nothing is focused yet; the focused
     // node has left the tree; or a trap opened and focus is outside it.
-    const next = resolveFocus(restore);
+    const next = resolveFocus(restore, before);
     if (next !== focusedId) {
       const leaving = before.find((n) => n.spec.id === focusedId) ?? nodeById(focusedId);
       const arriving = focusableNodes.find((n) => n.spec.id === next) ?? null;
@@ -758,15 +758,26 @@ export const createApp = <T = void>(opts: AppOptions): App<T> => {
    * resumes from where that node *stood*, walking forward through the previous
    * order and then backward — closing a row should leave focus on its
    * neighbour, not back at the first field — and falls back to the first node
-   * in the ring when nothing survives.
+   * in the ring when nothing survives. A node that `keepsFocus` comes first.
    */
-  const resolveFocus = (restore: string | null): string | null => {
+  const resolveFocus = (restore: string | null, before: readonly LaidOutNode[]): string | null => {
     if (focusableNodes.length === 0) return null;
     const ids = focusableNodes.map((n) => n.spec.id);
     // A trap has just released: focus goes back where it was before the trap
     // took it, which is what closing a dialog is expected to do.
     if (restore !== null && ids.includes(restore)) return restore;
     if (focusedId !== null && ids.includes(focusedId)) return focusedId;
+
+    const left = before.find((n) => n.spec.id === focusedId && focusedId !== null);
+    for (let node = left?.parent ?? null; node !== null; node = node.parent) {
+      if (node.spec.keepsFocus !== true) continue;
+      const { spec } = node;
+      const inside = focusableNodes.find((n) => {
+        for (let up = n.parent; up !== null; up = up.parent) if (up.spec === spec) return true;
+        return false;
+      });
+      if (typeof inside?.spec.id === 'string') return inside.spec.id;
+    }
 
     const was = focusedId === null ? -1 : focusOrder.indexOf(focusedId);
     if (was >= 0) {

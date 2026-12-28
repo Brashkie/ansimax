@@ -68,4 +68,5 @@ try {
 | `ANSIMAX_GRID_AREA` | `layoutTree`, `createApp` | `RangeError` | Un hijo nombra un área que la grid de su padre no tiene |
 | `ANSIMAX_PILOT_KEY` | `createPilot` | `RangeError` | A `press` se le dio un nombre que no es ninguna tecla |
 | `ANSIMAX_PILOT_NODE` | `createPilot` | `RangeError` | Un clic nombra un nodo que no está en el árbol |
+| `ANSIMAX_TABS_TEXT` | `createTabs().setTabs` | `TypeError` | Se añadió un nodo a pestañas creadas solo con texto |
 | `ANSIMAX_FILE_NO_FS` | `filePrompt`, `createDirectoryTree` | `Error` | Aquí no hay `node:fs` y no se dio `readDir` |

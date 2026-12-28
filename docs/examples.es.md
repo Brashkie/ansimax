@@ -22,6 +22,8 @@ Estos ejemplos se publican en el paquete npm y son ejecutables directamente. Los
 | `10-everything.ts` | Showcase completo — cada módulo ejercitado en un demo cohesivo |
 | `gallery/index.mjs` | Cada widget, en vivo, con ratón y todos los temas |
 | `gallery/scenes.mjs` | El código de cada una de esas pantallas |
+| `arcade/index.mjs` | Cinco juegos, cuatro paisajes y seis efectos — [verlos](arcade.es.md) |
+| `arcade/scenes.mjs` | El código de cada uno, dibujado con `createStage` |
 | `all-in-one.mjs` | Demo completo en **ESM** (JS puro con `import`) — sin necesidad de TypeScript |
 | `all-in-one.cjs` | Demo completo en **CommonJS** (JS puro con `require`) — sin necesidad de TypeScript |
 

@@ -135,6 +135,34 @@ table.sortBy('lane', 'asc');
 console.log(table.sort);   // { key: 'lane', direction: 'asc' }
 ```
 
+### Wider than the screen
+
+`←` and `→` scroll it a column at a time. `fixedColumns` stay where they are, and
+`fixedRows` stay under the header and out of the sort: totals, for instance.
+
+<img src="../media/tui-pinned.gif" alt="A table with a fixed column and a fixed row" width="560"/>
+
+```js
+import { createDataTable } from 'ansimax';
+
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+const table = createDataTable({
+  width: 40,
+  fixedColumns: 1,
+  fixedRows: 1,
+  columns: [
+    { key: 'shop', title: 'Shop', width: 8 },
+    ...months.map((m) => ({ key: m, title: m, width: 8, align: 'right' })),
+  ],
+  rows: [
+    { shop: 'Total', Jan: 900, Feb: 950, Mar: 990, Apr: 1010, May: 1100, Jun: 1200 },
+    { shop: 'Lima', Jan: 500, Feb: 520, Mar: 550, Apr: 560, May: 600, Jun: 650 },
+  ],
+});
+table.scrollToColumn('Jun');
+console.log(table.firstColumn);   // Apr
+```
+
 ## Trees and folders
 
 `createTree` · `createDirectoryTree`
@@ -290,6 +318,57 @@ const readme = createMarkdownView({ source: '# Hello\n\n- one\n- **two**' });
 readme.setSource('# Another');
 ```
 
+## Documents
+
+`createMarkdownViewer`
+
+Markdown files read the way pages are. `←` `→` choose a link and `Enter` opens it, from
+where the document is; `Backspace` goes back to the row it was left at. The table of
+contents follows the reading, and `t` puts it away.
+
+<img src="../media/tui-documents.gif" alt="Reading documents that link to each other" width="640"/>
+
+```js
+import { createApp, createMarkdownViewer } from 'ansimax';
+
+const docs = createMarkdownViewer({
+  id: 'docs',
+  path: 'README.md',
+  onOpen: (url) => app.stop(url),      // https:, mailto:
+});
+
+const app = createApp({ styles: 'dracula', mouse: true, root: docs.spec });
+app.focus('docs');
+await app.done;
+```
+
+## Pages of widgets
+
+`createTabs` · `createProgressBar`
+
+A tab holds text, a widget, or a whole layout, and keeps its state while another is on
+show. From inside a page, `Ctrl+PageUp` and `Ctrl+PageDown` change it. With `eta: true` a
+bar says how long is left.
+
+<img src="../media/tui-tabs.gif" alt="Tabs that hold widgets" width="560"/>
+
+```js
+import { createInput, createProgressBar, createTabs } from 'ansimax';
+
+const name = createInput({ placeholder: 'name' });
+const upload = createProgressBar({ total: 200, eta: true });
+
+const tabs = createTabs({
+  tabs: [
+    { id: 'form', title: 'Form', content: name.spec },
+    { id: 'jobs', title: 'Jobs', content: { padding: 1, children: [upload.spec] } },
+    { id: 'help', title: 'Help', content: () => 'plain text works too' },
+  ],
+});
+tabs.select('jobs');
+console.log(tabs.value);   // jobs
+```
+
 ## Menus, tabs and dialogs
 
 `createMenuBar` · `createTabs` · `createModal` · `createCollapsible` · `createToasts`
@@ -308,6 +387,30 @@ console.log(confirm.isOpen);   // true
 const toasts = createToasts();
 toasts.show('Saved', 'success');   // goes away by itself after 4 s
 ```
+
+## Pixels that move
+
+`createStage`
+
+A surface to draw on, thirty times a second: a game, a landscape, an effect.
+
+<img src="../media/tui-llama.gif" alt="A llama jumping cacti" width="560"/>
+
+```js
+import { createApp, createStage } from 'ansimax';
+
+const radar = createStage({
+  width: 40,
+  height: 40,
+  draw(pixels, time) {
+    pixels.rect(0, 0, 40, 40, 0x03140a, 0.12);         // what was there fades
+    pixels.line(20, 20, 20 + Math.cos(time * 2) * 18, 20 + Math.sin(time * 2) * 18, 0x50fa7b);
+  },
+});
+await createApp({ root: { border: 'rounded', title: 'radar', children: [radar.spec] } }).done;
+```
+
+Fifteen of them to play and to read, and everything it can do: **[arcade.md](arcade.md)**.
 
 ## Themes
 
@@ -342,7 +445,7 @@ await app.done;
 | `createKeyHints` | which keys do what |
 | `createCommandPalette` | every command, found by a few letters |
 | `createSpinner` | something is going on; it stops when it leaves the screen |
-| `createProgressBar` | how far along, an eighth of a cell at a time |
+| `createProgressBar` | how far along, and with `eta: true` how long is left |
 | `createLiveSparkline` | the last values of something, on one row |
 | `createLogView` | lines that arrive, followed until you scroll up |
 | `createScrollView` | anything taller than its box |

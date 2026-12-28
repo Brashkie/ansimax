@@ -1,5 +1,6 @@
 /**
- * The pictures and films of the README, taken from `examples/gallery`.
+ * The pictures and films of the README, taken from `examples/gallery` and
+ * `examples/arcade`.
  *
  *   npm run build && node media/capture.mjs [scene…]
  *
@@ -14,7 +15,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPilot } from 'ansimax';
-import * as scenes from '../examples/gallery/scenes.mjs';
+import * as arcade from '../examples/arcade/scenes.mjs';
+import * as gallery from '../examples/gallery/scenes.mjs';
 
 // Nothing here writes to a terminal, so nobody else will say it has colours.
 process.env.FORCE_COLOR ??= '3';
@@ -49,10 +51,40 @@ const shoot = (svgs, scale, name) => {
 const ffmpeg = (...args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });
 
 const wanted = process.argv.slice(2);
+
+/** What a game or a landscape does by itself, a frame at a time. */
+const FILM = 1 / 12.5;
+const reel = (made, seconds) => async function* () {
+  for (let i = 0; i < seconds / FILM; i++) {
+    // Twice a frame, so that what moves fast does not go through things.
+    for (let half = 0; half < 2; half++) {
+      made.demo?.(FILM / 2);
+      made.stage.advance(FILM / 2);
+      made.stage.spec.view({ width: 0, height: 0, focused: true });
+    }
+    yield FILM * 1000;
+  }
+};
+// How far in to start, and how long to film.
+const REELS = { andes: [0, 10], fire: [2, 3.6], life: [1, 5], llama: [2.5, 6], starship: [4, 6], snake: [24, 6], bricks: [5, 6], maze: [4.5, 8], fireworks: [3, 6], planet: [0, 6] };
+/** The same accidents every time it is filmed. */
+let seed = 7;
+Math.random = () => {
+  seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+  return seed / 0x7fffffff;
+};
+
+const scenes = { ...gallery, ...arcade };
 for (const [name, make] of Object.entries(scenes)) {
   if (typeof make !== 'function' || (wanted.length > 0 && !wanted.includes(name))) continue;
-  const { focus, hover, press = [], play, step, ...options } = make();
+  seed = 7;
+  const made = make();
+  const { focus, hover, press = [], step, stage, demo, title, ...options } = made;
   void step;
+  void demo;
+  const [skip, length] = REELS[name] ?? [1.5, 5];
+  const play = stage === undefined ? made.play : reel(made, length);
+  stage?.pause(true);
   const pilot = createPilot({ styles: 'dracula', mouse: 'motion', ...options });
   await pilot.settle(20);
   if (focus) pilot.app.focus(focus);
@@ -62,11 +94,14 @@ for (const [name, make] of Object.entries(scenes)) {
     await pilot.settle(20);
   }
   const { bg } = (await import('ansimax')).themes.get('dracula');
-  const picture = () => pilot.svg({ title: name === 'theming' ? '' : `ansimax — ${name}`, background: bg });
+  const picture = () => pilot.svg({ title: name === 'theming' ? '' : `ansimax — ${title ?? name}`, background: bg });
 
+  if (stage !== undefined) for await (const ms of reel(made, skip)()) void ms;
   await pilot.settle(20);
-  const still = shoot([picture()], 2, name);
-  ffmpeg('-i', still.png, '-pix_fmt', 'rgba', join(OUT, `tui-${name}.png`));
+  if (stage === undefined) {
+    const still = shoot([picture()], 2, name);
+    ffmpeg('-i', still.png, '-pix_fmt', 'rgba', join(OUT, `tui-${name}.png`));
+  }
 
   if (play !== undefined) {
     const frames = [];
@@ -81,7 +116,7 @@ for (const [name, make] of Object.entries(scenes)) {
     let last = '';
     for (let at = 0; at < frames.length; at += BATCH) {
       const some = frames.slice(at, at + BATCH);
-      const { png, W, H } = shoot(some.map((f) => f.svg), options.width > 80 ? 1 : 1.25, `${name}-${at}`);
+      const { png, W, H } = shoot(some.map((f) => f.svg), options.width > 78 ? 1 : 1.25, `${name}-${at}`);
       some.forEach((frame, i) => {
         const file = join(work, `${name}-f${String(at + i).padStart(4, '0')}.png`);
         ffmpeg('-i', png, '-vf', `crop=${Math.floor(W / 2) * 2}:${Math.floor(H / 2) * 2}:0:${Math.round(i * H)}`, '-frames:v', '1', file);
@@ -92,12 +127,22 @@ for (const [name, make] of Object.entries(scenes)) {
     const script = join(work, `${name}.txt`);
     writeFileSync(script, list + last);
     const input = ['-f', 'concat', '-safe', '0', '-i', script];
-    ffmpeg(...input, '-vf', 'fps=12.5,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=none:diff_mode=rectangle',
+    ffmpeg(...input, '-vf', `fps=12.5,split[a][b];[a]palettegen=max_colors=${stage === undefined ? 96 : 160}[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
       join(OUT, `tui-${name}.gif`));
     ffmpeg(...input, '-vf', 'fps=30', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
       join(OUT, `tui-${name}.mp4`));
     console.log(`${name}: ${frames.length} frames`);
   } else console.log(name);
   pilot.stop();
+}
+
+// A second and a bit of each, one after another: the film the README opens with.
+const TRAILER = [['llama', 1], ['planet', 1], ['starship', 1.5], ['aurora', 1], ['maze', 5.5], ['fireworks', 3], ['bricks', 1], ['andes', 1.5], ['tunnel', 1], ['city', 2]];
+if (wanted.length === 0 || wanted.includes('trailer')) {
+  const inputs = TRAILER.flatMap(([name, from]) => ['-ss', String(from), '-t', '1.4', '-i', join(OUT, `tui-${name}.mp4`)]);
+  const joined = `${TRAILER.map((_, i) => `[${i}:v]`).join('')}concat=n=${TRAILER.length}:v=1,fps=`;
+  ffmpeg(...inputs, '-filter_complex', `${joined}10,scale=720:-2:flags=neighbor,split[a][b];[a]palettegen=max_colors=200[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, join(OUT, 'tui-trailer.gif'));
+  ffmpeg(...inputs, '-filter_complex', `${joined}30`, '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(OUT, 'tui-trailer.mp4'));
+  console.log('trailer');
 }
 rmSync(work, { recursive: true, force: true });

@@ -15,9 +15,9 @@ _Color · gradientes · ASCII art · layout · charts · imágenes · prompts ·
 <table align="center">
 <tr>
 <td align="center"><strong>0</strong><br/><sub>deps en runtime</sub></td>
-<td align="center"><strong>505</strong><br/><sub>exports</sub></td>
-<td align="center"><strong>5.530</strong><br/><sub>tests</sub></td>
-<td align="center"><strong>41</strong><br/><sub>widgets</sub></td>
+<td align="center"><strong>508</strong><br/><sub>exports</sub></td>
+<td align="center"><strong>5.563</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>43</strong><br/><sub>widgets</sub></td>
 <td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
 <td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
 <td align="center"><strong>≥18</strong><br/><sub>Node</sub></td>
@@ -32,9 +32,9 @@ _Color · gradientes · ASCII art · layout · charts · imágenes · prompts ·
 
 <div align="center">
 
-<img src="media/tui-dashboard.gif" alt="Un panel corriendo en la terminal: gráficos en vivo, una tabla, una paleta de comandos y cuatro temas" width="860"/>
+<img src="media/tui-trailer.gif" alt="Videojuegos, paisajes y efectos corriendo en una terminal" width="860"/>
 
-<sub>Todo lo de arriba es texto en una terminal. [Video](media/tui-dashboard.mp4) · [su código](examples/gallery/scenes.mjs)</sub>
+<sub>Todo lo de arriba es texto en una terminal, dibujado con ansimax. [Video](media/tui-trailer.mp4) · [jugarlos](docs/arcade.es.md)</sub>
 
 </div>
 
@@ -115,7 +115,67 @@ console.log(themes.primary('primary de cyberpunk'));
 
 ---
 
+## 🕹️ Videojuegos, paisajes y efectos
+
+Medio carácter es un píxel, así que una terminal es una pantalla. Con el paquete vienen
+cinco juegos para jugar, cuatro paisajes y seis efectos:
+
+```bash
+node node_modules/ansimax/examples/arcade/index.mjs
+```
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Carrera de llamas</strong><br/><img src="media/tui-llama.gif" alt="Carrera de llamas" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Laberinto</strong><br/><img src="media/tui-maze.gif" alt="Laberinto" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Nave</strong><br/><img src="media/tui-starship.gif" alt="Nave" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Ladrillos</strong><br/><img src="media/tui-bricks.gif" alt="Ladrillos" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Andes</strong><br/><img src="media/tui-andes.gif" alt="Andes" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Ciudad con lluvia</strong><br/><img src="media/tui-city.gif" alt="Ciudad con lluvia" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Planeta</strong><br/><img src="media/tui-planet.gif" alt="Planeta" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Fuego</strong><br/><img src="media/tui-fire.gif" alt="Fuego" width="420"/></td>
+</tr>
+</table>
+
+Un stage es un widget: va en una caja, junto a una tabla o debajo de un menú. Esto es un
+programa completo:
+
+```js
+import { createApp, createStage } from 'ansimax';
+
+const ball = createStage({
+  draw(pixels, time) {
+    const { width, height } = pixels;
+    pixels.clear(0x101020);
+    const x = width / 2 + Math.cos(time * 2) * width * 0.3;
+    const y = height - 5 - Math.abs(Math.sin(time * 3)) * height * 0.6;
+    pixels.disc(x, height - 2, 5, 0x000000, 0.4);      // su sombra
+    pixels.disc(x, y, 4, 0xffcc33);
+  },
+});
+
+await createApp({ root: ball.spec }).done;             // Ctrl+C
+```
+
+Los quince, sus teclas, y cómo escribir un juego: **[docs/arcade.es.md](docs/arcade.es.md)**.
+
+---
+
 ## 🧩 Aplicaciones y widgets
+
+<div align="center">
+
+<img src="media/tui-dashboard.gif" alt="Un panel corriendo en la terminal: gráficos en vivo, una tabla, una paleta de comandos y cuatro temas" width="860"/>
+
+<sub>Todo lo de arriba es texto en una terminal. [Video](media/tui-dashboard.mp4) · [su código](examples/gallery/scenes.mjs)</sub>
+
+</div>
 
 Un widget es un objeto con un `spec`. Pon el `spec` en el árbol y recibe teclas,
 clics, la rueda y el foco; llama a un método y se vuelve a dibujar. Un tema es
@@ -177,12 +237,16 @@ await app.done;
 
 <table>
 <tr>
-<td align="center" width="50%"><strong>Escribiendo código</strong><br/><img src="media/tui-editor.gif" alt="Escribiendo en el editor" width="420"/></td>
-<td align="center" width="50%"><strong>Llenando un formulario</strong><br/><img src="media/tui-forms.gif" alt="Llenando un formulario" width="420"/></td>
+<td align="center" width="50%"><strong>Columnas y filas que se quedan</strong><br/><img src="media/tui-pinned.gif" alt="Columnas y filas que se quedan" width="420"/></td>
+<td align="center" width="50%"><strong>Pestañas con widgets dentro</strong><br/><img src="media/tui-tabs.gif" alt="Pestañas con widgets dentro" width="420"/></td>
 </tr>
 <tr>
+<td align="center" width="50%"><strong>Documentos enlazados entre sí</strong><br/><img src="media/tui-documents.gif" alt="Documentos enlazados entre sí" width="420"/></td>
+<td align="center" width="50%"><strong>Escribiendo código</strong><br/><img src="media/tui-editor.gif" alt="Escribiendo código" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%"><strong>Llenando un formulario</strong><br/><img src="media/tui-forms.gif" alt="Llenando un formulario" width="420"/></td>
 <td align="center" width="50%"><strong>Una pantalla, seis temas</strong><br/><img src="media/tui-theming.gif" alt="Una pantalla, seis temas" width="420"/></td>
-<td align="center" width="50%"><strong>Animaciones sin una aplicación</strong><br/><img src="media/animations.gif" alt="Animaciones" width="420"/></td>
 </tr>
 </table>
 
@@ -358,7 +422,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (5.530 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (5.563 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -381,7 +445,7 @@ recurre:
 | Bracketed paste | ✅ (v1.12.1) | ✅ | ✅ | ✅ |
 | Protocolo de teclado de Kitty | opt-in (v1.12.1) | ✅ | **autodetectado** | ✅ |
 | Paleta de comandos | ✅ | ✅ | — | — |
-| Widgets incluidos | **41** | ✅ | vía paquetes | un conjunto básico |
+| Widgets incluidos | **43** | ✅ | vía paquetes | un conjunto básico |
 | Temas para todos los widgets | ✅ (v1.14.1) | ✅ | — | — |
 | Resaltado de sintaxis en el editor | ✅ (v1.14.1) | ✅ | — | vía crates |
 | Visores de diff, hex y JSON | ✅ (v1.14.1) | parcial | — | vía crates |
@@ -402,6 +466,7 @@ stack de códecs escrito desde los formatos en vez de envuelto de otro lado.
 | | |
 |---|---|
 | **[Widgets](docs/widgets.es.md)** | Cada widget con su imagen y su código |
+| **[Videojuegos, paisajes y efectos](docs/arcade.es.md)** | Quince escenas, cómo jugarlas, y cómo dibujar las tuyas |
 | **[Galería](docs/gallery.es.md)** | Todo lo demás, característica por característica, con un ejemplo ejecutable |
 | **[Ejemplos](docs/examples.es.md)** | Programas para correr, y fragmentos por módulo en TypeScript, ESM y CommonJS |
 | **[Configuración y errores](docs/reference.es.md)** | Opciones globales, y cada código `ANSIMAX_*` |
@@ -451,10 +516,10 @@ El roadmap apunta intencionalmente — y busca superar — gaps que ni siquiera 
 | ✅ | **15** | Interacción y librería de widgets | 9/9 |
 | 🔵 | **16** | Pipeline de estilos AXSS / AXB (proyecto aparte) | 0/8 |
 | ✅ | **17** | Motor de layout, formularios y el resto de la galería | 11/11 |
-| ✅ | **18** | Renderer de celdas, grids y un piloto para tests | 12/12 |
+| ✅ | **18** | Renderer de celdas, grids y un piloto para tests | 16/16 |
 
-**La fase 18 cerró en la v1.14.1** — el renderer rehecho sobre celdas, layout en
-dos ejes, temas para aplicaciones enteras, 41 widgets que funcionan con solo
+**La fase 18, ampliada en la v1.15.0** — el renderer rehecho sobre celdas, layout en
+dos ejes, temas para aplicaciones enteras, 43 widgets que funcionan con solo
 estar en el árbol, y `createPilot` para probar una aplicación.
 
 **La fase 16 es un proyecto aparte, no una release de este paquete.** AXB es
@@ -490,20 +555,18 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](CHANGELOG.md)**.
 
-### v1.14.1 — Todos los widgets, en color, e imágenes que lo prueban
+### v1.15.0 — Videojuegos, páginas de widgets, tablas con scroll horizontal, y documentos
 
-- **`styles: 'dracula'`** le pone tema a una aplicación entera; una función que
-  nombra un tema lo cambia en vivo.
-- **Nueve widgets nuevos**: carpetas, JSON, bytes, diferencias, calendario, listas
-  de cualquier nodo, spinner, barra de título, placeholder. El editor resalta 14
-  lenguajes.
-- **Un widget cambiado desde el código se redibuja.** `clock.set('12:01')` desde un
-  temporizador no se veía hasta pulsar la siguiente tecla.
-- **El proceso termina cuando termina la aplicación o el prompt.** Antes seguía vivo.
-- **`frameToSvg`** convierte cualquier cuadro en imagen; así se hicieron las de
-  arriba.
-- **CJK y emoji se miden 62× más rápido**, y `sliceAnsi` corta una línea con color
-  36× más rápido.
+- **`createStage`** pone píxeles que se mueven dentro de una aplicación, y `examples/arcade`
+  trae cinco juegos, cuatro paisajes y seis efectos hechos con él.
+- **Las pestañas contienen widgets**, no solo texto, y cada página conserva su estado.
+- **Las tablas se mueven de lado**, con `fixedColumns` y `fixedRows` que se quedan.
+  Antes no había forma de llegar a las columnas que no cabían.
+- **`createMarkdownViewer`** lee documentos enlazados entre sí, con vuelta atrás e
+  índice.
+- **`createProgressBar({ eta: true })`** dice cuánto falta.
+- **Markdown se pliega a su ancho**, con `wrap: true` o dentro de un widget.
+- **Una tabla de 60 columnas se dibuja en 41 µs**, antes 315.
 
 ## 🤝 Contribuir
 

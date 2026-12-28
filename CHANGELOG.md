@@ -3,6 +3,71 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.0] — Games, pages of widgets, tables that scroll sideways, and documents
+
+### Added
+
+- **`createStage`** — pixels that move: `draw(pixels, time, step)` up to 60 times a second,
+  two pixels to a character. `clear`, `set`, `rect`, `disc`, `line` and `sprite`, with
+  `alpha`; keys through `onKey`; `pause`, `advance` and `reset`. With no colour it draws
+  by how light each pixel is.
+- **`examples/arcade`** — five games, four landscapes and six effects made with it, to
+  play from a menu. See [docs/arcade.md](docs/arcade.md).
+- **`createTabs` takes nodes.** A tab's `content` may be the `spec` of a widget or a
+  layout of them. Each page keeps its state while another is on show, and only the
+  one on show is in the tree. `Ctrl+PageUp` and `Ctrl+PageDown` change page from
+  inside one. `setTabs` opens and closes them, and a strip that does not fit follows
+  the active tab.
+- **`createDataTable` scrolls sideways**, with `←` and `→` or after the chosen cell.
+  `fixedColumns` keeps the first ones in place and `fixedRows` keeps rows under the
+  header, out of the sort. `scrollToColumn(key)`, `firstColumn`.
+- **`createMarkdownViewer`** — documents that link to each other. Links open from
+  where the document is, `Backspace` goes back to the row it was left at, and a table
+  of contents follows the reading. Web addresses are handed to `onOpen`; nothing is
+  run or fetched.
+- **`createProgressBar({ eta: true })`** — how long is left, from a line fitted through
+  the last steps, counting down between them. `bar.remaining` has it in milliseconds.
+- **`createMarkdownView`** — links to step through and follow (`onLink`), the heading
+  being read, `scrollTo`, and the wheel.
+- **`markdown.render(text, { wrap: true })`** folds to `width`: lists under their own
+  marker, tables shrunk to it, code cut into rows. Off by default.
+- **`splitStyles`** makes each row of a text complete by itself, colours and links
+  included. `keepsFocus` on a node keeps focus inside it when what had it goes.
+  `createETA` takes a clock.
+
+### Fixed — published in 1.14.1
+
+- **Columns past the edge of a `createDataTable` could not be reached.** Nothing
+  scrolled sideways. One cut by the edge now ends in `…`, so that half a number does
+  not read as one.
+- **`createMarkdownView` cut paragraphs at its edge** instead of folding them, though
+  the guide said it did.
+- **A heading was placed by its first word**, so one that repeated a word of the text
+  before it was given the row of that text. The renderer now says where each one is.
+
+### Faster
+
+```
+                                            1.14.1     1.15.0
+createDataTable, 60 columns, one frame      315 µs      41 µs
+createDataTable, 2 of 100,000 rows         13.0 µs    10.8 µs
+```
+
+Only the columns on screen are drawn. 4,000 random tables that fit their width, and
+296 documents rendered without `wrap`, came out identical to 1.14.1.
+
+### Changed
+
+- With no `height`, `createMarkdownView` is as tall as its box rather than 20 rows.
+- `createMarkdownView` folds text. `render: { wrap: false }` leaves it as it was.
+- In a `createDataTable` wider than its box, `←` and `→` scroll it instead of going to
+  its parent.
+
+```
+jest               5,563 tests / 78 suites
+coverage           100% statements · functions · lines
+```
+
 ## [1.14.1] — Every widget, in colour, and pictures to prove it
 
 The gallery is complete: 41 widgets, every one of them drawn by a theme. Taking

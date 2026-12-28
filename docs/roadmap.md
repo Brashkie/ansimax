@@ -333,6 +333,15 @@ Completed in **v1.14.1**:
 - [x] **A frame as a picture** — `frameToSvg`, `pilot.svg()`, and the documentation's
       captures taken with them
 
+Extended in **v1.15.0**:
+
+- [x] **Tabs that hold widgets**, each page keeping its state
+- [x] **Tables that scroll sideways**, with fixed columns and rows
+- [x] **`createMarkdownViewer`** — linked documents, a way back, and a table of contents
+- [x] **Time left** in `createProgressBar`
+- [x] **`createStage`** — pixels that move, with five games, four landscapes and six
+      effects drawn on it
+
 ---
 
 ### 🔵 Phase 16 — AXSS / AXB styling pipeline (separate project)

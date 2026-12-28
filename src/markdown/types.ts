@@ -84,6 +84,22 @@ export interface MarkdownOptions {
    * shows only as dim text (cleaner in some terminals).
    */
   inlineCodeBackground?: boolean;
+  /**
+   * Fold text to `width`: paragraphs, headings, quotes, and lists under their
+   * own marker. Tables shrink to it and code is cut into rows. Default `false`,
+   * which leaves long lines to the terminal.
+   *
+   * @since 1.15.0
+   */
+  wrap?: boolean;
+}
+
+/** A heading of a rendered document. @since 1.15.0 */
+export interface DocumentHeading {
+  level: number;
+  text: string;
+  /** The row it is on, from 0. */
+  row: number;
 }
 
 /**

@@ -9,14 +9,14 @@
 
 import { sparkline } from '../../charts/index.js';
 import type { KeyEvent } from '../../input/index.js';
-import { parseBlocks } from '../../markdown/block-parser.js';
-import { render as renderMarkdown } from '../../markdown/renderer.js';
-import type { MarkdownOptions } from '../../markdown/types.js';
+import { createETA } from '../../loaders/meters.js';
+import { renderDocument } from '../../markdown/renderer.js';
+import type { DocumentHeading, MarkdownOptions } from '../../markdown/types.js';
 import { link as hyperlink } from '../../utils/ansi.js';
-import { stripAnsi, visibleLen } from '../../utils/helpers.js';
+import { sliceAnsi, stripAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
 import type { Size } from '../layout.js';
-import { alive, reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
+import { alive, reportChange, wake, wired, type Widget, type WidgetOptions } from '../widget.js';
 import { cursorPart, exactly, highlight, part, whole } from './shared.js';
 
 const idOf = (options: { id?: string } | undefined): { id?: string } => (
@@ -379,6 +379,14 @@ export interface ProgressBarSpec {
   total?: number;
   /** Show the percentage after the bar. Default `true`. */
   percent?: boolean;
+  /**
+   * Show how long is left. It is worked out from the last few values it was
+   * given, and counts down by itself between them. Default `false`.
+   * @since 1.15.0
+   */
+  eta?: boolean;
+  /** The clock, in milliseconds. Default `Date.now`. @since 1.15.0 */
+  now?: () => number;
   id?: string;
 }
 
@@ -388,39 +396,82 @@ export interface ProgressBar {
   readonly value: number;
   set(value: number): void;
   advance(by?: number): void;
+  /** Milliseconds left: 0 once it is done, `Infinity` while there is no telling. @since 1.15.0 */
+  readonly remaining: number;
 }
 
 const EIGHTHS = ' ▏▎▍▌▋▊▉';
+
+/** `4s`, `1:05`, `2:03:00`: a width that holds still while it counts. */
+const clockText = (ms: number): string => {
+  if (!Number.isFinite(ms)) return '--';
+  const seconds = Math.ceil(ms / 1000);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}:${two(seconds % 60)}`;
+  return `${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
+};
 
 /** A bar that fills an eighth of a cell at a time. @since 1.14.0 */
 export const createProgressBar = (options: ProgressBarSpec = {}): ProgressBar => {
   const total = typeof options?.total === 'number' && options.total > 0 ? options.total : 100;
   const clamp = (n: number): number => (Number.isFinite(n) ? Math.min(total, Math.max(0, n)) : 0);
+  const clock = typeof options?.now === 'function' ? options.now : Date.now;
+  // A line fitted through the last values: one slow step does not double it.
+  const estimate = createETA({ total, smoothing: 'linear', now: clock });
   let value = clamp(options?.value ?? 0);
-  return alive({
-    spec: {
-      ...idOf(options),
-      type: 'progress',
-      height: 1,
-      view: (ctx) => {
-        const done = value / total;
-        const label = options?.percent === false ? '' : ` ${String(Math.floor(done * 100)).padStart(3)}%`;
-        const room = Math.max(0, ctx.width - label.length);
-        const eighths = Math.floor(done * room * 8);
-        const full = Math.floor(eighths / 8);
-        const tip = full < room ? EIGHTHS[eighths % 8] as string : '';
-        const rest = Math.max(0, room - full - (tip === '' ? 0 : 1));
-        return part(ctx, 'fill', '█'.repeat(full) + tip) + ' '.repeat(rest) + label;
-      },
+  // Nothing is learned from where it starts: how long it stood there before the
+  // work began says nothing about the work.
+  let since = clock();
+
+  const to = (next: number): void => {
+    const was = value;
+    value = clamp(next);
+    // Going back is starting again, and what was learned was about before.
+    if (value < was) estimate.reset();
+    since = clock();
+    estimate.update(value);
+  };
+  const remaining = (): number => (
+    value >= total ? 0 : Math.max(0, estimate.remainingMs() - (clock() - since))
+  );
+
+  const spec: NodeSpec = {
+    ...idOf(options),
+    type: 'progress',
+    height: 1,
+    view: (ctx) => {
+      const done = value / total;
+      const label = (options?.percent === false ? '' : ` ${String(Math.floor(done * 100)).padStart(3)}%`)
+        + (options?.eta === true ? ` ${clockText(remaining()).padStart(5)}` : '');
+      const room = Math.max(0, ctx.width - label.length);
+      const eighths = Math.floor(done * room * 8);
+      const full = Math.floor(eighths / 8);
+      const tip = full < room ? EIGHTHS[eighths % 8] as string : '';
+      const rest = Math.max(0, room - full - (tip === '' ? 0 : 1));
+      return part(ctx, 'fill', '█'.repeat(full) + tip) + ' '.repeat(rest) + label;
     },
+    ...(options?.eta === true ? {
+      onMount: () => {
+        const timer = setInterval(() => {
+          if (value > 0 && value < total) wake(spec);
+        }, 1000);
+        (timer as unknown as { unref?: () => void }).unref?.();
+        return () => clearInterval(timer);
+      },
+    } : {}),
+  };
+  return alive({
+    spec,
     get value(): number {
       return value;
     },
-    set(next: number): void {
-      value = clamp(next);
+    get remaining(): number {
+      return remaining();
     },
+    set: to,
     advance(by = 1): void {
-      value = clamp(value + by);
+      to(value + by);
     },
   });
 };
@@ -468,19 +519,24 @@ export const createKeyHints = (options: {
 // ── markdown ─────────────────────────────────────────────────────────────
 
 /** A heading of a document, and the row it is on. @since 1.14.0 */
-export interface MarkdownHeading {
-  level: number;
-  text: string;
-  row: number;
-}
+export type MarkdownHeading = DocumentHeading;
 
 /** @since 1.14.0 */
 export interface MarkdownViewOptions extends WidgetOptions<number> {
   source: string;
-  /** Rows on screen. Default 20. */
+  /** Rows on screen. Default all there is. */
   height?: number;
-  /** Passed to the renderer. The width is the node's own. */
+  /** Passed to the renderer. The width is the node's own, and text folds to it. */
   render?: Omit<MarkdownOptions, 'width'>;
+  /** Called when a link is clicked, or chosen with `←` `→` and `Enter`. @since 1.15.0 */
+  onLink?: (url: string) => void;
+}
+
+/** A link of a document, and where it is drawn. @since 1.15.0 */
+export interface MarkdownLink {
+  url: string;
+  /** One for each row it is on. */
+  parts: readonly { row: number; from: number; to: number }[];
 }
 
 /** Its value is the first visible row. @since 1.14.0 */
@@ -490,61 +546,162 @@ export interface MarkdownView extends Widget<number> {
   setSource(source: string): void;
   /** Scroll so that a heading, by its position in {@link headings}, is on top. */
   goTo(heading: number): boolean;
+  /** Which heading is being read, or -1 above the first. @since 1.15.0 */
+  readonly heading: number;
+  /** The links, at the width last drawn. @since 1.15.0 */
+  readonly links: readonly MarkdownLink[];
+  /** Which of them is chosen, or -1. @since 1.15.0 */
+  readonly link: number;
+  /** Scroll to a row. @since 1.15.0 */
+  scrollTo(row: number): boolean;
 }
+
+const LINK = /\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+
+/** Where the links of a rendered text are, a folded one being one link. */
+const linksIn = (rows: readonly string[]): MarkdownLink[] => {
+  const out: { url: string; parts: { row: number; from: number; to: number }[] }[] = [];
+  rows.forEach((row, y) => {
+    let column = 0;
+    let last = 0;
+    let open: { url: string; from: number } | null = null;
+    for (const match of row.matchAll(LINK)) {
+      column += visibleLen(row.slice(last, match.index));
+      last = match.index + match[0].length;
+      if (open !== null && column > open.from) {
+        const { url, from } = open;
+        const before = out[out.length - 1];
+        const end = before?.parts[before.parts.length - 1];
+        // Same address, from the end of one row to the start of the next.
+        const goesOn = before?.url === url && end?.row === y - 1
+          && visibleLen(stripAnsi(rows[y - 1] as string).trimEnd()) === end.to
+          && /^[\s│]*$/.test(stripAnsi(sliceAnsi(row, 0, from)));
+        const piece = { row: y, from, to: column };
+        if (goesOn) before.parts.push(piece);
+        else out.push({ url, parts: [piece] });
+      }
+      open = match[1] === '' ? null : { url: match[1] as string, from: column };
+    }
+  });
+  return out;
+};
 
 /**
  * A Markdown document to scroll through.
  *
  * It is rendered again only when the text or the width changes, so scrolling a
  * long one costs the rows on screen and not the document. `n` and `p` jump
- * between headings.
+ * between headings; `→` and `←` between links, and `Enter` follows one.
+ *
+ * For a table of contents, and links that open other documents, see
+ * {@link createMarkdownViewer}.
  *
  * @since 1.14.0
  */
 export const createMarkdownView = (options: MarkdownViewOptions): MarkdownView => {
-  const height = Math.max(1, whole(options?.height, 20));
+  const fixed = Number.isFinite(options?.height);
+  let height = Math.max(1, whole(options?.height, 20));
   let source = typeof options?.source === 'string' ? options.source : '';
   let width = 80;
   let rows: string[] | null = null;
-  let headings: MarkdownHeading[] = [];
+  let headings: readonly MarkdownHeading[] = [];
+  let links: readonly MarkdownLink[] = [];
   let top = 0;
+  let chosen = -1;
+  // The heading last jumped to. Near the end it cannot reach the top, and it is
+  // still the one being read.
+  let aimed: number | null = null;
 
   const document = (): string[] => {
     if (rows !== null) return rows;
-    rows = renderMarkdown(source, { ...options?.render, width }).split('\n');
-    // Headings are found by walking the output once, in order: each is the
-    // first row past the last one that carries its text.
-    const plain = rows.map((row) => stripAnsi(row).trim());
-    headings = [];
-    let from = 0;
-    for (const block of parseBlocks(source)) {
-      if (block.type !== 'heading') continue;
-      const text = stripAnsi(renderMarkdown(block.text, { width: 10_000 })).trim();
-      const start = text.slice(0, Math.max(1, width - 8)).split(/\s+/)[0] as string;
-      const row = plain.findIndex((line, i) => i >= from && line !== '' && line.includes(start));
-      if (row < 0 || start === '') continue;
-      headings.push({ level: block.level, text, row });
-      from = row + 1;
-    }
+    const drawn = renderDocument(source, { wrap: true, ...options?.render, width });
+    rows = drawn.text.split('\n');
+    headings = drawn.headings;
+    links = linksIn(rows);
     return rows;
   };
 
   const to = (row: number): boolean => {
     const was = top;
     top = Math.min(Math.max(0, row), Math.max(0, document().length - height));
+    aimed = null;
     return reportChange(was, top, options?.onChange);
+  };
+  const heading = (): number => {
+    document();
+    if (aimed !== null) return aimed;
+    let at = -1;
+    while (at + 1 < headings.length && (headings[at + 1] as MarkdownHeading).row <= top) at++;
+    return at;
+  };
+  const jump = (index: number): boolean => {
+    const was = heading();
+    const found = headings[index];
+    if (found === undefined) return false;
+    const moved = to(found.row);
+    aimed = index;
+    return moved || was !== index;
+  };
+  const follow = (index: number): boolean => {
+    const link = links[index];
+    if (link === undefined || typeof options?.onLink !== 'function') return false;
+    options.onLink(link.url);
+    return true;
+  };
+  /** Choose the next link, or the first on screen when the last is out of sight. */
+  const choose = (way: 1 | -1): boolean => {
+    document();
+    const seen = (i: number): boolean => {
+      const row = links[i]?.parts[0]?.row ?? -1;
+      return row >= top && row < top + height;
+    };
+    let next = chosen + way;
+    if (!seen(chosen)) {
+      const inView = links.map((_, i) => i).filter(seen);
+      const near = way === 1 ? inView[0] ?? links.findIndex((l) => (l.parts[0]?.row ?? 0) >= top)
+        : inView[inView.length - 1] ?? links.filter((l) => (l.parts[0]?.row ?? 0) < top).length - 1;
+      next = near;
+    }
+    const link = links[next];
+    if (link === undefined) return false;
+    chosen = next;
+    const { row } = link.parts[0] as { row: number };
+    if (!seen(next)) to(row - Math.floor(height / 2));
+    return true;
   };
 
   const spec: NodeSpec = {
     ...idOf(options),
     focusable: true,
-    height,
+    ...(fixed ? { height } : {}),
     view: (ctx) => {
       if (ctx.width !== width) {
         width = ctx.width;
         rows = null;
       }
-      return document().slice(top, top + height);
+      const shown = document().slice(top, top + height);
+      const link = ctx.focused ? links[chosen] : undefined;
+      for (const { row, from, to: end } of link?.parts ?? []) {
+        const line = shown[row - top];
+        if (line === undefined) continue;
+        shown[row - top] = `${sliceAnsi(line, 0, from)}${
+          cursorPart(ctx, stripAnsi(sliceAnsi(line, from, end)))}${sliceAnsi(line, end)}`;
+      }
+      return shown;
+    },
+    onLayout: (size) => {
+      if (!fixed && size.height > 0) height = size.height;
+      top = Math.min(top, Math.max(0, document().length - height));
+    },
+    onMouse: (event) => event.wheel !== null && to(top + (event.wheel === 'up' ? -3 : 3)),
+    onClick: (event) => {
+      const row = top + event.localY;
+      const index = links.findIndex((link) => link.parts.some((p) => (
+        p.row === row && event.localX >= p.from && event.localX < p.to
+      )));
+      if (index < 0) return false;
+      chosen = index;
+      return follow(index) || true;
     },
   };
 
@@ -556,13 +713,15 @@ export const createMarkdownView = (options: MarkdownViewOptions): MarkdownView =
     space: () => to(top + height - 1),
     home: () => to(0),
     end: () => to(Number.MAX_SAFE_INTEGER),
-    n: () => jump(headings.findIndex((h) => h.row > top)),
-    p: () => jump(headings.filter((h) => h.row < top).length - 1),
-  };
-  const jump = (index: number): boolean => {
-    document();
-    const heading = headings[index];
-    return heading !== undefined && to(heading.row);
+    n: () => jump(heading() + 1),
+    p: () => {
+      const at = heading();
+      // From inside a section, back to its own heading first.
+      return jump(aimed === null && (headings[at]?.row ?? top) < top ? at : at - 1);
+    },
+    right: () => choose(1),
+    left: () => choose(-1),
+    return: () => follow(chosen),
   };
 
   return wired({
@@ -576,17 +735,30 @@ export const createMarkdownView = (options: MarkdownViewOptions): MarkdownView =
       document();
       return headings;
     },
+    get heading(): number {
+      return heading();
+    },
+    get links(): readonly MarkdownLink[] {
+      document();
+      return links;
+    },
+    get link(): number {
+      return chosen;
+    },
     setSource(next: string): void {
       source = typeof next === 'string' ? next : '';
       rows = null;
+      chosen = -1;
       to(top);
     },
+    scrollTo: to,
     goTo: jump,
     handleKey: (event: KeyEvent) => (
       event !== null && typeof event === 'object' && !event.ctrl && !event.meta
         && (moves[event.name]?.() ?? false)
     ),
     reset(): void {
+      chosen = -1;
       to(0);
     },
   }, 'markdown', options);

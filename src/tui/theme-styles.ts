@@ -103,6 +103,7 @@ export const themeRules = (theme: string | Theme): StyleRules => {
     guide: { color: mix(t.bg, t.text, 0.35) },
 
     'data-table': { bg: field },
+    fixed: { bg: raised, bold: true },
     tree: { bg: field },
     'option-list': { bg: field },
     'selection-list': { bg: field },

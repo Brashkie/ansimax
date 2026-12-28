@@ -1672,6 +1672,38 @@ export const wrapAnsi = (
 };
 
 /**
+ * Make each row stand on its own.
+ *
+ * A style or a link opened on one row and closed on another is fine in a stream
+ * and wrong anywhere rows are drawn one by one: the second is plain, and the
+ * link of the first swallows what comes after it. This closes what is open at
+ * the end of a row and opens it again on the next.
+ *
+ * @example
+ * ```js
+ * import { splitStyles } from 'ansimax';
+ *
+ * splitStyles(['\x1b[1mone', 'two\x1b[0m']);
+ * // ['\x1b[1mone\x1b[0m', '\x1b[1mtwo\x1b[0m']
+ * ```
+ *
+ * @since 1.15.0
+ */
+export const splitStyles = (rows: readonly string[]): string[] => {
+  let styles = '';
+  let link = '';
+  return rows.map((row) => {
+    const opening = styles + link;
+    for (const [code] of row.matchAll(/\x1b\[[\d;:]*m|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g)) {
+      if (code.startsWith('\x1b]')) link = /^\x1b\]8;[^;]*;(?:\x07|\x1b\\)$/.test(code) ? '' : code;
+      else if (/^\x1b\[0*m$/.test(code)) styles = '';
+      else styles += code;
+    }
+    return opening + row + (link === '' ? '' : '\x1b]8;;\x1b\\') + (styles === '' ? '' : '\x1b[0m');
+  });
+};
+
+/**
  * Backwards-compat alias. Newer code should use `wrapAnsi`.
  * Identical behavior — wrapAnsi is the same algorithm but ANSI-aware.
  */

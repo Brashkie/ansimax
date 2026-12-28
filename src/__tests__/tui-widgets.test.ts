@@ -145,8 +145,8 @@ describe('createDataTable (v1.12.0)', () => {
     const onDrag = table.spec.onDrag as (e: NodeGestureEvent) => boolean;
     const sizeBefore = (table.render()[1] as string).indexOf('4096');
     expect(onDrag(dragTo('start', 20, 0, 0))).toBe(true);
-    onDrag(dragTo('move', 24, 0, 4));
-    onDrag(dragTo('end', 24, 0, 4));
+    onDrag(dragTo('move', 16, 0, -4));
+    onDrag(dragTo('end', 16, 0, -4));
     expect((table.render()[1] as string).indexOf('4096')).not.toBe(sizeBefore);
   });
 

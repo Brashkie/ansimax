@@ -132,6 +132,8 @@ export interface ETAOptions {
    * @since 1.6.5
    */
   alpha?: number;
+  /** The clock, in milliseconds. Default `Date.now`. @since 1.15.0 */
+  now?: () => number;
 }
 
 export interface ETA {
@@ -168,6 +170,7 @@ export interface ETA {
  */
 export const createETA = (opts: ETAOptions): ETA => {
   const total = Math.max(0, opts.total);
+  const clock = typeof opts.now === 'function' ? opts.now : Date.now;
   const window = Math.max(2, Math.floor(opts.window ?? 10));
   const mode = opts.smoothing ?? 'window';
   // Clamp alpha into (0,1]; default 0.3 is a good responsiveness/smoothness balance.
@@ -222,7 +225,7 @@ export const createETA = (opts: ETAOptions): ETA => {
   return {
     update(value: number): void {
       current = value;
-      const now = Date.now();
+      const now = clock();
       samples.push({ t: now, value });
       if (samples.length > window) samples = samples.slice(-window);
 

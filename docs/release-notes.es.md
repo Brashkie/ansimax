@@ -8,6 +8,80 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.15.0 — Videojuegos, páginas de widgets, tablas con scroll horizontal, y documentos
+
+<img src="../media/tui-trailer.gif" alt="Videojuegos, paisajes y efectos en una terminal" width="640"/>
+
+`createStage` pone píxeles que se mueven dentro de una aplicación: treinta cuadros por
+segundo, con teclas. En el paquete vienen cinco juegos, cuatro paisajes y seis efectos hechos
+con él:
+
+```bash
+node node_modules/ansimax/examples/arcade/index.mjs
+```
+
+Cómo escribir uno está en **[arcade.es.md](arcade.es.md)**.
+
+<img src="../media/tui-documents.gif" alt="Leyendo documentos enlazados entre sí" width="640"/>
+
+Una pestaña ya puede contener widgets, no solo texto:
+
+```js
+import { createInput, createProgressBar, createTabs } from 'ansimax';
+
+const name = createInput({ placeholder: 'name' });
+const upload = createProgressBar({ total: 200, eta: true });
+
+const tabs = createTabs({
+  tabs: [
+    { id: 'form', title: 'Form', content: name.spec },
+    { id: 'jobs', title: 'Jobs', content: { padding: 1, children: [upload.spec] } },
+    { id: 'help', title: 'Help', content: () => 'plain text works too' },
+  ],
+});
+tabs.select('jobs');
+console.log(tabs.value);   // jobs
+```
+
+Una tabla más ancha que la pantalla se mueve, y lo que importa se queda en su sitio:
+
+```js
+import { createDataTable } from 'ansimax';
+
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+const table = createDataTable({
+  width: 40,
+  fixedColumns: 1,
+  fixedRows: 1,
+  columns: [
+    { key: 'shop', title: 'Shop', width: 8 },
+    ...months.map((m) => ({ key: m, title: m, width: 8, align: 'right' })),
+  ],
+  rows: [
+    { shop: 'Total', Jan: 900, Feb: 950, Mar: 990, Apr: 1010, May: 1100, Jun: 1200 },
+    { shop: 'Lima', Jan: 500, Feb: 520, Mar: 550, Apr: 560, May: 600, Jun: 650 },
+  ],
+});
+table.scrollToColumn('Jun');
+console.log(table.firstColumn);   // Apr
+```
+
+Y `createMarkdownViewer` lee documentos enlazados entre sí, con vuelta atrás e índice.
+Todo, con imágenes, está en **[la guía de widgets](widgets.es.md)**.
+
+**Arreglado.** En 1.14.1 no había forma de llegar a las columnas que quedaban fuera de
+una tabla; `createMarkdownView` cortaba los párrafos en su borde en vez de plegarlos; y a
+un título que repetía una palabra del texto anterior se le asignaba otra fila.
+
+**Más rápido.** Una tabla de 60 columnas se dibuja en 41 µs, antes 315: solo se calculan
+las columnas en pantalla.
+
+**Qué mirar al actualizar.** Sin `height`, `createMarkdownView` llena su caja en vez de
+ocupar 20 filas, y pliega el texto; `render: { wrap: false }` lo deja como antes. En una
+tabla que no cabe, `←` y `→` ahora la mueven.
+
+---
+
 ### v1.14.1 — Todos los widgets, en color, e imágenes que lo prueban
 
 <img src="../media/tui-dashboard.gif" alt="Un panel en la terminal" width="720"/>

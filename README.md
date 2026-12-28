@@ -15,9 +15,9 @@ _Colour · gradients · ASCII art · layout · charts · images · prompts · a 
 <table align="center">
 <tr>
 <td align="center"><strong>0</strong><br/><sub>runtime deps</sub></td>
-<td align="center"><strong>505</strong><br/><sub>exports</sub></td>
-<td align="center"><strong>5,530</strong><br/><sub>tests</sub></td>
-<td align="center"><strong>41</strong><br/><sub>widgets</sub></td>
+<td align="center"><strong>508</strong><br/><sub>exports</sub></td>
+<td align="center"><strong>5,563</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>43</strong><br/><sub>widgets</sub></td>
 <td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
 <td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
 <td align="center"><strong>≥18</strong><br/><sub>Node</sub></td>
@@ -32,9 +32,9 @@ _Colour · gradients · ASCII art · layout · charts · images · prompts · a 
 
 <div align="center">
 
-<img src="media/tui-dashboard.gif" alt="A dashboard running in the terminal: live charts, a table, a command palette and four themes" width="860"/>
+<img src="media/tui-trailer.gif" alt="Games, landscapes and effects running in a terminal" width="860"/>
 
-<sub>Everything above is text in a terminal. [Video](media/tui-dashboard.mp4) · [its code](examples/gallery/scenes.mjs)</sub>
+<sub>Everything above is text in a terminal, drawn with ansimax. [Video](media/tui-trailer.mp4) · [play them](docs/arcade.md)</sub>
 
 </div>
 
@@ -115,7 +115,67 @@ console.log(themes.primary('cyberpunk primary'));
 
 ---
 
+## 🕹️ Games, landscapes and effects
+
+Half a character is a pixel, so a terminal is a screen. Five games to play, four
+landscapes and six effects come with the package:
+
+```bash
+node node_modules/ansimax/examples/arcade/index.mjs
+```
+
+<table>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Llama run</strong><br/><img src="media/tui-llama.gif" alt="Llama run" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Maze</strong><br/><img src="media/tui-maze.gif" alt="Maze" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Starship</strong><br/><img src="media/tui-starship.gif" alt="Starship" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Bricks</strong><br/><img src="media/tui-bricks.gif" alt="Bricks" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Andes</strong><br/><img src="media/tui-andes.gif" alt="Andes" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>City in the rain</strong><br/><img src="media/tui-city.gif" alt="City in the rain" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top"><strong>Planet</strong><br/><img src="media/tui-planet.gif" alt="Planet" width="420"/></td>
+<td align="center" width="50%" valign="top"><strong>Fire</strong><br/><img src="media/tui-fire.gif" alt="Fire" width="420"/></td>
+</tr>
+</table>
+
+A stage is a widget: it goes in a box, next to a table or under a menu. This is a whole
+program:
+
+```js
+import { createApp, createStage } from 'ansimax';
+
+const ball = createStage({
+  draw(pixels, time) {
+    const { width, height } = pixels;
+    pixels.clear(0x101020);
+    const x = width / 2 + Math.cos(time * 2) * width * 0.3;
+    const y = height - 5 - Math.abs(Math.sin(time * 3)) * height * 0.6;
+    pixels.disc(x, height - 2, 5, 0x000000, 0.4);      // its shadow
+    pixels.disc(x, y, 4, 0xffcc33);
+  },
+});
+
+await createApp({ root: ball.spec }).done;             // Ctrl+C
+```
+
+All fifteen, their keys, and how to write a game: **[docs/arcade.md](docs/arcade.md)**.
+
+---
+
 ## 🧩 Applications and widgets
+
+<div align="center">
+
+<img src="media/tui-dashboard.gif" alt="A dashboard running in the terminal: live charts, a table, a command palette and four themes" width="860"/>
+
+<sub>Everything above is text in a terminal. [Video](media/tui-dashboard.mp4) · [its code](examples/gallery/scenes.mjs)</sub>
+
+</div>
 
 A widget is an object with a `spec`. Put the `spec` in the tree and it takes keys,
 clicks, the wheel and the focus; call a method and it draws itself again. A theme
@@ -177,12 +237,16 @@ await app.done;
 
 <table>
 <tr>
-<td align="center" width="50%"><strong>Writing code</strong><br/><img src="media/tui-editor.gif" alt="Typing in the editor" width="420"/></td>
-<td align="center" width="50%"><strong>Filling in a form</strong><br/><img src="media/tui-forms.gif" alt="Filling in a form" width="420"/></td>
+<td align="center" width="50%"><strong>Columns and rows that stay</strong><br/><img src="media/tui-pinned.gif" alt="Columns and rows that stay" width="420"/></td>
+<td align="center" width="50%"><strong>Tabs that hold widgets</strong><br/><img src="media/tui-tabs.gif" alt="Tabs that hold widgets" width="420"/></td>
 </tr>
 <tr>
+<td align="center" width="50%"><strong>Documents that link to each other</strong><br/><img src="media/tui-documents.gif" alt="Documents that link to each other" width="420"/></td>
+<td align="center" width="50%"><strong>Writing code</strong><br/><img src="media/tui-editor.gif" alt="Writing code" width="420"/></td>
+</tr>
+<tr>
+<td align="center" width="50%"><strong>Filling in a form</strong><br/><img src="media/tui-forms.gif" alt="Filling in a form" width="420"/></td>
 <td align="center" width="50%"><strong>One screen, six themes</strong><br/><img src="media/tui-theming.gif" alt="One screen, six themes" width="420"/></td>
-<td align="center" width="50%"><strong>Animations without an application</strong><br/><img src="media/animations.gif" alt="Animations" width="420"/></td>
 </tr>
 </table>
 
@@ -358,7 +422,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,530 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,563 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -380,7 +444,7 @@ For a full-screen application, these are the frameworks people reach for:
 | Bracketed paste | ✅ (v1.12.1) | ✅ | ✅ | ✅ |
 | Kitty keyboard protocol | opt-in (v1.12.1) | ✅ | **auto-detected** | ✅ |
 | Command palette | ✅ | ✅ | — | — |
-| Widgets in the box | **41** | ✅ | via packages | a basic set |
+| Widgets in the box | **43** | ✅ | via packages | a basic set |
 | Themes for every widget | ✅ (v1.14.1) | ✅ | — | — |
 | Syntax highlighting in the editor | ✅ (v1.14.1) | ✅ | — | via crates |
 | Diff, hex and JSON viewers | ✅ (v1.14.1) | partial | — | via crates |
@@ -401,6 +465,7 @@ written from the formats rather than wrapped from elsewhere.
 | | |
 |---|---|
 | **[Widgets](docs/widgets.md)** | Every widget with its picture and its code |
+| **[Games, landscapes and effects](docs/arcade.md)** | Fifteen scenes, how to play them, and how to draw your own |
 | **[Gallery](docs/gallery.md)** | Everything else, feature by feature, with a runnable example each |
 | **[Examples](docs/examples.md)** | Programs to run, and snippets by module in TypeScript, ESM and CommonJS |
 | **[Configuration and errors](docs/reference.md)** | Global options, and every `ANSIMAX_*` code |
@@ -449,10 +514,10 @@ The roadmap intentionally targets — and aims to surpass — gaps that even mat
 | ✅ | **15** | Interaction & widget library | 9/9 |
 | 🔵 | **16** | AXSS / AXB styling pipeline (separate project) | 0/8 |
 | ✅ | **17** | Layout engine, forms, and the rest of the gallery | 11/11 |
-| ✅ | **18** | Cell renderer, grids, and a test driver | 12/12 |
+| ✅ | **18** | Cell renderer, grids, and a test driver | 16/16 |
 
-**Phase 18 closed in v1.14.1** — the renderer rebuilt on cells, two-axis layout,
-themes for whole applications, 41 widgets that work by being in the tree, and
+**Phase 18, extended in v1.15.0** — the renderer rebuilt on cells, two-axis layout,
+themes for whole applications, 43 widgets that work by being in the tree, and
 `createPilot` to test an application with.
 
 **Phase 16 is a separate project, not a release of this package.** AXB is a
@@ -487,19 +552,18 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](CHANGELOG.md)**.
 
-### v1.14.1 — Every widget, in colour, and pictures to prove it
+### v1.15.0 — Games, pages of widgets, tables that scroll sideways, and documents
 
-- **`styles: 'dracula'`** themes a whole application; a function that names a theme
-  changes it live.
-- **Nine new widgets**: folders, JSON, bytes, differences, calendar, lists of any
-  node, spinner, title bar, placeholder. The editor highlights 14 languages.
-- **A widget changed from code redraws.** `clock.set('12:01')` from a timer used to
-  be seen at the next key press.
-- **The process ends when the application or the prompt does.** It stayed alive.
-- **`frameToSvg`** turns any frame into a picture, which is how the ones above were
-  taken.
-- **CJK and emoji measure 62× faster**, and `sliceAnsi` cuts a coloured line 36×
-  faster.
+- **`createStage`** puts pixels that move in an application, and `examples/arcade` has five
+  games, four landscapes and six effects made with it.
+- **Tabs hold widgets**, not only text, and each page keeps its state.
+- **Tables scroll sideways**, with `fixedColumns` and `fixedRows` that stay. Before,
+  columns past the edge could not be reached.
+- **`createMarkdownViewer`** reads documents that link to each other, with a way back
+  and a table of contents.
+- **`createProgressBar({ eta: true })`** says how long is left.
+- **Markdown folds to its width**, with `wrap: true` or inside a widget.
+- **A table of 60 columns draws in 41 µs**, from 315.
 
 ## 🤝 Contributing
 

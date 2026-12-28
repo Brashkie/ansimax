@@ -36,7 +36,7 @@ const builtin = (name: string): unknown => {
   /* istanbul ignore else — only a runtime that is neither recent Node nor CommonJS gets past this */
   if (typeof require === 'function') return require(name);
   /* istanbul ignore next */
-  throw codedError('ANSIMAX_FILE_NO_FS', `ANSIMAX_FILE_NO_FS: pass readDir — ${name} is not reachable here`, 'plain');
+  throw codedError('ANSIMAX_FILE_NO_FS', `ANSIMAX_FILE_NO_FS: pass a reader of your own — ${name} is not reachable here`, 'plain');
 };
 
 /**
@@ -85,6 +85,11 @@ export const platformSeparator = (): string => {
   }
   return PLATFORM_SEP;
 };
+
+/** A text file, over `node:fs`. As lazy as {@link nodeReadDir}, and for the same reason. */
+export const nodeReadFile = (path: string): string => (
+  (builtin('node:fs') as { readFileSync: (p: string, encoding: string) => string }).readFileSync(path, 'utf8')
+);
 
 /** Join without doubling or dropping the separator. */
 export const joinPath = (base: string, name: string, sep: string): string => {

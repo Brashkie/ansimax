@@ -340,6 +340,15 @@ Completada en **v1.14.1**:
 - [x] **Un cuadro como imagen** — `frameToSvg`, `pilot.svg()` y las capturas de la
       documentación hechas con ellos
 
+Ampliada en **v1.15.0**:
+
+- [x] **Pestañas con widgets dentro**, y cada página conserva su estado
+- [x] **Tablas con scroll horizontal**, con columnas y filas fijas
+- [x] **`createMarkdownViewer`** — documentos enlazados, vuelta atrás e índice
+- [x] **Tiempo restante** en `createProgressBar`
+- [x] **`createStage`** — píxeles que se mueven, con cinco juegos, cuatro paisajes y seis
+      efectos dibujados sobre él
+
 ---
 
 ### 🔵 Fase 16 — Pipeline de estilos AXSS / AXB (proyecto aparte)

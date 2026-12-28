@@ -410,8 +410,8 @@ describe('createMarkdownView', () => {
     p.stop();
   });
 
-  it('leaves out a heading the renderer did not draw', () => {
-    expect(createMarkdownView({ source: '# <b></b>' }).headings).toEqual([]);
+  it('lists a heading as it is drawn, and none for no document', () => {
+    expect(createMarkdownView({ source: '# <b></b>' }).headings).toEqual([{ level: 1, text: '<b></b>', row: 0 }]);
     expect(createMarkdownView(null as never).headings).toEqual([]);
   });
 });

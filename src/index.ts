@@ -205,6 +205,13 @@ export type {
   FormAnswers, FieldValue, WizardStep,
 } from './prompts/index.js';
 // v1.10.2 — Phase 9: the reactive TUI framework
+// v1.15.0 — documents that link to each other, and rows that stand alone
+export { createMarkdownViewer, createStage } from './tui/index.js';
+export type {
+  MarkdownLink, MarkdownViewer, MarkdownViewerOptions, Pixels, PixelStage, StageOptions,
+} from './tui/index.js';
+export { splitStyles } from './utils/helpers.js';
+
 // v1.14.1 — themes for the TUI, the last widgets, and frames as pictures
 export {
   createCalendar, createDiffView, createDirectoryTree, createHexView, createJsonView,

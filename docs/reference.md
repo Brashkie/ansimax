@@ -68,4 +68,5 @@ try {
 | `ANSIMAX_GRID_AREA` | `layoutTree`, `createApp` | `RangeError` | A child names a grid area its parent does not have |
 | `ANSIMAX_PILOT_KEY` | `createPilot` | `RangeError` | `press` was given a name that is no key |
 | `ANSIMAX_PILOT_NODE` | `createPilot` | `RangeError` | A click names a node that is not in the tree |
+| `ANSIMAX_TABS_TEXT` | `createTabs().setTabs` | `TypeError` | A node was added to tabs that were created with text only |
 | `ANSIMAX_FILE_NO_FS` | `filePrompt`, `createDirectoryTree` | `Error` | There is no `node:fs` here and no `readDir` was given |

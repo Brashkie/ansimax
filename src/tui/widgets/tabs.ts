@@ -19,8 +19,8 @@
  */
 
 import type { KeyEvent } from '../../input/index.js';
-import { padBoth, visibleLen } from '../../utils/helpers.js';
-import type { NodeSpec, ViewContext } from '../component.js';
+import { codedError, padBoth, sliceAnsi, visibleLen } from '../../utils/helpers.js';
+import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import type { Widget, WidgetOptions } from '../widget.js';
 import { wired } from '../widget.js';
 import { cursorPart, exactly, part } from './shared.js';
@@ -31,8 +31,12 @@ export interface TabItem {
   id: string;
   /** The label on the tab strip. */
   title: string;
-  /** The pane, built when the tab is shown. */
-  content: () => string;
+  /**
+   * The pane: text built when the tab is shown, or, from 1.15.0, a node — the
+   * `spec` of a widget, or a layout full of them. A node keeps its state while
+   * another tab is on show, and takes no focus meanwhile.
+   */
+  content: (() => string) | NodeSpec;
   /** A disabled tab is drawn dimmed and cannot be selected. */
   disabled?: boolean;
 }
@@ -56,7 +60,9 @@ export interface Tabs extends Widget<string> {
   next(): boolean;
   /** Move to the previous one. */
   previous(): boolean;
-  /** The strip and the pane, one string per screen row. */
+  /** Replace the tabs, staying on the one shown if it is still there. @since 1.15.0 */
+  setTabs(tabs: readonly TabItem[]): void;
+  /** The strip and the pane, one string per screen row. A pane that is a node has no text here. */
   render(): string[];
 }
 
@@ -88,7 +94,7 @@ const whole = (value: unknown, fallback: number): number => (
  * @since 1.12.0
  */
 export const createTabs = (options: TabsOptions): Tabs => {
-  const tabs = Array.isArray(options?.tabs) ? options.tabs.slice() : [];
+  let tabs: TabItem[] = Array.isArray(options?.tabs) ? options.tabs.slice() : [];
   const fixedWidth = Number.isFinite(options?.width);
   let width = Math.max(1, whole(options?.width, 80));
   const wrap = options?.wrap !== false;
@@ -105,6 +111,7 @@ export const createTabs = (options: TabsOptions): Tabs => {
     ? tabs.findIndex((tab) => tab.id === options.active)
     : -1;
   const initial = wanted >= 0 && selectable(wanted) ? wanted : firstSelectable();
+  const initialId = tabs[initial]?.id;
   let active = initial;
 
   const announce = (previous: number): void => {
@@ -134,6 +141,29 @@ export const createTabs = (options: TabsOptions): Tabs => {
     return false;
   };
 
+  /** Where each label starts and ends on the strip, before it is scrolled. */
+  const places = (): { from: number; to: number }[] => {
+    let at = 0;
+    return tabs.map((tab) => {
+      const from = at;
+      const to = from + visibleLen(tab.title) + 2;
+      at = to + 1;       // the bar between two tabs belongs to neither
+      return { from, to };
+    });
+  };
+
+  // How far the strip has moved to keep the active tab on it.
+  let shift = 0;
+  const follow = (room: number): void => {
+    const all = places();
+    const end = all[all.length - 1]?.to ?? 0;
+    const { from, to } = all[active] ?? { from: 0, to: 0 };
+    // A column each side for the arrows, except at the ends, which have none.
+    if (from - (active > 0 ? 1 : 0) < shift) shift = from - (active > 0 ? 1 : 0);
+    if (to + (active < all.length - 1 ? 1 : 0) > shift + room) shift = to + (active < all.length - 1 ? 1 : 0) - room;
+    shift = Math.max(0, Math.min(shift, end - room));
+  };
+
   const strip = (ctx?: ViewContext): string => {
     const parts: string[] = [];
     for (let i = 0; i < tabs.length; i++) {
@@ -147,43 +177,116 @@ export const createTabs = (options: TabsOptions): Tabs => {
       else if (ctx.focused) parts.push(cursorPart(ctx, text));
       else parts.push(part(ctx, 'tab', text, undefined, ['active']));
     }
-    return parts.join('│');
+    const whole = parts.join('│');
+    const wide = places().pop()?.to ?? 0;
+    if (ctx === undefined || wide <= width) {
+      shift = 0;
+      return whole;
+    }
+    follow(width);
+    const before = shift > 0 ? 1 : 0;
+    const after = shift + width < wide ? 1 : 0;
+    return (before === 1 ? part(ctx, 'tab', '‹') : '')
+      + sliceAnsi(whole, shift + before, shift + width - after)
+      + (after === 1 ? part(ctx, 'tab', '›') : '');
   };
 
-  const render = (ctx?: ViewContext): string[] => {
+  const headRows = (ctx?: ViewContext): string[] => {
     const head = strip(ctx);
     const line = '─'.repeat(Math.max(0, ctx === undefined ? Math.min(width, visibleLen(head)) : width));
-    const rule = ctx === undefined ? line : part(ctx, 'rule', line);
-    const pane = tabs[active]?.content;
-    const body = typeof pane === 'function' ? pane() : '';
-    return [head, rule, ...String(body).split('\n')];
+    return [head, ctx === undefined ? line : part(ctx, 'rule', line)];
+  };
+  const pane = (): string[] => {
+    const content = tabs[active]?.content;
+    return typeof content === 'function' ? String(content()).split('\n') : [''];
+  };
+  const render = (ctx?: ViewContext): string[] => [...headRows(ctx), ...pane()];
+
+  const press = (event: NodeGestureEvent): boolean => {
+    if (event.localY !== 0) return false;
+    if (shift > 0 && event.localX === 0) return api.previous();
+    const wide = places().pop()?.to ?? 0;
+    if (shift + width < wide && event.localX === width - 1) return api.next();
+    const at = event.localX + shift;
+    const hit = places().findIndex(({ from, to }) => at >= from && at < to);
+    if (hit < 0) return false;
+    api.select((tabs[hit] as TabItem).id);
+    return true;
   };
 
+  const strips = (event: KeyEvent): boolean => {
+    if (event === null || typeof event !== 'object') return false;
+    if (event.ctrl === true || event.meta === true) return pages(event);
+    if (event.name === 'right') return api.next();
+    if (event.name === 'left') return api.previous();
+    return false;
+  };
+  // From inside a page the arrows are the page's, so changing page needs keys
+  // of its own: the ones a browser has for it.
+  const pages = (event: KeyEvent): boolean => {
+    if (event.ctrl !== true || event.meta === true) return false;
+    if (event.name === 'pagedown') return api.next();
+    if (event.name === 'pageup') return api.previous();
+    return false;
+  };
+
+  // With a node for a page the strip is a node of its own, since focus is on it
+  // or on something in the page and never on both.
+  const head: NodeSpec = {
+    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    type: 'tabs',
+    ...(Array.isArray(options?.classes) ? { classes: options.classes } : {}),
+    focusable: true,
+    height: 2,
+    view: (ctx) => {
+      if (!fixedWidth) width = Math.max(1, ctx.width);
+      return headRows(ctx);
+    },
+    onClick: (event) => press(event),
+  };
+  // Decided once, because the node handed to the tree is. Starting with no tabs
+  // leaves it open, which is how something that opens files starts.
+  const nested = tabs.length === 0 || tabs.some((tab) => typeof tab.content !== 'function');
+  const flat: NodeSpec = {
+    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    focusable: true,
+    view: (ctx) => {
+      if (!fixedWidth) width = Math.max(1, ctx.width);
+      return render(ctx).join('\n');
+    },
+    onClick: (event) => press(event),
+  };
+  const tree: NodeSpec = {
+    layout: 'rows',
+    height: '1fr',
+    keepsFocus: true,
+    get children(): NodeSpec[] {
+      const content = tabs[active]?.content;
+      return [head, typeof content === 'function' || content === undefined
+        ? { height: '1fr', view: () => pane() }
+        : { height: '1fr', children: [content] }];
+    },
+    onKey: (event) => pages(event),
+  };
+  if (nested) wired({ spec: head, handleKey: strips });
+
   const api: Tabs = {
-    spec: {
-      ...(typeof options.id === 'string' ? { id: options.id } : {}),
-      focusable: true,
-      view: (ctx) => {
-        if (!fixedWidth) width = Math.max(1, ctx.width);
-        return render(ctx).join('\n');
-      },
-      onClick: (event) => {
-        if (event.localY !== 0) return false;
-        let end = 0;
-        for (const tab of tabs) {
-          end += visibleLen(tab.title) + 2;
-          if (event.localX < end) {
-            api.select(tab.id);
-            return true;
-          }
-          end += 1;       // the bar between two tabs belongs to neither
-          if (event.localX < end) return false;
-        }
-        return false;
-      },
-    } satisfies NodeSpec,
+    spec: nested ? tree : flat,
 
     get value() { return tabs[active]?.id ?? ''; },
+
+    setTabs(next: readonly TabItem[]): void {
+      if (!nested && Array.isArray(next) && next.some((tab) => typeof tab?.content === 'object')) {
+        throw codedError('ANSIMAX_TABS_TEXT',
+          'ANSIMAX_TABS_TEXT: these tabs were created with text only; start with a node, or with no tabs', 'type');
+      }
+      const was = tabs[active]?.id;
+      tabs = Array.isArray(next) ? next.slice() : [];
+      const kept = tabs.findIndex((tab) => tab.id === was);
+      active = kept >= 0 && selectable(kept) ? kept : firstSelectable();
+      const now = tabs[active]?.id;
+      if (now !== was && typeof options?.onChange === 'function') options.onChange(now ?? '');
+    },
 
     select(id: string): boolean {
       const index = tabs.findIndex((tab) => tab.id === id);
@@ -197,24 +300,19 @@ export const createTabs = (options: TabsOptions): Tabs => {
     next(): boolean { return step(1); },
     previous(): boolean { return step(-1); },
 
-    handleKey(event: KeyEvent): boolean {
-      if (event === null || typeof event !== 'object') return false;
-      if (event.ctrl === true || event.meta === true) return false;
-      if (event.name === 'right') return api.next();
-      if (event.name === 'left') return api.previous();
-      return false;
-    },
+    handleKey: (event: KeyEvent) => strips(event),
 
     render,
 
     reset(): void {
       const previous = active;
-      active = initial;
+      const first = tabs.findIndex((tab) => tab.id === initialId);
+      active = first >= 0 ? first : firstSelectable();
       announce(previous);
     },
   };
 
-  return wired(api, 'tabs', options);
+  return nested ? wired(api) : wired(api, 'tabs', options);
 };
 
 /** How a {@link createModal} behaves. @since 1.12.0 */

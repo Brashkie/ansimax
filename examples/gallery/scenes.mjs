@@ -13,7 +13,7 @@ import {
   color, createButton, createCalendar, createCheckbox, createCollapsible, createCommandPalette,
   createDataTable, createDiffView, createDigits, createDirectoryTree, createHexView, createInput, createJsonView,
   createKeyHints, createListView, createLiveSparkline, createLogView, createMarkdownView, createMaskedInput,
-  createMenuBar, createModal, createOptionList, createProgressBar, createRadioGroup, createSelectionList,
+  createMarkdownViewer, createMenuBar, createModal, createOptionList, createProgressBar, createRadioGroup, createSelectionList,
   createSlider, createSpinner, createStatusBar, createSwitch, createTabs, createTextArea, createTitleBar,
   createToasts, lineChart, signal, themes,
 } from 'ansimax';
@@ -423,5 +423,167 @@ export const overlays = () => {
   return {
     width: 54, height: 13, focus: 'modal',
     root: rows([bar.spec, tabs.spec, more.spec, bar.dropdown, { float: { x: 'center', y: 'center' }, children: [modal.spec] }]),
+  };
+};
+
+// ── new in 1.15.0 ────────────────────────────────────────────────────────
+
+const quarters = ['2024', '2025', '2026'].flatMap((year) => ['Q1', 'Q2', 'Q3', 'Q4'].map((q) => `${q} ${year}`));
+const shops = ['Lima', 'Huancayo', 'Arequipa', 'Cusco', 'Trujillo', 'Piura', 'Iquitos', 'Tacna', 'Puno', 'Ica', 'Ayacucho', 'Chiclayo'];
+const sales = shops.map((shop, i) => ({ shop, by: quarters.map((_, k) => 400 + ((i * 137 + k * 211) % 600) + k * 25) }));
+
+/** Columns and rows that stay while the rest scroll. */
+export const pinned = () => {
+  const total = { shop: 'Total', by: quarters.map((_, k) => sales.reduce((sum, row) => sum + row.by[k], 0)) };
+  const list = createDataTable({
+    id: 'sales', fixedColumns: 1, fixedRows: 1, cellSelection: true, gap: 2, rows: [total, ...sales],
+    columns: [
+      { key: 'shop', title: 'Shop', width: 9, compare: (a, b) => a.shop.localeCompare(b.shop) },
+      ...quarters.map((title, k) => ({ key: title, title, width: 9, align: 'right', render: (row) => row.by[k].toLocaleString('en') })),
+    ],
+  });
+  return {
+    width: 60, height: 13, focus: 'sales', press: [...Array(6).fill('right'), 'down', 'down', 'down'],
+    root: rows([field('sales', list, { height: '1fr' })]),
+    async *play(pilot) {
+      pilot.press(...Array(6).fill('left'), ...Array(3).fill('up'));
+      yield 700;
+      for (let i = 0; i < 9; i++) {
+        pilot.press('right');
+        yield 170;
+      }
+      for (let i = 0; i < 11; i++) {
+        pilot.press('down');
+        yield 130;
+      }
+      yield 600;
+      for (let i = 0; i < 9; i++) {
+        pilot.press('left');
+        yield 110;
+      }
+      yield 700;
+    },
+  };
+};
+
+const pages = {
+  'docs/README.md': `# Handbook
+
+Everything a new shop needs, on a few pages. Start with [the first day](first-day.md) or go straight to [closing up](first-day.md#closing-up).
+
+## Before you open
+
+- Count the till **twice**
+- Check the \`status\` page
+- Turn the sign
+
+## During the day
+
+| When | What |
+|---|---|
+| 10:00 | deliveries |
+| 13:00 | swap the till |
+
+### If something breaks
+
+Write it down first, then call. The numbers are in [contacts](contacts.md).
+
+## Afterwards
+
+See [closing up](first-day.md#closing-up).`,
+  'docs/first-day.md': `# The first day
+
+Somebody will be with you. Nobody expects speed.
+
+## Opening
+
+1. Lights, then alarm
+2. Till
+3. Doors at nine
+
+## Closing up
+
+Doors first. Then the till, the lights and the alarm, **in that order**.
+
+[Back to the handbook](README.md)`,
+  'docs/contacts.md': '# Contacts\n\n- Ana, keys\n- Luis, tills',
+};
+
+/** Documents that link to each other. */
+export const documents = () => {
+  const docs = createMarkdownViewer({ id: 'docs', path: 'docs/README.md', tocWidth: 24, readFile: (path) => pages[path] });
+  return {
+    width: 78, height: 18, focus: 'docs', press: ['right'],
+    root: rows([
+      createTitleBar({ title: () => docs.value ?? '' }).spec,
+      { border: 'rounded', height: '1fr', children: [docs.spec] },
+      createKeyHints({ hints: [{ key: '←→', label: 'links' }, { key: 'enter', label: 'open' }, { key: 'backspace', label: 'back' }, { key: 'n p', label: 'headings' }, { key: 't', label: 'contents' }] }).spec,
+    ]),
+    async *play(pilot) {
+      yield 900;
+      for (let i = 0; i < 3; i++) {
+        pilot.press('n');
+        yield 600;
+      }
+      pilot.press('home', 'right', 'right');
+      yield 900;
+      pilot.press('return');
+      yield 1300;
+      pilot.press('backspace');
+      yield 1000;
+    },
+  };
+};
+
+/** Pages of widgets, and a bar that says how long is left. */
+export const tabs = () => {
+  const jobs = [['images', 30, 2.1], ['reports', 55, 0.9], ['backup', 8, 0.35]].map(([name, value, speed]) => {
+    let clock = 0;
+    const bar = createProgressBar({ eta: true, now: () => clock });
+    for (let i = 1; i <= 6; i++) {
+      clock = i * 1000;
+      bar.set(value + (i - 6) * speed);
+    }
+    return { name, bar, step: () => {
+      clock += 1000;
+      bar.advance(speed);
+    } };
+  });
+  const files = directory().root.children[0];
+  const notes = createTextArea({ value: '# to do\n- ship it\n- tell people', language: 'yaml', lineNumbers: true });
+  const tabs = createTabs({
+    id: 'tabs',
+    tabs: [
+      { id: 'jobs', title: 'Jobs', content: rows(jobs.map(({ name, bar }) => field(name, bar)), { padding: [1, 1, 0, 1] }) },
+      { id: 'files', title: 'Files', content: { padding: [1, 1, 0, 1], children: [files] } },
+      { id: 'notes', title: 'Notes', content: { padding: [1, 1, 0, 1], children: [field('notes', notes, { height: '1fr' })] } },
+      { id: 'log', title: 'Log', content: () => '\n  nothing yet' },
+    ],
+  });
+  const step = () => jobs.forEach((job) => job.step());
+  return {
+    width: 60, height: 15, focus: 'tabs', step,
+    root: rows([tabs.spec], { padding: [0, 1] }),
+    async *play(pilot) {
+      const run = async function* (frames) {
+        for (let i = 0; i < frames; i++) {
+          step();
+          yield 160;
+        }
+      };
+      yield* run(9);
+      pilot.press('right');
+      yield 900;
+      pilot.press('right', 'tab');
+      yield 500;
+      pilot.press('ctrl+end', 'return');
+      for (const char of '- rest') {
+        pilot.type(char);
+        yield 80;
+      }
+      yield 500;
+      pilot.press('ctrl+pageup', 'left');
+      yield* run(9);
+    },
   };
 };

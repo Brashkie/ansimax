@@ -135,6 +135,34 @@ table.sortBy('lane', 'asc');
 console.log(table.sort);   // { key: 'lane', direction: 'asc' }
 ```
 
+### Más ancha que la pantalla
+
+`←` y `→` la mueven de columna en columna. `fixedColumns` se quedan en su sitio, y
+`fixedRows` se quedan bajo la cabecera y fuera del orden: los totales, por ejemplo.
+
+<img src="../media/tui-pinned.gif" alt="Una tabla con una columna y una fila fijas" width="560"/>
+
+```js
+import { createDataTable } from 'ansimax';
+
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+const table = createDataTable({
+  width: 40,
+  fixedColumns: 1,
+  fixedRows: 1,
+  columns: [
+    { key: 'shop', title: 'Shop', width: 8 },
+    ...months.map((m) => ({ key: m, title: m, width: 8, align: 'right' })),
+  ],
+  rows: [
+    { shop: 'Total', Jan: 900, Feb: 950, Mar: 990, Apr: 1010, May: 1100, Jun: 1200 },
+    { shop: 'Lima', Jan: 500, Feb: 520, Mar: 550, Apr: 560, May: 600, Jun: 650 },
+  ],
+});
+table.scrollToColumn('Jun');
+console.log(table.firstColumn);   // Apr
+```
+
 ## Árboles y carpetas
 
 `createTree` · `createDirectoryTree`
@@ -290,6 +318,57 @@ const readme = createMarkdownView({ source: '# Hello\n\n- one\n- **two**' });
 readme.setSource('# Another');
 ```
 
+## Documentos
+
+`createMarkdownViewer`
+
+Archivos Markdown leídos como páginas. `←` `→` eligen un enlace y `Enter` lo abre, desde
+donde está el documento; `Backspace` vuelve a la fila en que lo dejaste. El índice sigue
+la lectura, y `t` lo esconde.
+
+<img src="../media/tui-documents.gif" alt="Leyendo documentos enlazados entre sí" width="640"/>
+
+```js
+import { createApp, createMarkdownViewer } from 'ansimax';
+
+const docs = createMarkdownViewer({
+  id: 'docs',
+  path: 'README.md',
+  onOpen: (url) => app.stop(url),      // https:, mailto:
+});
+
+const app = createApp({ styles: 'dracula', mouse: true, root: docs.spec });
+app.focus('docs');
+await app.done;
+```
+
+## Páginas de widgets
+
+`createTabs` · `createProgressBar`
+
+Una pestaña contiene texto, un widget o un layout entero, y conserva su estado mientras
+se ve otra. Desde dentro de una página, `Ctrl+PageUp` y `Ctrl+PageDown` la cambian. Con
+`eta: true`, una barra dice cuánto falta.
+
+<img src="../media/tui-tabs.gif" alt="Pestañas con widgets dentro" width="560"/>
+
+```js
+import { createInput, createProgressBar, createTabs } from 'ansimax';
+
+const name = createInput({ placeholder: 'name' });
+const upload = createProgressBar({ total: 200, eta: true });
+
+const tabs = createTabs({
+  tabs: [
+    { id: 'form', title: 'Form', content: name.spec },
+    { id: 'jobs', title: 'Jobs', content: { padding: 1, children: [upload.spec] } },
+    { id: 'help', title: 'Help', content: () => 'plain text works too' },
+  ],
+});
+tabs.select('jobs');
+console.log(tabs.value);   // jobs
+```
+
 ## Menús, pestañas y diálogos
 
 `createMenuBar` · `createTabs` · `createModal` · `createCollapsible` · `createToasts`
@@ -308,6 +387,30 @@ console.log(confirm.isOpen);   // true
 const toasts = createToasts();
 toasts.show('Saved', 'success');   // goes away by itself after 4 s
 ```
+
+## Píxeles que se mueven
+
+`createStage`
+
+Una superficie donde dibujar, treinta veces por segundo: un juego, un paisaje, un efecto.
+
+<img src="../media/tui-llama.gif" alt="Una llama saltando cactus" width="560"/>
+
+```js
+import { createApp, createStage } from 'ansimax';
+
+const radar = createStage({
+  width: 40,
+  height: 40,
+  draw(pixels, time) {
+    pixels.rect(0, 0, 40, 40, 0x03140a, 0.12);         // lo que había se desvanece
+    pixels.line(20, 20, 20 + Math.cos(time * 2) * 18, 20 + Math.sin(time * 2) * 18, 0x50fa7b);
+  },
+});
+await createApp({ root: { border: 'rounded', title: 'radar', children: [radar.spec] } }).done;
+```
+
+Quince para jugar y para leer, y todo lo que sabe hacer: **[arcade.es.md](arcade.es.md)**.
 
 ## Temas
 
@@ -342,7 +445,7 @@ await app.done;
 | `createKeyHints` | qué hace cada tecla |
 | `createCommandPalette` | todos los comandos, encontrados con unas letras |
 | `createSpinner` | algo está pasando; se detiene al salir de pantalla |
-| `createProgressBar` | cuánto va, de a un octavo de celda |
+| `createProgressBar` | cuánto va, y con `eta: true` cuánto falta |
 | `createLiveSparkline` | los últimos valores de algo, en una fila |
 | `createLogView` | líneas que llegan, seguidas hasta que subes |
 | `createScrollView` | cualquier cosa más alta que su caja |

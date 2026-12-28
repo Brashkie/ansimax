@@ -166,7 +166,7 @@ export {
   bigDigits, createCollapsible, createDigits, createKeyHints, createLink, createLiveSparkline, createMarkdownView, createProgressBar, createRule, createScrollView, createSwitcher,
 } from './widgets/display.js';
 export type {
-  Collapsible, CollapsibleOptions, Digits, KeyHint, Link, LinkOptions, LiveSparkline, LiveSparklineOptions, MarkdownHeading, MarkdownView, MarkdownViewOptions, ProgressBar, ProgressBarSpec, RuleOptions, ScrollView, ScrollViewOptions, Switcher,
+  Collapsible, CollapsibleOptions, Digits, KeyHint, Link, LinkOptions, LiveSparkline, LiveSparklineOptions, MarkdownHeading, MarkdownLink, MarkdownView, MarkdownViewOptions, ProgressBar, ProgressBarSpec, RuleOptions, ScrollView, ScrollViewOptions, Switcher,
 } from './widgets/display.js';
 export { wired } from './widget.js';
 export type { GridCell, GridSpec } from './grid.js';
@@ -245,6 +245,16 @@ import {
   createCalendar as _calendar, createListView as _listView, createPlaceholder as _placeholder,
   createSpinner as _spinner, createTitleBar as _titleBar,
 } from './widgets/extras.js';
+
+// ── v1.15.0 — documents that link to each other ─────────────────────────
+export { createMarkdownViewer } from './widgets/document.js';
+export type { MarkdownViewer, MarkdownViewerOptions } from './widgets/document.js';
+
+export { createStage } from './widgets/stage.js';
+export type { Pixels, PixelStage, StageOptions } from './widgets/stage.js';
+
+import { createMarkdownViewer as _markdownViewer } from './widgets/document.js';
+import { createStage as _stage } from './widgets/stage.js';
 
 /** Namespace form, for the default export. */
 export const tui = {
@@ -329,4 +339,7 @@ export const tui = {
   placeholder: _placeholder,
   spinner: _spinner,
   titleBar: _titleBar,
+  // v1.15.0
+  markdownViewer: _markdownViewer,
+  stage: _stage,
 };

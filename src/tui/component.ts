@@ -150,6 +150,16 @@ export interface NodeSpec extends SizingSpec {
    */
   trapsFocus?: boolean;
   /**
+   * Keep focus in here when the node inside that had it goes away.
+   *
+   * It moves to the first thing in this node that can take it, rather than to
+   * whatever comes next in the application. A set of tabs is the case: the page
+   * that is switched away from takes its focused field with it.
+   *
+   * @since 1.15.0
+   */
+  keepsFocus?: boolean;
+  /**
    * Called when this node takes focus, and when it loses it.
    *
    * A field commits on blur and shows its cursor on focus, and neither is

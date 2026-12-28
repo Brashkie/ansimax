@@ -19,8 +19,8 @@
 import { color, gradient } from '../colors/index.js';
 import { ascii } from '../ascii/index.js';
 import { components } from '../components/index.js';
-import { isFiniteNumber } from '../utils/helpers.js';
-import type { MarkdownOptions, InlineOptions, ListItem, FootnoteState } from './types.js';
+import { isFiniteNumber, sliceAnsi, splitStyles, stripAnsi, visibleLen, wrapAnsi } from '../utils/helpers.js';
+import type { DocumentHeading, MarkdownOptions, InlineOptions, ListItem, FootnoteState } from './types.js';
 import { resolveTheme } from './theme.js';
 import type { MarkdownPalette } from './types.js';
 import { parseBlocks, collectLinkRefs, collectFootnotes } from './block-parser.js';
@@ -62,8 +62,15 @@ const _detectWidth = (): number => {
  *
  * @since 1.4.0
  */
-export const render = (source: string, opts: MarkdownOptions = {}): string => {
-  if (typeof source !== 'string' || source.length === 0) return '';
+export const render = (source: string, opts: MarkdownOptions = {}): string => (
+  renderDocument(source, opts).text
+);
+
+/** {@link render}, and which row each heading came out on. @internal */
+export const renderDocument = (
+  source: string, opts: MarkdownOptions = {},
+): { text: string; headings: DocumentHeading[] } => {
+  if (typeof source !== 'string' || source.length === 0) return { text: '', headings: [] };
 
   const {
     width = _detectWidth(),
@@ -72,6 +79,7 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
     boxCodeBlocks = true,
     htmlMode = 'strip',
     inlineCodeBackground = true,
+    wrap = false,
   } = opts;
 
   const safeWidth = isFiniteNumber(width) && width > 4 ? Math.floor(width) : 80;
@@ -98,6 +106,11 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
   };
 
   const out: string[] = [];
+  const headings: { level: number; text: string; at: number }[] = [];
+  /** `text` in rows no wider than `room`, each complete by itself. */
+  const fold: Fold = (text, room) => (
+    wrap ? splitStyles(wrapAnsi(text, Math.max(1, room))).join('\n') : text
+  );
 
   for (const block of blocks) {
     switch (block.type) {
@@ -125,29 +138,30 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
           .map((l) => l.trim())
           .filter((l) => l.length > 0)
           .join('\n');
-        if (stripped.length > 0) out.push(parseInline(stripped, inlineOpts));
+        if (stripped.length > 0) out.push(fold(parseInline(stripped, inlineOpts), safeWidth));
         break;
       }
 
       case 'heading': {
         const inline = parseInline(block.text, inlineOpts);
+        headings.push({ level: block.level, text: stripAnsi(inline).trim(), at: out.length });
         if (block.level === 1) {
           // h1: gradient + bold
-          out.push(color.bold(gradient(inline, h1Colors)));
+          out.push(fold(color.bold(gradient(inline, h1Colors)), safeWidth));
         } else if (block.level === 2) {
           // h2: solid color + underline
-          out.push(color.bold(color.underline(color.hex(t.h2)(inline))));
+          out.push(fold(color.bold(color.underline(color.hex(t.h2)(inline))), safeWidth));
         } else {
           // h3-h6: solid color + bold
           const colorKey = (`h${block.level}` as 'h3' | 'h4' | 'h5' | 'h6');
           const hex = t[colorKey];
-          out.push(color.bold(color.hex(hex)(inline)));
+          out.push(fold(color.bold(color.hex(hex)(inline)), safeWidth));
         }
         break;
       }
 
       case 'paragraph': {
-        out.push(parseInline(block.text, inlineOpts));
+        out.push(fold(parseInline(block.text, inlineOpts), safeWidth));
         break;
       }
 
@@ -156,9 +170,11 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
         // Highlighting happens BEFORE ascii.box wraps it, so ANSI escapes
         // for tokens live inside the box border.
         const rawCode = block.code.length > 0 ? block.code : ' ';
-        const codeText = block.lang && isHighlightSupported(block.lang)
+        const coloured = block.lang && isHighlightSupported(block.lang)
           ? highlight(rawCode, block.lang, theme)
           : rawCode;
+        // Cut, not folded at spaces: where a line of code breaks is part of it.
+        const codeText = wrap ? cutRows(coloured, Math.max(1, safeWidth - 4)) : coloured;
 
         if (boxCodeBlocks) {
           const labeled = block.lang ? ` ${block.lang} ` : null;
@@ -181,12 +197,12 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
 
       case 'list': {
         // v1.4.3: recursive renderer with depth-based indentation.
-        out.push(_renderList(block, inlineOpts, t, 0));
+        out.push(_renderList(block, inlineOpts, t, 0, wrap ? fold : null, safeWidth));
         break;
       }
 
       case 'blockquote': {
-        const rendered = parseInline(block.text, inlineOpts);
+        const rendered = fold(parseInline(block.text, inlineOpts), safeWidth - 2);
         const quoted = rendered
           .split('\n')
           .map((l) => color.hex(t.blockquote)('│ ') + color.dim(l))
@@ -203,10 +219,12 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
         const styledRows = block.rows.map((row) =>
           row.map((cell) => parseInline(cell, inlineOpts)),
         );
-        out.push(components.table([styledHeaders, ...styledRows], {
-          borderStyle: 'rounded',
-          padding: 1,
-        }));
+        const cells = [styledHeaders, ...styledRows];
+        const drawn = components.table(cells, { borderStyle: 'rounded', padding: 1 });
+        const wide = wrap && drawn.split('\n').some((row) => visibleLen(row) > safeWidth);
+        out.push(wide
+          ? splitStyles(ascii.table(cells, { borderStyle: 'rounded', padding: 1, maxWidth: safeWidth, wrap: true }).split('\n')).join('\n')
+          : drawn);
         break;
       }
     }
@@ -230,15 +248,42 @@ export const render = (source: string, opts: MarkdownOptions = {}): string => {
       const label = footnotes.order[i] as string;
       const text = footnotes.defs.get(label) ?? '';
       const marker = color.hex(t.link)(`[${i + 1}]`);
-      out.push(`${marker} ${parseInline(text, inlineOpts)}`);
+      out.push(`${marker} ${fold(parseInline(text, inlineOpts), safeWidth - 4).replace(/\n/g, '\n    ')}`);
     }
   }
 
   // Collapse trailing blanks, preserve internal structure
   while (out.length > 0 && out[out.length - 1] === '') out.pop();
 
-  return out.join('\n');
+  // Rows before each heading: those of every piece pushed ahead of it.
+  const rows: number[] = [];
+  let row = 0;
+  for (const piece of out) {
+    rows.push(row);
+    row += piece.split('\n').length;
+  }
+  return {
+    text: out.join('\n'),
+    headings: headings.map(({ level, text, at }) => ({ level, text, row: rows[at] as number })),
+  };
 };
+
+/** Folds text to a number of columns, or leaves it. */
+type Fold = (text: string, room: number) => string;
+
+/** Rows cut at a column, each complete by itself. */
+const cutRows = (text: string, room: number): string => splitStyles(text.split('\n')).flatMap((line) => {
+  const wide = visibleLen(line);
+  if (wide <= room) return [line];
+  const pieces: string[] = [];
+  for (let at = 0; at < wide;) {
+    const piece = sliceAnsi(line, at, at + room);
+    pieces.push(piece);
+    // A wide character that does not fit is left for the next row.
+    at += Math.max(1, visibleLen(piece));
+  }
+  return pieces;
+}).join('\n');
 
 // ─────────────────────────────────────────────
 //  v1.4.3 — Recursive nested list renderer
@@ -262,6 +307,8 @@ const _renderList = (
   inlineOpts: InlineOptions,
   t: MarkdownPalette,
   depth: number,
+  fold: Fold | null,
+  width: number,
 ): string => {
   const indent = _LIST_INDENT.repeat(depth + 1);
 
@@ -290,11 +337,14 @@ const _renderList = (
     const styledMarker = item.checked === undefined
       ? color.hex(t.h3)(marker)
       : marker;
-    lines.push(`${indent}${styledMarker} ${rendered}`);
+    // Under the text and not under the marker, which is what makes it an item.
+    const hang = indent.length + visibleLen(marker) + 1;
+    const text = fold === null ? rendered : fold(rendered, width - hang).replace(/\n/g, `\n${' '.repeat(hang)}`);
+    lines.push(`${indent}${styledMarker} ${text}`);
 
     // Recurse into children if present
     if (item.children && item.children.items.length > 0) {
-      lines.push(_renderList(item.children, inlineOpts, t, depth + 1));
+      lines.push(_renderList(item.children, inlineOpts, t, depth + 1, fold, width));
     }
   }
   return lines.join('\n');
