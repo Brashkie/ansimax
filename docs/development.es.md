@@ -7,12 +7,12 @@
 ## 🧪 Testing
 
 ```bash
-npm test              # Correr los 5.599 tests
+npm test              # Correr los 5.633 tests
 npm run test:watch    # Modo watch
 npm run test:coverage # Reporte de cobertura
 ```
 
-Cobertura (a v1.15.1):
+Cobertura (a v1.15.2):
 
 | Métrica | Score |
 |---|:-:|
@@ -20,8 +20,8 @@ Cobertura (a v1.15.1):
 | **Branches** | ~97% |
 | **Functions** | 100% |
 | **Lines** | 100% |
-| **Tests totales** | **5.599** |
-| **Test suites** | 79 |
+| **Tests totales** | **5.633** |
+| **Test suites** | 80 |
 | **Matrix CI** | Node 18, 20, 22 |
 | **Plataformas probadas** | Linux, macOS, Windows |
 

@@ -22,7 +22,7 @@ import { editLine, renderCaret, type LineEditor } from '../../utils/editing.js';
 import { visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
-import { exactly, fitLabel, highlight, part } from './shared.js';
+import { exactly, fitLabel, highlight, idOf, part, pressKey } from './shared.js';
 
 // ── button ───────────────────────────────────────────────────────────────
 
@@ -95,7 +95,7 @@ export const createButton = (options: ButtonOptions): Button => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     height: 1,
     // Room for the brackets it has without colours, so both look the same size.
@@ -141,9 +141,7 @@ export const createButton = (options: ButtonOptions): Button => {
     },
     press,
     handleKey(event: KeyEvent): boolean {
-      if (disabled || event === null || typeof event !== 'object') return false;
-      if (event.ctrl || event.meta) return false;
-      if (event.name !== 'space' && event.name !== 'return') return false;
+      if (disabled || !pressKey(event)) return false;
       press();
       return true;
     },
@@ -305,7 +303,7 @@ export const createInput = (options: InputOptions = {}): Input => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     height: 1,
     get state() {
@@ -569,7 +567,7 @@ export const createMaskedInput = (options: MaskedInputOptions): MaskedInput => {
   const complete = (): boolean => cells.every((_, i) => !isSlot(i) || filled[i] !== null);
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     height: 1,
     view: (ctx) => {

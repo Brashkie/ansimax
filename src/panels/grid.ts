@@ -211,7 +211,7 @@ const _packRowFlow = (blocks: string[], r: ResolvedOptions): GridCell[][] => {
  *   2. If flow='column' and no spans → column-major
  *   3. Otherwise → row-major (with or without colSpans)
  */
-export const _packCells = (blocks: string[], r: ResolvedOptions): GridCell[][] => {
+const _packCells = (blocks: string[], r: ResolvedOptions): GridCell[][] => {
   if (r.hasRowSpans) return _packMarkAndFill(blocks, r);
   if (r.flow === 'column' && !r.hasSpans) return _packColumnFlow(blocks, r);
   return _packRowFlow(blocks, r);

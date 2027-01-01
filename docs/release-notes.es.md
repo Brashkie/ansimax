@@ -8,6 +8,41 @@ legible por máquina está en [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.15.2 — Una sola forma de redibujar, y una limpieza a fondo
+
+Las primeras fases se revisaron de nuevo, corriéndolas en una terminal simulada con textos de
+todo tipo. Lo que se dibuja sobre sí mismo era lo que más fallaba: cada animación, loader y
+prompt tenía su propia forma de volver al inicio, y casi todas contaban líneas y no filas.
+Ahora comparten una.
+
+```js
+import { animate, asciiTable } from 'ansimax';
+
+await animate.fadeIn('Dos líneas,\ny aparecen las dos', { duration: 300 });
+console.log(asciiTable([
+  ['Paso', 'Notas'],
+  ['Build', 'compila\ny empaqueta'],
+  ['日本語', 'también se alinea'],
+]));
+```
+
+**Corregido, todo publicado antes.** Animaciones y spinners con varias líneas, o más anchos
+que la terminal. Menús más altos que ella. Saltos de línea en las celdas de una tabla. Emoji
+partidos por los gradientes. Etiquetas en chino, japonés o coreano desalineadas. Tamaños que
+colgaban el proceso. La lista completa está en el [CHANGELOG](../CHANGELOG.md).
+
+**Más rápido.** `createImage` dibuja entre 2,9 y 4,7 veces más rápido, según el modo, y
+`decodeGIF` tarda una cuarta parte menos.
+
+**Qué mirar al actualizar.**
+
+- `animate.fadeOut` quita su texto al terminar. Antes lo dejaba ahí, atenuado.
+- Con `newline: false`, una animación deja el cursor al final de su texto.
+- `loader.progress` se corta al ancho de la terminal.
+- `gradient` descarta los escapes de su texto salvo que `preserveAnsi` sea `true`.
+
+---
+
 ### v1.15.1 — Anime, letras que se mueven, y cinco widgets nuevos
 
 <img src="../media/tui-awakening.gif" alt="Kaede abre los ojos" width="640"/>

@@ -223,7 +223,10 @@ export const createScreenOf = (width, height) => {
           const kind = token.at(-1);
           if (kind === 'm') style = /^\x1b\[0?m$/.test(token) ? '' : style + token;
           else if (!token.includes('?')) moves[kind]?.(...token.slice(2, -1).split(';').map(Number));
-        } else if (token === '\n') {
+        } else if (token === '\x1b7') kept = [x, y];
+        else if (token === '\x1b8') [x, y] = kept;
+        else if (token === '\x1bD') down();
+        else if (token === '\n') {
           x = 0;
           down();
         } else if (token === '\r') x = 0;

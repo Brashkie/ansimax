@@ -9,13 +9,10 @@
 import { colorLevel } from '../../colors/internal.js';
 import type { KeyEvent } from '../../input/index.js';
 import { civilFrom, daysFrom, isoOf, parseIso } from '../../utils/dates.js';
+import { padEnd, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { announce, cursorPart, exactly, part, whole } from './shared.js';
-
-const idOf = (options: { id?: string } | undefined): { id?: string } => (
-  typeof options?.id === 'string' ? { id: options.id } : {}
-);
+import { announce, byName, cursorPart, exactly, idOf, part, plainKey, whole } from './shared.js';
 
 // ── kanban ───────────────────────────────────────────────────────────────
 
@@ -275,7 +272,7 @@ export const createKanban = (options: KanbanOptions): Kanban => {
       return shift(from, from.cards.findIndex((each) => each.id === id), target, index ?? target.cards.length);
     },
     handleKey: (event: KeyEvent) => {
-      if (event === null || typeof event !== 'object' || event.ctrl || event.meta) return false;
+      if (!plainKey(event)) return false;
       const letter = letters[event.name] ?? (event.shift ? letters[event.name.toUpperCase()] : undefined);
       if (letter !== undefined) return (carries[letter] as () => boolean)();
       return ((event.shift ? carries[event.name] : undefined) ?? moves[event.name])?.() ?? false;
@@ -347,7 +344,7 @@ export const createActivity = (options: ActivityOptions): Activity => {
   const asked = whole(options?.weeks, 0);
   const lastWeek = end - weekday(end);
   const names = Array.from({ length: 7 }, (_, i) => dayName.format(new Date((lastWeek + i) * 86_400_000)));
-  const gutter = Math.max(...names.map((name) => name.length)) + 1;
+  const gutter = Math.max(...names.map(visibleLen)) + 1;
 
   let data: Readonly<Record<string, number>> = {};
   let cuts: number[] = [];
@@ -388,14 +385,14 @@ export const createActivity = (options: ActivityOptions): Activity => {
         // Named over the week its first day falls in, if there is room.
         const { month, day } = civilFrom(from + w * 7 + 6);
         const column = gutter + w * 2;
-        if (day > 7 || months.length > column) continue;
+        if (day > 7 || visibleLen(months) > column) continue;
         const name = monthName.format(new Date(Date.UTC(2026, month - 1, 1)));
-        if (column + name.length <= ctx.width) months = `${months.padEnd(column)}${name} `;
+        if (column + visibleLen(name) <= ctx.width) months = `${padEnd(months, column)}${name} `;
       }
       const plain = ctx.styled !== true || colorLevel() === 0;
       const rows = [part(ctx, 'activity-label', months)];
       for (let d = 0; d < 7; d++) {
-        let row = part(ctx, 'activity-label', (d % 2 === 0 ? names[d] as string : '').padEnd(gutter));
+        let row = part(ctx, 'activity-label', padEnd(d % 2 === 0 ? names[d] as string : '', gutter));
         for (let w = 0; w < weeks; w++) {
           const day = from + w * 7 + d;
           const level = levelOf(count(day));
@@ -441,9 +438,7 @@ export const createActivity = (options: ActivityOptions): Activity => {
       return sum;
     },
     setData,
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       to(end);
     },

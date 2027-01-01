@@ -20,7 +20,7 @@
 
 import { fgRgb, bgRgb as bgRgbCode, reset, write } from '../utils/ansi.js';
 import { supportsColor } from '../utils/ansi.js';
-import { clampByte } from '../utils/helpers.js';
+import { checkCells, clampByte } from '../utils/helpers.js';
 import { detectImageProtocol, type ImageProtocol } from '../utils/capabilities.js';
 import { fromImage as asciiFromImage } from '../ascii/image.js';
 // v1.6.1 — resolve named gradient presets for gradientRect
@@ -800,6 +800,9 @@ export const createCanvas = (
 ): Canvas => {
   let w = clampInt(width,  1, MAX_DIMENSION, 1);
   let h = clampInt(height, 1, MAX_DIMENSION, 1);
+
+  // A picture may be larger than a screen.
+  checkCells(w, h, 'CANVAS', 25_000_000);
 
   // Clone fill color so caller mutations don't leak into the canvas
   const cloneColor = (c: Pixel): Pixel => {

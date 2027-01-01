@@ -1,23 +1,18 @@
 // ─────────────────────────────────────────────
 //  animations/effects — the animation implementations
 //
-//  v1.6.3 — extracted from the former monolithic animations/index.ts.
-//  Each effect (typewriter, fade, slide, pulse, wave, glitch, reveal,
-//  shake, countUp) lives here; shared helpers come from ./internal and
-//  option types from ./types. Behavior is unchanged.
+//  Each effect says what its text looks like at a moment. Going back, writing
+//  over it, hiding the cursor, stopping and telling whoever is listening are the
+//  same for all of them, and live in `perform`.
 // ─────────────────────────────────────────────
 
+import { writeln, sleep, FRAME_MS, fgRgb, reset } from '../utils/ansi.js';
 import {
-  cursor, screen,
-  writeln,
-  sleep, FRAME_MS,
-  fgRgb, reset,
-  getTerminalWidth,
-  createOutputBuffer,
-} from '../utils/ansi.js';
-import { hexToRgb, lerpColor, type RGB } from '../utils/helpers.js';
+  hexToRgb, lerpColor, sliceAnsi, splitStyles, visibleLen, walkText, type RGB,
+} from '../utils/helpers.js';
+import { createPainter } from '../utils/painter.js';
 import {
-  isAborted,
+  isAborted, isReduced,
   shouldSkip, shouldSkipColor,
   hideCursorSafe, showCursorSafe,
   registerCrashHandlers,
@@ -32,9 +27,90 @@ import type {
   WaveOptions, GlitchOptions, RevealOptions, ShakeOptions, CountUpOptions,
 } from './types.js';
 
-// ─────────────────────────────────────────────
-//  TYPEWRITER
-// ─────────────────────────────────────────────
+interface CommonOptions extends AnimationHooks {
+  newline?: boolean;
+  signal?: AbortSignal;
+  reducedMotion?: boolean;
+}
+
+/** Lines that can each be written alone, whatever colour runs across them. */
+const linesOf = (text: string): string[] => splitStyles(text.split('\n'));
+
+/** A character, and the escapes written before it. */
+interface Unit { style: string; char: string }
+
+/** A line a character at a time, never in the middle of one or of an escape. */
+const unitsOf = (line: string): Unit[] => {
+  const units: Unit[] = [];
+  let style = '';
+  walkText(line, (piece, isEscape) => {
+    if (isEscape) {
+      style += piece;
+      return;
+    }
+    units.push({ style, char: piece });
+    style = '';
+  });
+  if (style !== '') units.push({ style, char: '' });
+  return units;
+};
+
+/** Show the text as it is, with nothing moving. */
+const showStill = (text: string, opts: CommonOptions): void => {
+  safeWrite(text);
+  if (opts.newline ?? true) writeln();
+  fireDone(opts, isAborted(opts.signal));
+};
+
+/** What {@link perform} needs to know of an effect. */
+interface Performance {
+  frames: number;
+  /** Milliseconds between one and the next. */
+  interval: number;
+  frame: (index: number) => readonly string[];
+  /** What is left at the end. Default the last frame. */
+  settle?: readonly string[];
+}
+
+const perform = async (opts: CommonOptions, { frames, interval, frame, settle }: Performance): Promise<void> => {
+  const { signal, newline = true } = opts;
+  let pending = '';
+  const painter = createPainter({ inline: true, out: (text) => { pending += text; } });
+  const flush = async (): Promise<void> => {
+    const text = pending;
+    pending = '';
+    if (text !== '') await safeWriteAsync(text);
+  };
+
+  registerCrashHandlers();
+  hideCursorSafe();
+  let aborted = false;
+  try {
+    for (let i = 0; i < frames; i++) {
+      if (isAborted(signal)) {
+        aborted = true;
+        break;
+      }
+      painter.paint(frame(i));
+      await flush();
+      fireFrame(opts, i);
+      await sleep(interval, { signal });
+    }
+    if (!aborted && settle !== undefined) {
+      painter.finish(settle);
+      await flush();
+    }
+  } finally {
+    showCursorSafe();
+    if (newline) writeln();
+    fireDone(opts, aborted);
+  }
+};
+
+const paintLines = (lines: readonly string[], { r, g, b }: RGB): string[] => (
+  lines.map((line) => `${fgRgb(Math.round(r), Math.round(g), Math.round(b))}${line}${reset()}`)
+);
+
 /**
  * Print text one character at a time, like an old typewriter. Resolves
  * when the full text has been printed. Aborts cleanly via AbortSignal.
@@ -73,17 +149,16 @@ import type {
  * ```
  */
 export const typewriter = async (text: string, opts: TypewriterOptions = {}): Promise<void> => {
-  const {
-    speed = 50, newline = true, colorFn = null,
-    signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
-  } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
+  const { speed = 50, newline = true, colorFn = null, signal, reducedMotion = false } = opts;
+  const units = text.split('\n').flatMap((line, i) => (
+    i === 0 ? unitsOf(line) : [{ style: '', char: '\n' }, ...unitsOf(line)]
+  ));
+  const drawn = ({ style, char }: Unit): string => (
+    style + (colorFn && char.trim() !== '' ? colorFn(char) : char)
+  );
 
   if (shouldSkip(signal, reducedMotion)) {
-    safeWrite(colorFn ? [...text].map(colorFn).join('') : text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+    showStill(units.map(drawn).join(''), opts);
     return;
   }
 
@@ -92,23 +167,41 @@ export const typewriter = async (text: string, opts: TypewriterOptions = {}): Pr
   let aborted = false;
   let frame = 0;
   try {
-    for (const ch of text) {
-      if (isAborted(signal)) { aborted = true; break; }
-      await safeWriteAsync(colorFn ? colorFn(ch) : ch);
-      fireFrame(hooks, frame++);
+    for (const unit of units) {
+      if (isAborted(signal)) {
+        aborted = true;
+        break;
+      }
+      await safeWriteAsync(drawn(unit));
+      fireFrame(opts, frame++);
       // Spaces use 30% of the letter delay for natural rhythm
-      await sleep(ch === ' ' ? speed * 0.3 : speed, { signal });
+      await sleep(unit.char === ' ' ? speed * 0.3 : speed, { signal });
     }
   } finally {
     showCursorSafe();
     if (newline) writeln();
-    fireDone(hooks, aborted);
+    fireDone(opts, aborted);
   }
 };
 
-// ─────────────────────────────────────────────
-//  FADE IN
-// ─────────────────────────────────────────────
+/** From black to a colour, or the other way. */
+const fade = (text: string, opts: FadeOptions, out: boolean): Promise<void> => {
+  const { duration = 800, steps = 16, color = { r: 255, g: 255, b: 255 } } = opts;
+  const base = resolveRgb(color);
+  const n = safeSteps(steps);
+  const lines = linesOf(text);
+  return perform(opts, {
+    frames: n + 1,
+    interval: frameInterval(safeDuration(duration), n),
+    frame: (i) => {
+      const t = (out ? n - i : i) / n;
+      return paintLines(lines, { r: base.r * t, g: base.g * t, b: base.b * t });
+    },
+    // Black is not gone on a terminal that is not black.
+    ...(out ? { settle: [''] } : {}),
+  });
+};
+
 /**
  * Fade text in from invisible to full color over time.
  *
@@ -135,548 +228,193 @@ export const typewriter = async (text: string, opts: TypewriterOptions = {}): Pr
  * ```
  */
 export const fadeIn = async (text: string, opts: FadeOptions = {}): Promise<void> => {
-  const {
-    duration = 800, steps = 16, newline = true,
-    color: baseColor = { r: 255, g: 255, b: 255 },
-    signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
-  } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (shouldSkipColor(signal, reducedMotion)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
-    return;
-  }
-
-  const base = resolveRgb(baseColor);
-  const n = safeSteps(steps);
-  const interval = frameInterval(safeDuration(duration), n);
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  try {
-    for (let i = 0; i <= n; i++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const t = i / n;
-      const buf = createOutputBuffer()
-        .push(cursor.save())
-        .push(fgRgb(Math.round(base.r * t), Math.round(base.g * t), Math.round(base.b * t)))
-        .push(text)
-        .push(reset())
-        .push(cursor.restore())
-        .toString();
-      await safeWriteAsync(buf);
-      fireFrame(hooks, i);
-      await sleep(interval, { signal });
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  if (shouldSkipColor(opts.signal, opts.reducedMotion)) showStill(text, opts);
+  else await fade(text, opts, false);
 };
 
-// ─────────────────────────────────────────────
-//  FADE OUT
-// ─────────────────────────────────────────────
+/** Fade text out until there is nothing, and take it away. */
 export const fadeOut = async (text: string, opts: FadeOptions = {}): Promise<void> => {
-  const {
-    duration = 800, steps = 16, newline = true,
-    color: baseColor = { r: 255, g: 255, b: 255 },
-    signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
-  } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (shouldSkipColor(signal, reducedMotion)) {
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
-    return;
-  }
-
-  const base = resolveRgb(baseColor);
-  const n = safeSteps(steps);
-  const interval = frameInterval(safeDuration(duration), n);
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  try {
-    for (let i = n; i >= 0; i--) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const t = i / n;
-      const buf = createOutputBuffer()
-        .push(cursor.save())
-        .push(fgRgb(Math.round(base.r * t), Math.round(base.g * t), Math.round(base.b * t)))
-        .push(text)
-        .push(reset())
-        .push(cursor.restore())
-        .toString();
-      await safeWriteAsync(buf);
-      fireFrame(hooks, n - i);
-      await sleep(interval, { signal });
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  if (shouldSkipColor(opts.signal, opts.reducedMotion)) showStill('', opts);
+  else await fade(text, opts, true);
 };
 
-// ─────────────────────────────────────────────
-//  SLIDE — re-reads terminal width per frame for resize awareness
-// ─────────────────────────────────────────────
+/** Text that comes in from one side. */
 export const slide = async (text: string, opts: SlideOptions = {}): Promise<void> => {
-  const {
-    direction = 'left', duration = 400, newline = true,
-    signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
-  } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (shouldSkip(signal, reducedMotion)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+  const { direction = 'left', duration = 400, signal, reducedMotion = false } = opts;
+  if (!text || shouldSkip(signal, reducedMotion)) {
+    showStill(text, opts);
     return;
   }
-
-  if (!text.length) {
-    if (newline) writeln();
-    fireDone(hooks, false);
-    return;
-  }
-
-  const len = text.length;
-  const steps = Math.min(Math.max(1, len), 40);
-  const interval = frameInterval(safeDuration(duration), steps);
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  try {
-    for (let i = 0; i <= steps; i++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const visible = Math.round((i / steps) * len);
-      const slice = direction === 'left'
-        ? text.slice(0, visible)
-        : text.slice(len - visible);
-
-      // Re-read terminal width each frame — resize-aware
-      const termWidth = getTerminalWidth();
-      const printable = slice.length > termWidth
-        ? slice.slice(0, termWidth)
-        : slice;
-
-      const buf = createOutputBuffer()
-        .push(cursor.save())
-        .push(screen.clearRight())
-        .push(printable)
-        .push(cursor.restore())
-        .toString();
-      await safeWriteAsync(buf);
-      fireFrame(hooks, i);
-      await sleep(interval, { signal });
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  const lines = linesOf(text).map((line) => ({ line, wide: visibleLen(line) }));
+  const steps = Math.min(Math.max(1, ...lines.map(({ wide }) => wide)), 40);
+  await perform(opts, {
+    frames: steps + 1,
+    interval: frameInterval(safeDuration(duration), steps),
+    frame: (i) => lines.map(({ line, wide }) => {
+      const seen = Math.round((i / steps) * wide);
+      return direction === 'left' ? sliceAnsi(line, 0, seen) : sliceAnsi(line, wide - seen);
+    }),
+    settle: linesOf(text),
+  });
 };
 
-// ─────────────────────────────────────────────
-//  PULSE
-// ─────────────────────────────────────────────
+/** Text that goes from one colour to another and back. */
 export const pulse = async (text: string, opts: PulseOptions = {}): Promise<void> => {
   const {
     times = 3, interval = 300,
     color1 = { r: 255, g: 255, b: 255 },
     color2 = { r: 100, g: 100, b: 100 },
-    newline = true, signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
   } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (shouldSkipColor(signal, reducedMotion)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+  if (shouldSkipColor(opts.signal, opts.reducedMotion)) {
+    showStill(text, opts);
     return;
   }
-
-  const c1 = resolveRgb(color1);
-  const c2 = resolveRgb(color2);
-  const cycles = Math.max(1, Math.round(times));
-  const halfInterval = Math.max(FRAME_MS, interval);
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  let frame = 0;
-  try {
-    for (let t = 0; t < cycles; t++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      await safeWriteAsync(
-        cursor.save() + fgRgb(c1.r, c1.g, c1.b) + text + reset() + cursor.restore(),
-      );
-      fireFrame(hooks, frame++);
-      await sleep(halfInterval, { signal });
-      if (isAborted(signal)) { aborted = true; break; }
-      await safeWriteAsync(
-        cursor.save() + fgRgb(c2.r, c2.g, c2.b) + text + reset() + cursor.restore(),
-      );
-      fireFrame(hooks, frame++);
-      await sleep(halfInterval, { signal });
-    }
-    // Settle on color1 — uses safeWriteAsync now (was synchronous write)
-    if (!aborted) {
-      await safeWriteAsync(
-        cursor.save() + fgRgb(c1.r, c1.g, c1.b) + text + reset() + cursor.restore(),
-      );
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  const lines = linesOf(text);
+  const both = [paintLines(lines, resolveRgb(color1)), paintLines(lines, resolveRgb(color2))] as const;
+  await perform(opts, {
+    frames: safeSteps(times) * 2,
+    interval: Math.max(FRAME_MS, interval),
+    frame: (i) => both[(i % 2) as 0 | 1],
+    settle: both[0],
+  });
 };
 
-// ─────────────────────────────────────────────
-//  WAVE — guards against empty text and short palettes
-// ─────────────────────────────────────────────
+/** Colours that run along the text. */
 export const wave = async (text: string, opts: WaveOptions = {}): Promise<void> => {
   const {
     duration = 2000, steps = 30,
     colors = ['#ff0000', '#ff7f00', '#ffff00', '#00ff00', '#0000ff', '#8b00ff'],
-    newline = true, signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
   } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (shouldSkipColor(signal, reducedMotion)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+  const palette = (colors ?? []).map(hexToRgb);
+  if (!text || palette.length === 0 || shouldSkipColor(opts.signal, opts.reducedMotion)) {
+    showStill(text, opts);
     return;
   }
-
-  if (!text.length) {
-    if (newline) writeln();
-    fireDone(hooks, false);
+  if (palette.length === 1) {
+    showStill(paintLines(linesOf(text), palette[0] as RGB).join('\n'), opts);
     return;
   }
-
-  // Single color → render statically with that color (better UX than skip)
-  if (!colors || colors.length === 0) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, false);
-    return;
-  }
-  if (colors.length < 2) {
-    const single = hexToRgb(colors[0] as string);
-    safeWrite(fgRgb(single.r, single.g, single.b) + text + reset());
-    if (newline) writeln();
-    fireDone(hooks, false);
-    return;
-  }
-
-  const palette = colors.map(hexToRgb);
+  const lines = text.split('\n').map((line) => unitsOf(line).filter(({ char }) => char !== ''));
+  const long = Math.max(1, ...lines.map((line) => line.length));
   const n = safeSteps(steps);
-  const interval = frameInterval(safeDuration(duration), n);
-
-  // Cache lengths — used in inner hot loop
-  const textLen = text.length;
-  const paletteSize = palette.length;
-  const paletteSizeMinusOne = paletteSize - 1;
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  try {
-    for (let s = 0; s < n; s++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const buf = createOutputBuffer().push(cursor.save());
-      for (let i = 0; i < textLen; i++) {
-        const ch = text[i] as string;
-        const phase = ((i + s) / textLen) * paletteSizeMinusOne;
-        const idx = Math.floor(phase) % paletteSize;
-        const next = (idx + 1) % paletteSize;
-        const t = phase - Math.floor(phase);
-        const a = palette[idx] as RGB;
-        const b = palette[next] as RGB;
-        const c = lerpColor(a, b, t);
-        buf.push(fgRgb(c.r, c.g, c.b)).push(ch);
-      }
-      buf.push(reset()).push(cursor.restore());
-      await safeWriteAsync(buf.toString());
-      fireFrame(hooks, s);
-      await sleep(interval, { signal });
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  await perform(opts, {
+    frames: n,
+    interval: frameInterval(safeDuration(duration), n),
+    frame: (s) => lines.map((line) => `${line.map(({ char }, i) => {
+      const phase = ((i + s) / long) * (palette.length - 1);
+      const at = Math.floor(phase);
+      const c = lerpColor(
+        palette[at % palette.length] as RGB, palette[(at + 1) % palette.length] as RGB, phase - at,
+      );
+      return fgRgb(c.r, c.g, c.b) + char;
+    }).join('')}${reset()}`),
+  });
 };
 
-// ─────────────────────────────────────────────
-//  GLITCH — frame-counted, deterministic timing
-// ─────────────────────────────────────────────
-export const glitch = async (text: string, opts: GlitchOptions = {}): Promise<void> => {
-  const {
-    duration = 800, intensity = 3, newline = true,
-    signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
-  } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
+/** The text with some of its characters changed, as `change` says for each. */
+const disturb = (lines: readonly Unit[][], change: (index: number, char: string) => string): string[] => {
+  let index = 0;
+  return lines.map((line) => line.map(({ style, char }) => (
+    style + (char.trim() === '' ? char : change(index++, char))
+  )).join(''));
+};
+const anyOf = (chars: string): string => chars[Math.floor(Math.random() * chars.length)] as string;
 
+/** A bad signal, and then the text. */
+export const glitch = async (text: string, opts: GlitchOptions = {}): Promise<void> => {
+  const { duration = 800, intensity = 3, signal, reducedMotion = false } = opts;
   if (shouldSkip(signal, reducedMotion)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+    showStill(text, opts);
     return;
   }
-
-  const safeIntensity = Math.max(0, Math.min(10, intensity));
-  const glitchChars = '!@#$%^&*[]{}|<>/\\~`\xb1\xa7';
-  const frames = totalFrames(safeDuration(duration));
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  try {
-    for (let f = 0; f < frames; f++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const out = [...text].map((ch) => {
-        if (ch === ' ') return ch;
-        return Math.random() < safeIntensity / 10
-          ? glitchChars[Math.floor(Math.random() * glitchChars.length)]
-          : ch;
-      }).join('');
-      await safeWriteAsync(
-        cursor.save() + screen.clearRight() + out + cursor.restore(),
-      );
-      fireFrame(hooks, f);
-      await sleep(FRAME_MS, { signal });
-    }
-    // Settle on the original text
-    if (!aborted) {
-      await safeWriteAsync(cursor.save() + screen.clearRight() + text + cursor.restore());
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  const often = Math.max(0, Math.min(10, intensity)) / 10;
+  const units = linesOf(text).map(unitsOf);
+  await perform(opts, {
+    frames: totalFrames(safeDuration(duration)),
+    interval: FRAME_MS,
+    frame: () => disturb(units, (_i, char) => (Math.random() < often ? anyOf('!@#$%^&*[]{}|<>/\\~`\xb1\xa7') : char)),
+    settle: linesOf(text),
+  });
 };
 
-// ─────────────────────────────────────────────
-//  REVEAL
-//
-//  Steps now scales with both `duration` and text length so longer
-//  text gets more visible scrambling. Custom `steps` overrides.
-// ─────────────────────────────────────────────
+/** Noise that settles into the text, from the start to the end. */
 export const reveal = async (text: string, opts: RevealOptions = {}): Promise<void> => {
   const {
     duration = 1000,
     charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',
-    newline = true, signal, reducedMotion = false,
-    steps,
-    onFrame, onDone, onAbort,
+    signal, reducedMotion = false, steps,
   } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (shouldSkip(signal, reducedMotion)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+  if (!text || shouldSkip(signal, reducedMotion)) {
+    showStill(text, opts);
     return;
   }
-
-  if (!text.length) {
-    if (newline) writeln();
-    fireDone(hooks, false);
-    return;
-  }
-
-  const len = text.length;
-  // Default: scale with text length so each char gets ~2 scramble frames,
-  // capped between 10 and 60 frames for sanity.
-  const n = safeSteps(steps ?? Math.min(60, Math.max(10, len * 2)));
-  const delay = frameInterval(safeDuration(duration), n);
-  const solved = new Array(len).fill(false) as boolean[];
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  try {
-    for (let step = 0; step < n; step++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const target = Math.round((step / n) * len);
-      for (let i = 0; i < target; i++) solved[i] = true;
-
-      const out = [...text].map((ch, i) => {
-        if (solved[i] || ch === ' ') return ch;
-        /* istanbul ignore next — `?? ch` defensive: Math.floor(random*length) always in bounds */
-        return charset[Math.floor(Math.random() * charset.length)] ?? ch;
-      }).join('');
-
-      await safeWriteAsync(
-        cursor.save() + screen.clearRight() + out + cursor.restore(),
-      );
-      fireFrame(hooks, step);
-      await sleep(delay, { signal });
-    }
-    if (!aborted) {
-      await safeWriteAsync(cursor.save() + screen.clearRight() + text + cursor.restore());
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  const units = linesOf(text).map(unitsOf);
+  const long = units.reduce((sum, line) => sum + line.length, 0);
+  // Longer text gets more frames, so that each character is seen changing.
+  const n = safeSteps(steps ?? Math.min(60, Math.max(10, long * 2)));
+  await perform(opts, {
+    frames: n,
+    interval: frameInterval(safeDuration(duration), n),
+    frame: (step) => {
+      const solved = Math.round((step / n) * long);
+      return disturb(units, (i, char) => (i < solved || charset === '' ? char : anyOf(charset)));
+    },
+    settle: linesOf(text),
+  });
 };
 
-
-// ─────────────────────────────────────────────
-//  v1.3.4 — SHAKE
-//
-//  Horizontal "tremble" effect — useful for error feedback or attention
-//  grabbing. The text shifts left/right by a few characters per frame.
-// ─────────────────────────────────────────────
-
+/**
+ * Text that trembles from side to side: an error, or something to look at.
+ *
+ * @since 1.3.4
+ */
 export const shake = async (text: string, opts: ShakeOptions = {}): Promise<void> => {
-  const {
-    times = 5, intensity = 2, interval = 50,
-    newline = true, signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
-  } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  if (reducedMotion || isAborted(signal)) {
-    safeWrite(text);
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+  const { times = 5, intensity = 2, interval = 50, signal, reducedMotion = false } = opts;
+  if (isReduced(reducedMotion) || isAborted(signal)) {
+    showStill(text, opts);
     return;
   }
-
-  const safeText = typeof text === 'string' ? text : '';
-  const safeTimes = Math.max(1, Math.round(times));
-  const safeIntensity = Math.max(1, Math.round(intensity));
-  const safeInterval = Math.max(FRAME_MS, interval);
-
-  // Shake pattern: 0 (rest), +offset (right), 0, -offset (left)
-  const pattern = [0, safeIntensity, 0, -safeIntensity];
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  let frame = 0;
-  try {
-    for (let cycle = 0; cycle < safeTimes; cycle++) {
-      for (const offset of pattern) {
-        if (isAborted(signal)) { aborted = true; break; }
-        const prefix = offset > 0 ? ' '.repeat(offset) : '';
-        // For negative offsets we still leave the cursor in column 0 — the
-        // visible result is the text shifted right or starting at column 0.
-        // True left-shift isn't possible without erasing prior content, so we
-        // approximate by reducing leading space.
-        await safeWriteAsync(
-          cursor.save() + screen.clearLine() + '\r' + prefix + safeText + cursor.restore(),
-        );
-        fireFrame(hooks, frame++);
-        await sleep(safeInterval, { signal });
-      }
-      if (aborted) break;
-    }
-    // Settle: clear the shake-prefix and render text at column 0
-    if (!aborted) {
-      await safeWriteAsync(cursor.save() + screen.clearLine() + '\r' + safeText + cursor.restore());
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  const lines = linesOf(typeof text === 'string' ? text : '');
+  const aside = lines.map((line) => ' '.repeat(safeSteps(intensity)) + line);
+  await perform(opts, {
+    frames: safeSteps(times) * 4,
+    interval: Math.max(FRAME_MS, interval),
+    // There is nowhere further left to go, so it rests, goes right, and rests.
+    frame: (i) => (i % 4 === 1 ? aside : lines),
+    settle: lines,
+  });
 };
 
-// ─────────────────────────────────────────────
-//  v1.3.4 — COUNT UP
-//
-//  Animate a number from `from` to `to`. Useful for stat counters,
-//  loading percentages, etc. Supports optional `format` for prefixes/
-//  suffixes (e.g. "$", "%", "ms").
-// ─────────────────────────────────────────────
-
-export const countUp = async (
-  from: number,
-  to: number,
-  opts: CountUpOptions = {},
-): Promise<void> => {
+/**
+ * A number that goes from one value to another.
+ *
+ * @since 1.3.4
+ */
+export const countUp = async (from: number, to: number, opts: CountUpOptions = {}): Promise<void> => {
   const {
-    duration = 1500, steps = 60, decimals = 0,
-    format = (n: number) => n.toString(),
-    easing = (t: number) => t,
-    newline = true, signal, reducedMotion = false,
-    onFrame, onDone, onAbort,
+    duration = 1500, steps = 60, decimals = 0, format, easing, signal, reducedMotion = false,
   } = opts;
-  const hooks: AnimationHooks = { onFrame, onDone, onAbort };
-
-  const safeFrom = Number.isFinite(from) ? from : 0;
-  const safeTo = Number.isFinite(to) ? to : 0;
-  const safeDecimals = Math.max(0, Math.min(20, Math.floor(decimals)));
-  const safeFormat = typeof format === 'function' ? format : (n: number) => n.toString();
-  const safeEasing = typeof easing === 'function' ? easing : (t: number) => t;
-
-  // Reduced motion / aborted: just print final value
-  if (reducedMotion || isAborted(signal)) {
-    safeWrite(safeFormat(parseFloat(safeTo.toFixed(safeDecimals))));
-    if (newline) writeln();
-    fireDone(hooks, isAborted(signal));
+  const start = Number.isFinite(from) ? from : 0;
+  const end = Number.isFinite(to) ? to : 0;
+  const digits = Math.max(0, Math.min(20, Math.floor(decimals)));
+  const ease = typeof easing === 'function' ? easing : (t: number): number => t;
+  const say = (value: number): string => {
+    const rounded = Number.parseFloat(value.toFixed(digits));
+    try {
+      return typeof format === 'function' ? format(rounded) : String(rounded);
+    } catch {
+      return String(rounded);
+    }
+  };
+  if (isReduced(reducedMotion) || isAborted(signal)) {
+    showStill(say(end), opts);
     return;
   }
-
-  const safeSteps = Math.max(1, Math.round(steps));
-  const interval = Math.max(FRAME_MS, Math.round(duration / safeSteps));
-
-  registerCrashHandlers();
-  hideCursorSafe();
-  let aborted = false;
-  let frame = 0;
-  try {
-    for (let i = 0; i <= safeSteps; i++) {
-      if (isAborted(signal)) { aborted = true; break; }
-      const t = i / safeSteps;
-      const eased = safeEasing(Math.max(0, Math.min(1, t)));
-      const current = safeFrom + (safeTo - safeFrom) * eased;
-      const rounded = parseFloat(current.toFixed(safeDecimals));
-      let display: string;
-      try { display = safeFormat(rounded); }
-      catch { display = String(rounded); }
-      await safeWriteAsync(
-        cursor.save() + screen.clearLine() + '\r' + display + cursor.restore(),
-      );
-      fireFrame(hooks, frame++);
-      if (i < safeSteps) await sleep(interval, { signal });
-    }
-    // Settle on exact final value (ensures no rounding drift)
-    if (!aborted) {
-      const final = parseFloat(safeTo.toFixed(safeDecimals));
-      let display: string;
-      try { display = safeFormat(final); }
-      catch { display = String(final); }
-      await safeWriteAsync(
-        cursor.save() + screen.clearLine() + '\r' + display + cursor.restore(),
-      );
-    }
-  } finally {
-    showCursorSafe();
-    if (newline) writeln();
-    fireDone(hooks, aborted);
-  }
+  const n = safeSteps(steps);
+  await perform(opts, {
+    frames: n,
+    interval: Math.max(FRAME_MS, Math.round(duration / n)),
+    frame: (i) => linesOf(say(start + (end - start) * ease(i / n))),
+    settle: linesOf(say(end)),
+  });
 };

@@ -9,6 +9,7 @@
  * @since 1.14.0
  */
 
+import type { KeyEvent } from '../../input/index.js';
 import type { ViewContext } from '../component.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 
@@ -73,3 +74,37 @@ export const announce = (chosen: string | null, tell: ((value: string) => void) 
 export const ticked = (ctx: ViewContext, row: string, box: string, on: boolean): string => (
   row.startsWith(box) ? part(ctx, on ? 'fill' : 'track', box) + row.slice(box.length) : row
 );
+
+/** The id a widget was given, ready to spread into its node. */
+export const idOf = (options: { id?: string } | null | undefined): { id?: string } => (
+  typeof options?.id === 'string' ? { id: options.id } : {}
+);
+
+/** A finite number, or `fallback`. */
+export const finite = (value: unknown, fallback: number): number => (
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback
+);
+
+/** A key pressed alone, or with `Shift`: with another it is for the application. */
+export const plainKey = (event: KeyEvent): boolean => (
+  event !== null && typeof event === 'object' && !event.ctrl && !event.meta
+);
+
+/** `Space` or `Enter`, which press whatever can be pressed. */
+export const pressKey = (event: KeyEvent): boolean => (
+  plainKey(event) && (event.name === 'space' || event.name === 'return')
+);
+
+/** Answer keys by name. One that is not there, or does nothing, goes on to others. */
+export const byName = (moves: Readonly<Record<string, () => boolean>>) => (event: KeyEvent): boolean => (
+  plainKey(event) && (moves[event.name]?.() ?? false)
+);
+
+/** The next one that can be chosen from `from`, going round, or -1. */
+export const nextUsable = (count: number, from: number, delta: number, usable: (index: number) => boolean): number => {
+  for (let i = 1; i <= count; i++) {
+    const next = (((from + delta * i) % count) + count) % count;
+    if (usable(next)) return next;
+  }
+  return -1;
+};

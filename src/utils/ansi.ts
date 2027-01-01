@@ -15,7 +15,9 @@
 // ─────────────────────────────────────────────
 
 import os from 'node:os';
-import { clampByte } from './helpers.js';
+import { clampByte, ensureString } from './helpers.js';
+
+export { stripAnsi } from './helpers.js';
 
 export const ESC = '\x1b';
 export const CSI = `${ESC}[`;
@@ -439,36 +441,10 @@ export const getTerminalHeight = (): number => {
 };
 
 // ─────────────────────────────────────────────
-//  Strip ANSI sequences
-//
-//  The regex covers CSI, OSC, DCS/SOS/PM/APC, charset selection, and
-//  single-character escapes. This is intentionally broader than just
-//  `[0-9;]m` so it strips cursor moves, screen clears, hyperlinks, etc.
-// ─────────────────────────────────────────────
-const ANSI_RE = new RegExp(
-  [
-    '\\x1b\\[[0-?]*[ -/]*[@-~]',         // CSI
-    '\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)', // OSC
-    '\\x1b[PX^_][\\s\\S]*?\\x1b\\\\',    // DCS / SOS / PM / APC
-    '\\x1b[()][A-Za-z0-9]',              // Charset selection
-    '\\x1b[@-Z\\\\-_NOMP78=>c]',          // single-char escapes
-  ].join('|'),
-  'g',
-);
-
-export const stripAnsi = (str: string): string => {
-  if (typeof str !== 'string') return '';
-  return str.replace(ANSI_RE, '');
-};
-
-// ─────────────────────────────────────────────
 //  I/O — stream-safe write functions
 //
 //  All accept anything; non-string is coerced. Never throw.
 // ─────────────────────────────────────────────
-
-const ensureString = (str: unknown): string =>
-  typeof str === 'string' ? str : String(str ?? '');
 
 /** Sync write to stdout. Returns false if stdout is missing or full. */
 export const write = (str: string): boolean =>

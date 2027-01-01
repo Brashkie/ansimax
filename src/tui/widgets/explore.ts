@@ -16,7 +16,7 @@ import { joinPath, nodeReadDir, platformSeparator, type FileEntry, type ReadDir 
 import { visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { cursorPart, exactly, highlight, part, whole } from './shared.js';
+import { byName, cursorPart, exactly, highlight, idOf, part, whole } from './shared.js';
 import { createTree, type Tree, type TreeItem } from './tree.js';
 
 const syntax = (ctx: ViewContext, kind: TokenKind, text: string): string => (
@@ -94,7 +94,7 @@ export const createDirectoryTree = (options: DirectoryTreeOptions = {}): Directo
 
   const tree = createTree<FileEntry>({
     roots,
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     ...(Number.isFinite(options?.height) ? { height: options.height as number } : {}),
     onChange: (selection) => options?.onChange?.(selection.id),
     onExpand: (node) => {
@@ -222,7 +222,7 @@ export const createJsonView = (options: JsonViewOptions): JsonView => {
   const tree = createTree<unknown>({
     roots,
     expanded: open,
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     ...(Number.isFinite(options?.height) ? { height: options.height as number } : {}),
     onChange: (selection) => options?.onChange?.(selection.id),
     onExpand: (node) => {
@@ -311,7 +311,7 @@ export const createHexView = (options: HexViewOptions): HexView => {
   const textAt = (): number => column(columns - 1) + 4;
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     ...(fixed ? { height } : {}),
     view: (ctx) => {
@@ -378,10 +378,7 @@ export const createHexView = (options: HexViewOptions): HexView => {
       goTo(at);
     },
     goTo,
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-        && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       goTo(0);
     },
@@ -518,7 +515,7 @@ export const createDiffView = (options: DiffViewOptions): DiffView => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     ...(fixed ? { height } : {}),
     view: (ctx) => rows.slice(top, top + height).map((row) => {
@@ -566,10 +563,7 @@ export const createDiffView = (options: DiffViewOptions): DiffView => {
       return removed;
     },
     setTexts,
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-        && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       setTexts(options?.before, options?.after);
       to(0);

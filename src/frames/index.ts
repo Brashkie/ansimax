@@ -24,15 +24,14 @@
 // ─────────────────────────────────────────────
 
 import {
-  cursor, screen,
-  write, writeln,
   sleep, FRAME_MS,
   stripAnsi,
   supportsColor,
 } from '../utils/ansi.js';
 // v1.3.7 — consolidated isFiniteNumber (formerly duplicated in this file)
 // v1.4.2 — consolidated ensureString (formerly duplicated in this file)
-import { isFiniteNumber, ensureString } from '../utils/helpers.js';
+import { isFiniteNumber, ensureString, graphemes } from '../utils/helpers.js';
+import { createPainter } from '../utils/painter.js';
 
 // ─────────────────────────────────────────────
 //  Types
@@ -135,30 +134,10 @@ export const resetFramesCursorCount = (): void => {
 //  Internal render helpers
 // ─────────────────────────────────────────────
 
-/**
- * Count rendered lines, normalizing CRLF and counting an empty trailing
- * element if the frame ends with a newline.
- */
-const lineCount = (frame: string): number => {
-  if (typeof frame !== 'string' || frame.length === 0) return 0;
-  // Normalize \r\n → \n so Windows-style frames count correctly
-  const normalized = frame.replace(/\r\n/g, '\n').replace(/\r/g, '');
-  return normalized.split('\n').length;
-};
-
-/**
- * Clear N lines above the cursor in a single batched write.
- *
- * Strategy: move up N lines, then erase from cursor to end of screen.
- * One write, one ANSI pair — far faster than per-line loops, and avoids
- * visual glitches in Windows Terminal / tmux / CI logs.
- */
-const clearLines = (n: number): void => {
-  /* istanbul ignore if — defensive: callers check before invoking */
-  if (n <= 0) return;
-  try {
-    write('\r' + cursor.up(Math.max(1, n)) + screen.clearDown());
-  } catch { /* best-effort */ }
+/** A frame as lines, with the cursor on the row after the last. */
+const linesOf = (frame: string): string[] => {
+  const lines = frame.replace(/\r/g, '').split('\n');
+  return lines.at(-1) === '' ? lines : [...lines, ''];
 };
 
 const isColorless = (): boolean => supportsColor() === 'none';
@@ -299,7 +278,7 @@ const play = (frames: string[], opts: PlayOptions = {}): PlayController => {
   const userOnFrame: FrameCallback = typeof onFrame === 'function' ? onFrame : defaultOnFrame;
 
   // State — mutable from controller methods
-  let lastLines = 0;
+  const painter = createPainter();
   let frameIdx = 0;
   let iteration = 0;
   let paused = false;
@@ -310,17 +289,11 @@ const play = (frames: string[], opts: PlayOptions = {}): PlayController => {
   const done = new Promise<void>((r) => { resolveDone = r; });
 
   const renderFrame = (frame: string, idx: number): void => {
-    if (lastLines > 0) clearLines(lastLines);
     let rendered: string;
     /* istanbul ignore next */
     try { rendered = userOnFrame(frame, idx); }
     catch { rendered = frame; } // user error doesn't break playback
-    // Coerce non-string returns from user fn
-    const safe = ensureString(rendered);
-    /* istanbul ignore next — defensive: stream torn down during write */
-    try { write(safe); } catch { /* stream torn down */ }
-    lastLines = lineCount(safe);
-    if (!safe.endsWith('\n')) writeln();
+    painter.paint(linesOf(ensureString(rendered)));
   };
 
   // Drift-correcting loop using wall-clock target times instead of
@@ -405,7 +378,7 @@ const play = (frames: string[], opts: PlayOptions = {}): PlayController => {
   };
 
   const cleanup = (finished: boolean): void => {
-    if (clearOnFinish && lastLines > 0) clearLines(lastLines);
+    if (clearOnFinish) painter.erase();
     showCursorSafe();
     if (finished && typeof onFinish === 'function') {
       /* istanbul ignore next — defensive: user-provided onFinish that throws */
@@ -554,18 +527,13 @@ const live = (opts: LiveOptions = {}): LiveController => {
   const interval = Math.max(FRAME_MS, Math.floor(1000 / safeFps));
 
   let currentFrame = '';
-  let lastLines = 0;
+  const painter = createPainter();
   let running = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let abortHandler: (() => void) | null = null;
 
   const render = (): void => {
-    if (lastLines > 0) clearLines(lastLines);
-    /* istanbul ignore next — isColorless ternary */
-    const frame = isColorless() ? stripAnsi(currentFrame) : currentFrame;
-    try { write(frame); } catch { /* stream torn down */ }
-    lastLines = lineCount(frame);
-    if (!frame.endsWith('\n')) writeln();
+    painter.paint(linesOf(isColorless() ? stripAnsi(currentFrame) : currentFrame));
   };
 
   const start = (): void => {
@@ -595,10 +563,8 @@ const live = (opts: LiveOptions = {}): LiveController => {
       clearInterval(timer);
       timer = null;
     }
-    if (stopOpts.clear && lastLines > 0) {
-      clearLines(lastLines);
-      lastLines = 0;
-    }
+    if (stopOpts.clear) painter.erase();
+    else painter.release();
     // Only release cursor count if we actually held it (avoid underflow
     // when stop() is called multiple times)
     if (wasRunning) showCursorSafe();
@@ -669,31 +635,24 @@ const morph = (
   steps = 8,
   charset = '░▒▓█▓▒░',
 ): string[] => {
-  const a0 = ensureString(frameA);
-  const b0 = ensureString(frameB);
-
-  // Empty-input guard — neither frame to morph
-  if (!a0 && !b0) return [''];
+  // By characters as they are seen: half of an emoji is not one.
+  const a = [...graphemes(ensureString(frameA))];
+  const b = [...graphemes(ensureString(frameB))];
+  if (a.length === 0 && b.length === 0) return [''];
 
   const n = Math.max(2, isFiniteNumber(steps) ? Math.floor(steps) : 8);
-  const len = Math.max(a0.length, b0.length);
-  const a = a0.padEnd(len);
-  const b = b0.padEnd(len);
-  const safeCharset = typeof charset === 'string' && charset.length > 0 ? charset : '░';
+  const noise = typeof charset === 'string' && charset.length > 0 ? [...graphemes(charset)] : ['░'];
 
   return generate(n, (i) => {
     const t = i / (n - 1); // 0 → 1
-    return [...Array(len)].map((_, ci) => {
-      const ca = a[ci] as string;
-      const cb = b[ci] as string;
-      if (t === 0) return ca;
-      if (t === 1) return cb;
-      if (ca === cb) return ca;
+    return Array.from({ length: Math.max(a.length, b.length) }, (_, at) => {
+      const from = a[at] ?? ' ';
+      const to = b[at] ?? ' ';
+      if (t === 0 || from === to) return from;
       // Probabilistic snap to target — increases as t grows
       // gives a natural "decryption" feel instead of uniform scramble
-      if (Math.random() < t * t) return cb;
-      const idx = Math.floor(Math.random() * safeCharset.length);
-      return safeCharset[idx] as string;
+      if (t === 1 || to === '\n' || Math.random() < t * t) return to;
+      return from === '\n' ? from : noise[Math.floor(Math.random() * noise.length)] as string;
     }).join('');
   });
 };

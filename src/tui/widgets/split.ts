@@ -22,7 +22,7 @@ import type { KeyEvent } from '../../input/index.js';
 import { BOX_CHARS, type BoxCharStyle } from '../../utils/box-chars.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
-import { cursorPart, part } from './shared.js';
+import { cursorPart, idOf, part, plainKey } from './shared.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -123,7 +123,7 @@ export const createSplit = (options: SplitOptions = {}): Split => {
   let grabAt = 0;
 
   const divider: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     ...(columns ? { width: 1 } : { height: 1 }),
     view: (ctx) => {
@@ -186,7 +186,7 @@ export const createSplit = (options: SplitOptions = {}): Split => {
     },
 
     handleKey(event: KeyEvent): boolean {
-      if (event === null || typeof event !== 'object' || event.ctrl || event.meta) return false;
+      if (!plainKey(event)) return false;
       const back = columns ? 'left' : 'up';
       const forward = columns ? 'right' : 'down';
       if (event.name === back) {

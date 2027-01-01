@@ -44,11 +44,11 @@ ansimax/
 │   ├── trees/          Tree builder + algorithms
 │   ├── tui/            Señales, árbol de componentes, loop, router, bus, inspector, estilos
 │   ├── tween/          Easings, splines por keyframes, el spring en forma cerrada
-│   ├── utils/          ANSI primitives, width machinery, math toolkit
+│   ├── utils/          Primitivas ANSI, medidas de ancho, el motor de redibujo, matemáticas
 │   └── configure.ts    Global config + subscribers
 ├── bench/              Harness de benchmark sin dependencias + baseline
 ├── examples/           24 ejemplos (TS) + 2 (JS — ESM y CJS)
-└── src/__tests__/      58 suites de test, 4.767 tests
+└── src/__tests__/      80 suites de test, 5.633 tests
 ```
 
 ---

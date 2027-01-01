@@ -3,6 +3,7 @@ import {
   filePrompt, formPrompt, wizardPrompt,
   PROMPT_CANCELLED, PROMPT_BACK, wasBack,
 } from '../prompts/index.js';
+import { createCooked } from './support/cooked.js';
 import { stripAnsi } from '../utils/helpers.js';
 import type { FileEntry } from '../prompts/index.js';
 
@@ -41,7 +42,8 @@ const harness = (isTTY = true): Harness => {
   input.setEncoding = (): void => {};
 
   let buffer = '';
-  const output = { write: (s: string): void => { buffer += s; } };
+  const screen = createCooked(80, 60);
+  const output = { write: (s: string): void => { buffer += s; screen.write(s); } };
   return {
     input,
     output,
@@ -49,12 +51,7 @@ const harness = (isTTY = true): Harness => {
       for (const chunk of chunks) emitter.emit('data', chunk);
     },
     written: () => stripAnsi(buffer),
-    frame: () => {
-      const parts = buffer.split('\r');
-      return stripAnsi(parts[parts.length - 1] as string)
-        .split('\n')
-        .filter((l) => l.trim().length > 0);
-    },
+    frame: () => screen.text().filter((l) => l.trim().length > 0),
   };
 };
 

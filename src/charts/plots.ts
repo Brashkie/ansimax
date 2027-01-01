@@ -12,7 +12,7 @@
 
 import { cellAspectRatio } from '../utils/capabilities.js';
 import { minMax } from '../utils/math.js';
-import { stripAnsi, visibleLen } from '../utils/helpers.js';
+import { padEnd, stripAnsi, visibleLen } from '../utils/helpers.js';
 import { withAxes } from './axis.js';
 import type { AxisOptions } from './axis.js';
 
@@ -556,7 +556,7 @@ export const heatmap = (
   for (let y = 0; y < grid.length; y++) {
     const row = grid[y];
     const isRow = Array.isArray(row);
-    let line = opts.rowLabels ? `${(opts.rowLabels[y] ?? '').padEnd(labelWidth)} ` : '';
+    let line = opts.rowLabels ? `${padEnd(opts.rowLabels[y] ?? '', labelWidth)} ` : '';
     for (let x = 0; x < cols; x++) {
       const value = isRow ? (row as readonly number[])[x] : undefined;
       if (!finite(value)) {

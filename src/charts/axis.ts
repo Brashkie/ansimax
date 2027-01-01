@@ -34,7 +34,7 @@
 //  anywhere a scale needs labels, chart or not.
 // ─────────────────────────────────────────────
 
-import { stripAnsi, visibleLen } from '../utils/helpers.js';
+import { charWidth, graphemes, padStart, stripAnsi, visibleLen, walkText } from '../utils/helpers.js';
 
 /** A chosen axis labelling. @since 1.10.4 */
 export interface TickScale {
@@ -435,21 +435,9 @@ const fillBlanks = (row: string, fill: string): string => {
   // never show up on a line chart at all.
   if (!row.includes(' ') && !row.includes('⠀')) return row;
   let out = '';
-  let i = 0;
-  while (i < row.length) {
-    const ch = row[i] as string;
-    if (ch === '\x1b') {
-      // Copy the whole sequence through untouched.
-      const rest = row.slice(i);
-      const csi = /^\x1b\[[0-9;?]*[a-zA-Z]/.exec(rest);
-      const osc = csi === null ? /^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/.exec(rest) : null;
-      const match = csi ?? osc;
-      if (match !== null) { out += match[0]; i += match[0].length; continue; }
-      out += ch; i++; continue;
-    }
-    out += ch === ' ' || ch === '⠀' ? fill : ch;
-    i++;
-  }
+  walkText(row, (piece) => {
+    out += piece === ' ' || piece === '\u2800' ? fill : piece;
+  });
   return out;
 };
 
@@ -519,7 +507,7 @@ export const withAxes = (body: readonly string[], frame: AxisFrame): string[] =>
   }
 
   const gutter = showY
-    ? [...labelAt.values()].reduce((wide, label) => Math.max(wide, label.length), 0)
+    ? [...labelAt.values()].reduce((wide, label) => Math.max(wide, visibleLen(label)), 0)
     : 0;
 
   const out: string[] = [];
@@ -529,7 +517,7 @@ export const withAxes = (body: readonly string[], frame: AxisFrame): string[] =>
     if (frame.grid === true && label !== undefined) line = fillBlanks(line, chars.grid);
     if (!showY) { out.push(line); continue; }
     const marker = label !== undefined ? chars.tick : chars.vertical;
-    out.push(`${(label ?? '').padStart(gutter)} ${marker}${line}`);
+    out.push(`${padStart(label ?? '', gutter)} ${marker}${line}`);
   }
 
   // The x rule, with a tick under every labelled column. The corner sits
@@ -555,13 +543,20 @@ export const withAxes = (body: readonly string[], frame: AxisFrame): string[] =>
       const text = labels[c];
       if (typeof text !== 'string' || text.length === 0) continue;
       const plain = stripAnsi(text);
-      const at = Math.max(0, Math.min(width - plain.length, c - Math.floor(plain.length / 2)));
+      const wide = visibleLen(plain);
+      const at = Math.max(0, Math.min(width - wide, c - Math.floor(wide / 2)));
       let free = true;
-      for (let i = Math.max(0, at - 1); i < Math.min(width, at + plain.length + 1); i++) {
+      for (let i = Math.max(0, at - 1); i < Math.min(width, at + wide + 1); i++) {
         if (strip[i] !== ' ') { free = false; break; }
       }
       if (!free) continue;
-      for (let i = 0; i < plain.length; i++) strip[at + i] = plain[i] as string;
+      let i = at;
+      for (const char of graphemes(plain)) {
+        strip[i] = char;
+        // What a wide character covers holds nothing, and is not free either.
+        if (charWidth(char) === 2) strip[i + 1] = '';
+        i += charWidth(char);
+      }
     }
     out.push(`${bodyPad}${strip.join('').replace(/\s+$/, '')}`);
   } else if (showY) {

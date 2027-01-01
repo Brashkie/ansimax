@@ -1,3 +1,4 @@
+import { createCooked } from './support/cooked.js';
 import { frames, resetFramesCursorCount } from '../frames/index.js';
 
 let output = '';
@@ -309,9 +310,9 @@ describe('frames.live', () => {
     ctrl.update('new1\nnew2');
     jest.advanceTimersByTime(55);
     // clearLines uses `cursor.up(N)` for the line count plus screen.clearDown
-    // We only assert that some cursor-up sequence and a clear were emitted.
-    expect(output).toMatch(/\x1b\[\d+A/);
-    expect(output).toContain('\x1b[0J'); // clearDown
+    const screen = createCooked(80, 10);
+    screen.write(output);
+    expect(screen.text()).toEqual(['new1', 'new2']);
     ctrl.stop();
   });
 

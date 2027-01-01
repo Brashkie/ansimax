@@ -181,6 +181,7 @@ export const decodeGIF = (file: Uint8Array, options: DecodeGIFOptions = {}): GIF
 
   const shared = table(u8(10));
   const canvas = new Uint8Array(area * 4);
+  const dots = new Uint32Array(canvas.buffer);
   const frames: GIFFrame[] = [];
   let loops = 1;
   let delay = 100;
@@ -228,17 +229,20 @@ export const decodeGIF = (file: Uint8Array, options: DecodeGIFOptions = {}): GIF
     for (const [from, step] of (flags & 0x40) === 0 ? [[0, 1]] : [[0, 8], [4, 8], [2, 4], [1, 2]]) {
       for (let y = from as number; y < h; y += step as number) order.push(y);
     }
+    // Each colour as the four bytes it is written with, all at once.
+    const inks = new Uint32Array(256);
+    new Uint8Array(inks.buffer).set(Uint8Array.from({ length: 1024 }, (_, i) => (
+      (i & 3) === 3 ? 255 : colors[(i >> 2) * 3 + (i & 3)] ?? 0
+    )));
+    const across = Math.min(w, width - x0);
     order.forEach((y, row) => {
       if (y0 + y >= height) return;
-      for (let x = 0; x < w && x0 + x < width; x++) {
-        const source = row * w + x;
-        const index = indexes[source] as number;
-        if (index === clearColor || source >= got) continue;
-        const to = ((y0 + y) * width + x0 + x) * 4;
-        canvas[to] = colors[index * 3] ?? 0;
-        canvas[to + 1] = colors[index * 3 + 1] ?? 0;
-        canvas[to + 2] = colors[index * 3 + 2] ?? 0;
-        canvas[to + 3] = 255;
+      const start = row * w;
+      const to = (y0 + y) * width + x0;
+      const n = Math.min(across, got - start);
+      for (let x = 0; x < n; x++) {
+        const index = indexes[start + x] as number;
+        if (index !== clearColor) dots[to + x] = inks[index] as number;
       }
     });
     const rgba = canvas.slice();

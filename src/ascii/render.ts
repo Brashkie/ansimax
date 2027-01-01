@@ -6,7 +6,7 @@
 //  stageAlign → stageColorize).
 // ─────────────────────────────────────────────
 
-import { center, termSize } from '../utils/helpers.js';
+import { center, termSize, walkText } from '../utils/helpers.js';
 import type { ColorFn } from '../colors/index.js';
 import { BLOCK, SMALL, FONTS, renderFont, ensureString, type RenderOptions } from './fonts.js';
 import type { BannerOptions, FontName } from './types.js';
@@ -66,33 +66,12 @@ export const stageAlign = (rendered: string, align: 'left' | 'center'): string =
   return rendered.split('\n').map((l) => center(l, cols)).join('\n');
 };
 
-/**
- * Apply colorFn to each visible character of `line`, leaving ANSI escape
- * sequences untouched. Handles bare \x1b that doesn't form a CSI sequence
- * by emitting it as a literal char (rare but possible in malformed input).
- */
+/** Apply colorFn to each visible character of `line`, leaving escapes as they are. */
 const colorEachVisibleChar = (line: string, colorFn: ColorFn): string => {
-  const ANSI_TOKEN = /\x1b\[[0-9;?]*[a-zA-Z]/y;
   let out = '';
-  let i = 0;
-  while (i < line.length) {
-    if (line[i] === '\x1b') {
-      ANSI_TOKEN.lastIndex = i;
-      const match = ANSI_TOKEN.exec(line);
-      if (match) {
-        out += match[0];
-        i += match[0].length;
-        continue;
-      }
-      // Bare \x1b that didn't form a CSI sequence — emit literally and advance
-      out += '\x1b';
-      i++;
-      continue;
-    }
-    const ch = line[i] as string;
-    out += ch === ' ' ? ch : colorFn(ch);
-    i++;
-  }
+  walkText(line, (piece, isEscape) => {
+    out += isEscape || piece === ' ' ? piece : colorFn(piece);
+  });
   return out;
 };
 

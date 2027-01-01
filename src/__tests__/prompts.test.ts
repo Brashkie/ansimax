@@ -2,6 +2,7 @@ import {
   textPrompt, passwordPrompt, numberPrompt, confirmPrompt, passwordStrength,
   PROMPT_CANCELLED, wasCancelled, runSession,
 } from '../prompts/index.js';
+import { createCooked } from './support/cooked.js';
 import { stripAnsi } from '../utils/helpers.js';
 
 // ─────────────────────────────────────────────
@@ -45,7 +46,8 @@ const harness = (isTTY = true): Harness => {
   input.setEncoding = (): void => {};
 
   let buffer = '';
-  const output = { write: (s: string): void => { buffer += s; } };
+  const screen = createCooked(80, 60);
+  const output = { write: (s: string): void => { buffer += s; screen.write(s); } };
 
   return {
     input,
@@ -55,13 +57,7 @@ const harness = (isTTY = true): Harness => {
       for (const chunk of chunks) emitter.emit('data', chunk);
     },
     written: () => stripAnsi(buffer),
-    frame: () => {
-      // Each redraw erases and rewrites, so the last frame is whatever
-      // follows the final run of cursor-up/clear-line sequences.
-      const parts = buffer.split('\r');
-      const tail = parts[parts.length - 1] as string;
-      return stripAnsi(tail).split('\n').filter((l) => l.trim().length > 0);
-    },
+    frame: () => screen.text().filter((l) => l.trim().length > 0),
   };
 };
 

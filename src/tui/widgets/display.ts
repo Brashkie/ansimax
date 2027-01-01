@@ -17,11 +17,7 @@ import { sliceAnsi, stripAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
 import type { Size } from '../layout.js';
 import { alive, reportChange, wake, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { cursorPart, exactly, highlight, part, whole } from './shared.js';
-
-const idOf = (options: { id?: string } | undefined): { id?: string } => (
-  typeof options?.id === 'string' ? { id: options.id } : {}
-);
+import { byName, cursorPart, exactly, highlight, idOf, part, plainKey, whole } from './shared.js';
 
 // ── collapsible ──────────────────────────────────────────────────────────
 
@@ -61,7 +57,7 @@ export const createCollapsible = (options: CollapsibleOptions): Collapsible => {
   };
 
   const handleKey = (event: KeyEvent): boolean => {
-    if (event === null || typeof event !== 'object' || event.ctrl || event.meta) return false;
+    if (!plainKey(event)) return false;
     if (event.name === 'return' || event.name === 'space') {
       set(!open);
       return true;
@@ -753,10 +749,7 @@ export const createMarkdownView = (options: MarkdownViewOptions): MarkdownView =
     },
     scrollTo: to,
     goTo: jump,
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-        && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       chosen = -1;
       to(0);
@@ -849,10 +842,7 @@ export const createScrollView = (options: ScrollViewOptions): ScrollView => {
       return top;
     },
     scrollTo: to,
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-        && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       to(0);
     },

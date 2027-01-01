@@ -350,6 +350,12 @@ Extended in **v1.15.1**:
 - [x] **`createKanban`** and **`createActivity`**
 - [x] **Four ways to draw pixels**, eight to a character, one of them in letters
 
+Gone through again in **v1.15.2**, from phase 1:
+
+- [x] **One painter** for animations, loaders, frames and prompts
+- [x] **Text of any kind** in all of them: several lines, long ones, emoji, wide scripts
+- [x] **Repeated code** down from 36 blocks to 10
+
 ---
 
 ### 🔵 Phase 16 — AXSS / AXB styling pipeline (separate project)

@@ -3,6 +3,67 @@
 All notable changes to **ansimax** are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.2] — One way to draw again, and a deep clean
+
+### Fixed — published in 1.15.1 and before
+
+- **Animations broke with several lines, or with a line wider than the terminal.** All but
+  `typewriter` wrote each frame below the last, or let what came next write over them.
+- **Spinners, `loader.multi`, `frames.play`, `frames.live` and `animateGradient`** left a
+  copy of themselves behind for every frame when the text took more than one row.
+- **`createLiveRegion`** left blank rows when it shrank.
+- **`components.menu` taller than the terminal** scrolled it at each key. It now shows the
+  part that has the choice.
+- **Two versions of `stripAnsi` did not agree**, and escapes with colons (`\x1b[4:3m`, the
+  wavy underline) were counted as text by `visibleLen`.
+- **Gradients took emoji apart** when they are made of several, such as families and flags.
+  So did `frames.morph`, which also lost the line breaks.
+- **`asciiTable` with a line break in a cell** came out broken. Such a cell now has its rows.
+- **Labels in Chinese, Japanese or Korean** pushed charts, heatmaps, `createActivity`, laps
+  and progress groups out of line.
+- **`formatDuration(3599999)`** was `59m 60s`. It is `1h 0m`.
+- **Sizes nobody means could hang the process or run it out of memory**: `distribute`,
+  `rsGeneratorPoly`, `createScreenBuffer`, `compositeLayers` and `createCanvas`. They return
+  nothing, or throw `ANSIMAX_ECC_DEGREE`, `ANSIMAX_BUFFER_TOO_LARGE` or
+  `ANSIMAX_CANVAS_TOO_LARGE`.
+
+### Changed
+
+- **Everything that draws over itself outside an application shares one painter**, in place
+  of the seven ways there were. It counts rows as the terminal folds them, writes only the
+  lines that changed, and starts at the column where the cursor is.
+- `animate.fadeOut` takes its text away when it ends.
+- `loader.progress` stays on one row of a terminal, cut if it does not fit.
+- `gradient` without `preserveAnsi` drops the escapes of its text, which it used to colour
+  as if they were letters.
+- The bars of `createProgressGroup` start in the same column.
+
+### Performance
+
+Milliseconds, the best of four runs, 112 × 36 cells for the images:
+
+```
+                         1.15.1    1.15.2
+createImage, fine          10.1       2.6
+createImage, blocks         6.9       1.5
+createImage, ascii         11.1       3.8
+createImage, braille        8.9       2.4
+decodeGIF, 110 frames       182       136
+```
+
+### Internal
+
+- 36 repeated blocks of code are now 10. `src/` is 630 lines shorter without its tests, and
+  the bundle 2% smaller.
+
+```
+painter against xterm.js   6,000 random sequences, 1 different (3 rows by 7 columns)
+against 1.15.1             300 sixel, 401 GIF frames and 150,000 texts, 0 different
+                           300 images, 20 with a glyph of another choice, by rounding
+jest                       5,633 tests / 80 suites
+coverage                   100% statements · functions · lines
+```
+
 ## [1.15.1] — Anime, letters that move, and five new widgets
 
 ### Added

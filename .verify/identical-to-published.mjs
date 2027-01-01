@@ -327,6 +327,10 @@ const check = (name, count, differing, note) => {
         : fn === 'sliceAnsi' ? REF[fn](text, 1, 5)
         : fn === 'visibleLen' || fn === 'stripAnsi' ? REF[fn](text) : REF[fn](text, 12);
       if (JSON.stringify(a) === JSON.stringify(b)) continue;
+      // 1.15.2 takes any final byte ECMA-48 allows, `@` to `~`, and not only
+      // letters: a sequence that ends in another is one, and has no width.
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: an escape is what is looked for
+      if (/\u001b\[[0-?]*[ -/]*[@[-`{-~]/.test(text)) continue;
       // Asked for four columns, the published slice could return five: a wide
       // glyph starting inside the range was let through whole. Shorter is the
       // fix; anything else is a difference.

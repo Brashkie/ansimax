@@ -12,7 +12,7 @@ import { nodeReadFile } from '../../utils/files.js';
 import type { NodeSpec } from '../component.js';
 import { reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
 import { createMarkdownView, createRule, type MarkdownHeading, type MarkdownView } from './display.js';
-import { whole } from './shared.js';
+import { idOf, whole } from './shared.js';
 import { createTree, type Tree, type TreeItem } from './tree.js';
 
 /** @since 1.15.0 */
@@ -138,7 +138,7 @@ export const createMarkdownViewer = (options: MarkdownViewerOptions = {}): Markd
   const current = (): Stop => stops[at] as Stop;
 
   const view = createMarkdownView({
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     source: '',
     ...(options?.render === undefined ? {} : { render: options.render }),
     onLink: (url) => {

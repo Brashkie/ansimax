@@ -16,8 +16,9 @@
  */
 
 import { encodePNG } from './png.js';
-import type { Pixel, PixelGrid } from './index.js';
+import type { PixelGrid } from './index.js';
 import { gridHasAlpha } from './pixels.js';
+import { gridSize, rawPixels } from './raw.js';
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -128,47 +129,6 @@ const APC = `${ESC}_G`;
 const ST = `${ESC}\\`;
 const BEL = '\x07';
 
-const gridSize = (pixels: PixelGrid): [number, number] => {
-  if (!Array.isArray(pixels) || pixels.length === 0 || !Array.isArray(pixels[0])) {
-    throw new TypeError('ANSIMAX_PROTOCOL_INPUT: this needs a non-empty PixelGrid');
-  }
-  let width = 0;
-  for (const row of pixels) if (Array.isArray(row) && row.length > width) width = row.length;
-  if (width === 0) throw new TypeError('ANSIMAX_PROTOCOL_INPUT: every row of the PixelGrid is empty');
-  return [width, pixels.length];
-};
-
-
-const byteOf = (v: number): number => {
-  if (!Number.isFinite(v)) return 0;
-  return Math.min(255, Math.max(0, Math.round(v)));
-};
-
-/** Flatten a grid to raw RGB or RGBA bytes, row by row. */
-const rawPixels = (pixels: PixelGrid, width: number, height: number, alpha: boolean): Uint8Array => {
-  const channels = alpha ? 4 : 3;
-  const out = new Uint8Array(width * height * channels);
-  let at = 0;
-  for (let y = 0; y < height; y++) {
-    const row = Array.isArray(pixels[y]) ? (pixels[y] as Pixel[]) : [];
-    for (let x = 0; x < width; x++) {
-      const px = row[x];
-      if (px === null || px === undefined) {
-        at += channels; // already zero, which is transparent black
-        continue;
-      }
-      out[at++] = byteOf(px.r);
-      out[at++] = byteOf(px.g);
-      out[at++] = byteOf(px.b);
-      if (alpha) {
-        const a = (px as { a?: number }).a;
-        out[at++] = typeof a === 'number' && Number.isFinite(a) ? byteOf(a * 255) : 255;
-      }
-    }
-  }
-  return out;
-};
-
 /**
  * Encode an image for the Kitty graphics protocol.
  *
@@ -194,7 +154,7 @@ const rawPixels = (pixels: PixelGrid, width: number, height: number, alpha: bool
  * @since 1.10.0
  */
 export const encodeKittyImage = (pixels: PixelGrid, opts: KittyImageOptions = {}): string => {
-  const [width, height] = gridSize(pixels);
+  const [width, height] = gridSize(pixels, 'ANSIMAX_PROTOCOL_INPUT');
   const alpha = opts.alpha ?? gridHasAlpha(pixels, width);
   const usePng = opts.png === true;
 
@@ -270,7 +230,7 @@ export const encodeITerm2Image = (
   if (image instanceof Uint8Array) {
     file = image;
   } else {
-    const [w, h] = gridSize(image);
+    const [w, h] = gridSize(image, 'ANSIMAX_PROTOCOL_INPUT');
     pixelWidth = w;
     pixelHeight = h;
     file = encodePNG(image, { level: opts.level });

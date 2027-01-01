@@ -278,9 +278,11 @@ export const mean = (values: number[]): number =>
  * ```
  */
 export const distribute = (total: number, parts: number): number[] => {
-  const n = Math.max(0, Math.floor(parts));
+  // `parts` that is not a number, or has no end, is not a number of buckets: with
+  // `Infinity` this never came back.
+  const n = Number.isFinite(parts) ? Math.max(0, Math.floor(parts)) : 0;
   if (n === 0) return [];
-  const t = Math.floor(total);
+  const t = Number.isFinite(total) ? Math.floor(total) : 0;
   const base = Math.floor(t / n);
   const remainder = t - base * n;
   const out: number[] = [];

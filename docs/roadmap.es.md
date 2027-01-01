@@ -357,6 +357,12 @@ Ampliada en **v1.15.1**:
 - [x] **`createKanban`** y **`createActivity`**
 - [x] **Cuatro formas de dibujar píxeles**, ocho por carácter, una de ellas con letras
 
+Revisado de nuevo en la **v1.15.2**, desde la fase 1:
+
+- [x] **Un solo motor de dibujo** para animaciones, loaders, frames y prompts
+- [x] **Texto de cualquier tipo** en todos: varias líneas, largas, emoji, escrituras anchas
+- [x] **Código repetido**, de 36 bloques a 10
+
 ---
 
 ### 🔵 Fase 16 — Pipeline de estilos AXSS / AXB (proyecto aparte)

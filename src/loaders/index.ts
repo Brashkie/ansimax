@@ -21,7 +21,6 @@ import {
   reset, sgr, FG,
   supportsColor,
   getTerminalWidth,
-  createOutputBuffer,
 } from '../utils/ansi.js';
 import { color, isNoColor } from '../colors/index.js';
 // v1.6.0 — Phase 7 meters (ETA, throughput, live region)
@@ -48,14 +47,16 @@ export type {
   Timer, Counter, CounterOptions, Stopwatch, Lap,
 } from './meters.js';
 import {
-  hexToRgb, visibleLen, stripAnsi,
+  hexToRgb, truncateAnsi,
   // v1.3.7 — consolidated helpers (formerly inlined here)
-  isFiniteNumber, clampPercent,
+  isFiniteNumber,
   // v1.4.2 — further consolidation
   ensureString, clampPositiveInt,
   // v1.4.6 — consolidated hex validation
   isHexColor,
 } from '../utils/helpers.js';
+import { barText } from '../utils/bar.js';
+import { createPainter } from '../utils/painter.js';
 
 // ─────────────────────────────────────────────
 //  Capability detection
@@ -116,21 +117,47 @@ export const resetLoaderCursorCount = (): void => {
 
 
 // ─────────────────────────────────────────────
-//  Width normalization
-//
-//  When clearing a line we need to know its visible width.
-//  visibleLen() handles ANSI; we trust it and pad to terminal width
-//  when the line is shorter, ensuring leftover content is overwritten
-//  on partial redraws.
+//  One row, or a few, drawn over and over
 // ─────────────────────────────────────────────
 
-const padToTerminalWidth = (str: string): string => {
-  const visible = visibleLen(stripAnsi(str));
-  const termW = getTerminalWidth();
-  // Cap at terminal width — never overflow
-  /* istanbul ignore if — defensive: spinner text never exceeds terminal width in practice */
-  if (visible >= termW) return str;
-  return str + ' '.repeat(Math.max(0, termW - visible - 1));
+/**
+ * Draw something every so often until it is stopped.
+ *
+ * `spin`, `dots` and `custom` are this with a different thing to draw. What
+ * `line` is given is the number of the frame, taken from the clock: a timer that
+ * comes late skips ahead instead of falling behind.
+ *
+ * @returns A function that takes it away, writes `last` in its place, if there is
+ * one, and gives the cursor back. Only the first call does anything.
+ */
+const keepDrawing = (
+  line: (frame: number) => string,
+  interval: number,
+  signal: AbortSignal | undefined,
+  onAbort: () => void,
+): ((last?: string) => void) => {
+  const painter = createPainter();
+  const every = Math.max(FRAME_MS, interval);
+  const started = Date.now();
+  let running = true;
+  const render = (): void => {
+    if (running) painter.paint(line(Math.floor((Date.now() - started) / every)).split('\n'));
+  };
+
+  registerCrashHandlers();
+  acquireCursor();
+  render();
+  const timer = setInterval(render, every);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  return (last): void => {
+    if (!running) return;
+    running = false;
+    clearInterval(timer);
+    signal?.removeEventListener('abort', onAbort);
+    painter.erase();
+    if (last !== undefined) write(last);
+    releaseCursor();
+  };
 };
 
 // ─────────────────────────────────────────────
@@ -141,6 +168,9 @@ const safeColor = (hex?: string | null): { r: number; g: number; b: number } | n
   if (!hex || !isHexColor(hex.trim())) return null;
   return hexToRgb(hex);
 };
+
+/** `✓` in green or `✗` in red. */
+const tick = (success: boolean): string => `${sgr(success ? FG.green : FG.red)}${success ? '✓' : '✗'}${reset()}`;
 
 const applyColor = (text: string, hex?: string | null): string => {
   if (isNoColor()) return text;
@@ -318,93 +348,23 @@ export const spin = (text: string = 'Loading', opts: SpinOptions = {}): StopFn =
     };
   }
 
-  let frame = 0;
-  let stopped = false;
-  let timer: ReturnType<typeof setInterval> | null = null;
+  const end = keepDrawing(
+    (n) => `${safePrefix}${applyColor(frames[n % frames.length] as string, hex)} ${safeText}${safeSuffix}`,
+    safeInterval,
+    signal,
+    // Say why it ended, which is not that somebody stopped it.
+    () => end(`${safePrefix}⊘ ${applyColor('Cancelled', '#ff6b6b')}${safeSuffix}\n`),
+  );
 
-  // safeInterval already declared above; ensure FRAME_MS floor for animation
-  const animInterval = Math.max(FRAME_MS, safeInterval);
-
-  acquireCursor();
-
-  // Track wall-clock target for drift-free pacing — reused if the timer
-  // fires late under load. We can't fully prevent drift with setInterval
-  // but we can compensate by skipping ahead in the frame index.
-  const startTime = Date.now();
-
-  const render = (): void => {
-    if (stopped) return;
-    // Compute current frame index from elapsed time (drift correction)
-    const elapsed = Date.now() - startTime;
-    frame = Math.floor(elapsed / animInterval) % frames.length;
-
-    /* istanbul ignore next — `?? ''` defensive: frames always has content via resolveSpinnerFrames */
-    const f = frames[frame] ?? '';
-    const colored = applyColor(f, hex);
-    const line = padToTerminalWidth(`${safePrefix}${colored} ${safeText}${safeSuffix}`);
-
-    // Single buffered write per frame
-    const buf = createOutputBuffer()
-      .push('\r')
-      .push(screen.clearLine())
-      .push(line)
-      .toString();
-    write(buf);
-  };
-
-  // Initial render before timer kicks in
-  render();
-  timer = setInterval(render, animInterval);
-
-  // Track whether stop was triggered by signal abort (for Cancelled text)
-  let abortedBySignal = false;
-
-  const onAbort = (): void => {
-    abortedBySignal = true;
-    stopFn();
-  };
-
-  if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-  const stopFn: StopFn = (finalText?: string, success?: boolean): void => {
-    if (stopped) return;
-    stopped = true;
-    if (timer) { clearInterval(timer); timer = null; }
-    if (signal) signal.removeEventListener('abort', onAbort);
-
-    // Clear the spinner line
-    write('\r' + screen.clearLine());
-
-    if (finalText !== undefined) {
-      // Caller provided a final message — render with optional icon
-      const icon = success === false
-        ? sgr(FG.red) + '✗' + reset()
-        : success === true
-        ? sgr(FG.green) + '✓' + reset()
-        : '';
-      const line = padToTerminalWidth(
-        `${safePrefix}${icon ? icon + ' ' : ''}${ensureString(finalText)}${safeSuffix}`,
-      );
-      write(line);
-      if (persist) writeln();
-    } else if (abortedBySignal) {
-      // Stopped by abort signal — show a cancellation indicator so the
-      // user knows why the spinner ended (different from natural stop).
-      const cancelled = applyColor('Cancelled', '#ff6b6b');
-      const line = padToTerminalWidth(`${safePrefix}⊘ ${cancelled}${safeSuffix}`);
-      write(line);
-      writeln();
-    } else if (persist) {
-      // No final message but persist=true → keep the original spinner text
-      // visible (without the spinning glyph) so context isn't lost.
-      const line = padToTerminalWidth(`${safePrefix}${safeText}${safeSuffix}`);
-      write(line);
-      writeln();
+  return (finalText?: string, success?: boolean): void => {
+    if (finalText === undefined) {
+      // Without the spinning part, what it was about is still worth keeping.
+      end(persist ? `${safePrefix}${safeText}${safeSuffix}\n` : undefined);
+      return;
     }
-    releaseCursor();
+    const icon = success === undefined ? '' : `${tick(success)} `;
+    end(`${safePrefix}${icon}${ensureString(finalText)}${safeSuffix}${persist ? '\n' : ''}`);
   };
-
-  return stopFn;
 };
 
 // ─────────────────────────────────────────────
@@ -412,29 +372,10 @@ export const spin = (text: string = 'Loading', opts: SpinOptions = {}): StopFn =
 // ─────────────────────────────────────────────
 
 export const progress = (percent: number, label = '', opts: ProgressOptions = {}): void => {
-  const {
-    width = 30, char = '█', emptyChar = '░',
-    showPercentage = true, color: hex = null,
-  } = opts;
-
-  // Defensive — clamp all numeric inputs, coerce strings, fall back on empty
-  const safeWidth = clampPositiveInt(width, 30);
-  /* istanbul ignore next — `: '█' | '░'` defaults for malformed char options */
-  const safeChar  = typeof char === 'string' && char.length > 0 ? char : '█';
-  const safeEmpty = typeof emptyChar === 'string' && emptyChar.length > 0 ? emptyChar : '░';
-  const safeLabel = ensureString(label);
-  const clamped = clampPercent(percent);
-  // Math.floor — never overshoots (99% never renders fully)
-  const filled = Math.floor((clamped / 100) * safeWidth);
-  const empty  = Math.max(0, safeWidth - filled);
-
-  const filledStr = applyColor(safeChar.repeat(filled), hex);
-  const emptyStr  = safeEmpty.repeat(empty);
-  const pct       = showPercentage ? ` ${String(Math.round(clamped)).padStart(3)}%` : '';
-  const lbl       = safeLabel ? ` ${safeLabel}` : '';
-
-  const line = `[${filledStr}${emptyStr}]${pct}${lbl}`;
-  write('\r' + screen.clearLine() + line);
+  const line = barText(percent, { ...opts, label }, (full) => applyColor(full, opts.color));
+  // Nothing is remembered between calls, so a bar that took two rows could not
+  // be written over: on a terminal it is cut to one.
+  write('\r' + screen.clearLine() + (process.stdout?.isTTY ? truncateAnsi(line, getTerminalWidth()) : line));
 };
 
 // ─────────────────────────────────────────────
@@ -570,7 +511,7 @@ const runSingleTask = async (
   // there are none and each task says its line when it ends.
   const stop = opts.parallel === true
     ? (line: string, success: boolean): void => {
-        writeln(`${prefix}${success ? `${sgr(FG.green)}✓` : `${sgr(FG.red)}✗`}${reset()} ${line}`);
+        writeln(`${prefix}${tick(success)} ${line}`);
       }
     : spin(task.text, { type, color: spinColor, interval, signal, prefix });
 
@@ -686,37 +627,10 @@ export const dots = (text: string = 'Processing', opts: DotsOptions = {}): (() =
     return () => { /* no-op */ };
   }
 
-  registerCrashHandlers();
-  acquireCursor();
-
-  let count = 0;
-  let stopped = false;
-  let timer: ReturnType<typeof setInterval> | null = null;
-
-  const render = (): void => {
-    if (stopped) return;
-    const dotStr = '.'.repeat(count);
-    const colored = applyColor(dotStr, hex);
-    write('\r' + screen.clearLine() + text + colored);
-    count = (count + 1) % (max + 1);
-  };
-
-  render();
-  timer = setInterval(render, Math.max(FRAME_MS, interval));
-
-  const onAbort = (): void => stopFn();
-  if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-  const stopFn = (): void => {
-    if (stopped) return;
-    stopped = true;
-    if (timer) { clearInterval(timer); timer = null; }
-    if (signal) signal.removeEventListener('abort', onAbort);
-    write('\r' + screen.clearLine());
-    releaseCursor();
-  };
-
-  return stopFn;
+  const end = keepDrawing(
+    (n) => text + applyColor('.'.repeat(n % (max + 1)), hex), interval, signal, () => end(),
+  );
+  return () => end();
 };
 
 // ─────────────────────────────────────────────
@@ -744,41 +658,10 @@ export const custom = (
     return () => { /* no-op */ };
   }
 
-  registerCrashHandlers();
-  acquireCursor();
-
-  let frame = 0;
-  let stopped = false;
-  let timer: ReturnType<typeof setInterval> | null = null;
-  const safeInterval = Math.max(FRAME_MS, interval);
-  const startTime = Date.now();
-
-  const render = (): void => {
-    if (stopped) return;
-    // Drift-correct frame index from wall clock
-    const elapsed = Date.now() - startTime;
-    frame = Math.floor(elapsed / safeInterval) % frames.length;
-    /* istanbul ignore next — `?? ''` defensive: frame index always in bounds */
-    const f = frames[frame] ?? '';
-    write('\r' + screen.clearLine() + applyColor(f, hex) + ' ' + text);
-  };
-
-  render();
-  timer = setInterval(render, safeInterval);
-
-  const onAbort = (): void => stopFn();
-  if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-  const stopFn = (): void => {
-    if (stopped) return;
-    stopped = true;
-    if (timer) { clearInterval(timer); timer = null; }
-    if (signal) signal.removeEventListener('abort', onAbort);
-    write('\r' + screen.clearLine());
-    releaseCursor();
-  };
-
-  return stopFn;
+  const end = keepDrawing(
+    (n) => `${applyColor(frames[n % frames.length] as string, hex)} ${text}`, interval, signal, () => end(),
+  );
+  return () => end();
 };
 
 // ─────────────────────────────────────────────
@@ -911,46 +794,36 @@ export const multi = (opts: { interval?: number } = {}): MultiLoader => {
 
   registerCrashHandlers();
 
+  const painter = createPainter();
   let nextId = 0;
   const items: Map<number, InternalItem> = new Map();
   let frame = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
-  let lastLineCount = 0;
 
+  const lineOf = ({ type, state, color: hex, text, finalText }: InternalItem): string => {
+    const frames = resolveSpinnerFrames(type);
+    const glyph = state === 'success' ? applyColor('✓', '#00ff88')
+      : state === 'fail' ? applyColor('✗', '#ff6b6b')
+        : applyColor(frames[frame % frames.length] as string, hex ?? null);
+    return `${glyph} ${finalText ?? text}`;
+  };
   const render = (): void => {
-    // Move up to start of previous render area, clear it
-    if (lastLineCount > 0) {
-      write('\r' + cursor.up(lastLineCount) + screen.clearDown());
-    }
-    const buf = createOutputBuffer();
-    const itemsArr = [...items.values()];
-    for (const item of itemsArr) {
-      const frames = resolveSpinnerFrames(item.type);
-      let glyph: string;
-      if (item.state === 'success') glyph = applyColor('✓', '#00ff88');
-      else if (item.state === 'fail') glyph = applyColor('✗', '#ff6b6b');
-      /* istanbul ignore next — the `?? ''` arm needs an empty frame list,
-         which resolveSpinnerFrames never returns. */
-      else glyph = applyColor(frames[frame % frames.length] ?? '', item.color ?? null);
-
-      const text = item.finalText ?? item.text;
-      buf.pushln(padToTerminalWidth(`${glyph} ${text}`));
-    }
-    write(buf.toString());
-    lastLineCount = itemsArr.length;
+    if (timer === null) return;
+    // The cursor waits on the row after the last.
+    painter.paint([...[...items.values()].map(lineOf), '']);
     frame++;
   };
-
-  const start = (): void => {
-    /* istanbul ignore if — defensive: double-start guard rarely hit in normal flow */
-    if (timer) return;
-    acquireCursor();
-    render();
-    timer = setInterval(render, interval);
+  const finish = (): void => {
+    if (timer === null) return;
+    clearInterval(timer);
+    timer = null;
+    painter.erase();
+    releaseCursor();
   };
-
-  const tick = (): void => {
-    if (!timer) start();
+  const remove = (id: number): void => {
+    items.delete(id);
+    if (items.size === 0) finish();
+    else render();
   };
 
   return {
@@ -963,50 +836,33 @@ export const multi = (opts: { interval?: number } = {}): MultiLoader => {
         state: 'spinning',
       };
       items.set(id, item);
-      tick();
+      if (timer === null) {
+        acquireCursor();
+        timer = setInterval(render, interval);
+      }
+      render();
+      const settle = (state: 'success' | 'fail', final?: string): void => {
+        item.state = state;
+        if (final !== undefined) item.finalText = final;
+        render();
+        // On the next tick, so that how it ended is seen.
+        setTimeout(() => remove(id), interval);
+      };
       return {
         get text() { return item.text; },
         set text(v: string) { item.text = v; render(); },
         update(newText) { item.text = newText; render(); },
-        succeed(t) {
-          item.state = 'success';
-          if (t !== undefined) item.finalText = t;
-          render();
-          // Remove on next tick so the success state is visible briefly
-          setTimeout(() => { items.delete(id); render(); checkEmpty(); }, interval);
-        },
-        fail(t) {
-          item.state = 'fail';
-          if (t !== undefined) item.finalText = t;
-          render();
-          setTimeout(() => { items.delete(id); render(); checkEmpty(); }, interval);
-        },
-        stop() { items.delete(id); render(); checkEmpty(); },
+        succeed: (t) => settle('success', t),
+        fail: (t) => settle('fail', t),
+        stop: () => remove(id),
       };
     },
     clear() {
       items.clear();
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-        if (lastLineCount > 0) {
-          write('\r' + cursor.up(lastLineCount) + screen.clearDown());
-          lastLineCount = 0;
-        }
-        releaseCursor();
-      }
+      finish();
     },
     count() { return items.size; },
   };
-
-  function checkEmpty(): void {
-    if (items.size === 0 && timer) {
-      clearInterval(timer);
-      timer = null;
-      lastLineCount = 0;
-      releaseCursor();
-    }
-  }
 };
 
 // ─────────────────────────────────────────────

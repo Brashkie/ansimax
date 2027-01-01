@@ -13,7 +13,7 @@
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeSpec } from '../component.js';
 import { alive, wake } from '../widget.js';
-import { part } from './shared.js';
+import { idOf, part } from './shared.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -114,7 +114,7 @@ export const createStatusBar = (options: StatusBarOptions = {}): StatusBar => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     type: 'status-bar',
     height: 1,
     // No `focusable`: a Tab stop on a status bar is a Tab stop nobody wanted.
@@ -246,7 +246,7 @@ export const createToasts = (options: ToastsOptions = {}): Toasts => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     type: 'toasts',
     view: (ctx) => render(ctx.width).map((row, i) => part(ctx, `toast-${(live[i] as Toast).kind}`, row)),
   };

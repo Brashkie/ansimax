@@ -131,7 +131,9 @@ describe('frames.live', () => {
     jest.advanceTimersByTime(55);
     ctrl.update('line1\nline2');
     jest.advanceTimersByTime(55);
-    // clearLines writes cursor.up
+    // The same frame again has nothing to write.
+    expect(output.split('line1')).toHaveLength(2);
+    ctrl.update('line1\nother');
     expect(output).toMatch(/\x1b\[\d+A/);
     ctrl.stop();
   });

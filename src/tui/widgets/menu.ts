@@ -17,7 +17,7 @@
 import type { KeyEvent } from '../../input/index.js';
 import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
-import { part } from './shared.js';
+import { idOf, nextUsable, part, plainKey } from './shared.js';
 import { wired } from '../widget.js';
 
 const whole = (value: unknown, fallback: number): number => (
@@ -146,14 +146,9 @@ export const createMenu = (options: MenuSpec): Menu => {
   let cursor = items.findIndex(selectable);
   let at = { x: 0, y: 0 };
 
-  const step = (from: number, delta: number): number => {
-    if (items.length === 0) return -1;
-    for (let i = 1; i <= items.length; i++) {
-      const next = ((from + delta * i) % items.length + items.length) % items.length;
-      if (selectable(items[next])) return next;
-    }
-    return -1;
-  };
+  const step = (from: number, delta: number): number => (
+    nextUsable(items.length, from, delta, (i) => selectable(items[i]))
+  );
 
   const close = (reason: 'select' | 'cancel' = 'cancel'): void => {
     if (!open) return;
@@ -174,7 +169,7 @@ export const createMenu = (options: MenuSpec): Menu => {
     (open ? drawItems(items, Math.max(0, whole(w, width)), cursor, '─', ...marksOf(ctx)) : []);
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     // Declared, not enforced: the focus ring belongs to the application, which
     // is the same division `createModal` draws.
@@ -223,8 +218,7 @@ export const createMenu = (options: MenuSpec): Menu => {
     choose,
 
     handleKey(event: KeyEvent): boolean {
-      if (!open || event === null || typeof event !== 'object') return false;
-      if (event.ctrl || event.meta) return false;
+      if (!open || !plainKey(event)) return false;
       switch (event.name) {
         case 'up':
           cursor = step(cursor, -1);
@@ -323,12 +317,7 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
 
   const stepItem = (from: number, delta: number): number => {
     const items = itemsOf(openIndex);
-    if (items.length === 0) return -1;
-    for (let i = 1; i <= items.length; i++) {
-      const next = ((from + delta * i) % items.length + items.length) % items.length;
-      if (selectable(items[next])) return next;
-    }
-    return -1;
+    return nextUsable(items.length, from, delta, (i) => selectable(items[i]));
   };
 
   const openMenu = (index: number): void => {
@@ -372,7 +361,7 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     height: 1,
     view: (ctx) => render(ctx.width, ctx),
@@ -424,7 +413,7 @@ export const createMenuBar = (options: MenuBarSpec): MenuBar => {
     renderDropdown,
 
     handleKey(event: KeyEvent): boolean {
-      if (event === null || typeof event !== 'object' || event.ctrl || event.meta) return false;
+      if (!plainKey(event)) return false;
 
       // Closed, the bar answers only for the keys that open it.
       if (openIndex < 0) {

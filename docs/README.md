@@ -117,7 +117,7 @@ For any of these, your `package.json` needs:
 ```json
 {
   "dependencies": {
-    "ansimax": "^1.15.1"
+    "ansimax": "^1.15.2"
   }
 }
 ```

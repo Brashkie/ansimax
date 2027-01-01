@@ -27,8 +27,8 @@
  * @since 1.10.0
  */
 
-import { cursor, screen } from '../utils/ansi.js';
-import { termSize, visibleLen } from '../utils/helpers.js';
+import { cursor } from '../utils/ansi.js';
+import { createPainter } from '../utils/painter.js';
 import { parseKeys } from '../input/index.js';
 import type { KeyEvent } from '../input/index.js';
 
@@ -147,34 +147,10 @@ export const runSession = <T>(
     }
   };
 
-  let renderedLines = 0;
+  const painter = createPainter({ out: emit });
   let cursorHidden = false;
 
-  /** Draw, counting the lines the terminal will actually use after wrapping. */
-  const draw = (): void => {
-    const lines = spec.render();
-    const { cols } = termSize();
-    const width = Math.max(1, cols);
-    let count = 0;
-    for (const line of lines) {
-      emit(`${line}\n`);
-      // A line longer than the terminal occupies several rows, and erasing
-      // one row per line would leave the overflow on screen.
-      count += Math.max(1, Math.ceil(visibleLen(line) / width));
-    }
-    renderedLines = count;
-  };
-
-  const erase = (): void => {
-    for (let i = 0; i < renderedLines; i++) emit(cursor.up(1) + screen.clearLine());
-    emit('\r');
-    renderedLines = 0;
-  };
-
-  const redraw = (): void => {
-    erase();
-    draw();
-  };
+  const draw = (): void => painter.paint([...spec.render(), '']);
 
   /* istanbul ignore next — defensive: only fires on SIGINT/SIGTERM/exit */
   const emergency = (): void => {
@@ -264,13 +240,8 @@ export const runSession = <T>(
       /* istanbul ignore if — defensive: double-settle guard */
       if (settled) return;
       settled = true;
-      if (spec.keep) {
-        // Leave the last frame, but put the caret below it so the next write
-        // does not land on top of the prompt.
-        emit('');
-      } else {
-        erase();
-      }
+      // The caret is already below it, if it stays.
+      if (!spec.keep) painter.erase();
       teardown();
       resolve(value);
     };
@@ -300,7 +271,7 @@ export const runSession = <T>(
             settle(result.value);
             return;
           }
-          redraw();
+          draw();
         }
       } catch {
         settle(PROMPT_CANCELLED);

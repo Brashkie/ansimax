@@ -6,7 +6,6 @@
  * @since 1.14.1
  */
 
-import type { KeyEvent } from '../../input/index.js';
 import { SPINNERS } from '../../loaders/index.js';
 import type { SpinnerType } from '../../loaders/index.js';
 import { civilFrom, daysFrom, isoOf, monthLength, parseIso } from '../../utils/dates.js';
@@ -14,11 +13,7 @@ import { visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { signal } from '../signal.js';
 import { reportChange, wake, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { announce, cursorPart, exactly, part, whole } from './shared.js';
-
-const idOf = (options: { id?: string } | undefined): { id?: string } => (
-  typeof options?.id === 'string' ? { id: options.id } : {}
-);
+import { announce, byName, cursorPart, exactly, idOf, part, whole } from './shared.js';
 
 // ── list of anything ─────────────────────────────────────────────────────
 
@@ -164,10 +159,7 @@ export const createListView = (options: ListViewOptions): ListView => {
       return value();
     },
     setItems,
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-        && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       to(0);
     },
@@ -316,10 +308,7 @@ export const createCalendar = (options: CalendarOptions = {}): Calendar => {
       const days = parseIso(date);
       return days !== null && days >= min && days <= max && to(days);
     },
-    handleKey: (event: KeyEvent) => (
-      event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-        && (moves[event.name]?.() ?? false)
-    ),
+    handleKey: byName(moves),
     reset(): void {
       to(initial);
     },

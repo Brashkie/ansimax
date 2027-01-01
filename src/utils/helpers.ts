@@ -902,26 +902,56 @@ export const createPaletteMapper = (
 //  ANSI string utilities
 // ─────────────────────────────────────────────
 
-// Covers SGR (m), cursor moves, screen clears, scrolling, save/restore,
-// and OSC sequences (\x1b]...\x07 or \x1b]...\x1b\\).
-const ANSI_RE = new RegExp(
-  [
-    '\\x1b\\[[0-9;?]*[a-zA-Z]', // CSI
-    '\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)', // OSC
-    '\\x1b[NOMP78=>c]',          // single-char escapes
-  ].join('|'),
-  'g',
-);
+// Every escape there is, not only the ones this library writes: text comes from
+// other programs too. There were two lists of them, this one and one in `ansi`,
+// and they did not agree. This one did not know `4:3`, a curly underline, so
+// text with one was measured six columns too wide.
+const ANSI_SOURCE = [
+  '\\x1b\\[[0-?]*[ -/]*[@-~]',                       // CSI: colours, moves, clears
+  '\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)',      // OSC: titles, links
+  '\\x1b[PX^_][\\s\\S]*?\\x1b\\\\',                  // DCS, SOS, PM, APC: images
+  '\\x1b[()][A-Za-z0-9]',                            // which characters are in use
+  '\\x1b[@-Z\\\\^_=>78c]',                          // those of a single letter
+].join('|');
+export const ANSI_RE = new RegExp(ANSI_SOURCE, 'g');
 
 // Sticky variant for safe forward-from-position parsing
-const ANSI_RE_STICKY = new RegExp(
-  [
-    '\\x1b\\[[0-9;?]*[a-zA-Z]',
-    '\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)',
-    '\\x1b[NOMP78=>c]',
-  ].join('|'),
-  'y',
-);
+const ANSI_RE_STICKY = new RegExp(ANSI_SOURCE, 'y');
+
+/** The escape that starts at `at`, or `''` if none does. */
+const escapeAt = (text: string, at: number): string => {
+  ANSI_RE_STICKY.lastIndex = at;
+  return ANSI_RE_STICKY.exec(text)?.[0] ?? '';
+};
+
+/**
+ * Go through a text a piece at a time: an escape, or a character as it is seen,
+ * with whatever joins it. Neither is ever cut in two.
+ *
+ * @since 1.15.2
+ */
+export const walkText = (text: string, visit: (piece: string, isEscape: boolean) => void): void => {
+  const table = simpleTable();
+  for (let i = 0; i < text.length;) {
+    if (text.charCodeAt(i) === 0x1b) {
+      const found = escapeAt(text, i);
+      if (found !== '') {
+        visit(found, true);
+        i += found.length;
+        continue;
+      }
+    }
+    // One that stands alone, before another that does.
+    const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0x20;
+    if (table[text.charCodeAt(i)] !== 0 && (next === 0x1b || table[next] !== 0)) {
+      visit(text[i++] as string, false);
+      continue;
+    }
+    const end = plainAfter(text, i);
+    for (const char of graphemes(text.slice(i, end))) visit(char, false);
+    i = end;
+  }
+};
 
 export const stripAnsi = (str: string): string => {
   if (typeof str !== 'string') return '';
@@ -1191,7 +1221,7 @@ export const plainAfter = (text: string, from: number): number => {
 };
 
 /** Per code unit: 1 or 2 columns when it always stands alone, else 0. */
-export const simpleTable = (): Uint8Array => {
+const simpleTable = (): Uint8Array => {
   if (SIMPLE_TABLE !== null) return SIMPLE_TABLE;
   const table = new Uint8Array(0x10000);
   for (const [lo, hi] of SIMPLE_RANGES) table.fill(1, lo, hi + 1);
@@ -1393,14 +1423,13 @@ export const sliceAnsi = (str: string, start: number, end?: number): string => {
   scan: while (i < n) {
     const code = str.charCodeAt(i);
     if (code === 0x1b) {
-      ANSI_RE_STICKY.lastIndex = i;
-      const match = ANSI_RE_STICKY.exec(str);
-      if (match) {
+      const found = escapeAt(str, i);
+      if (found !== '') {
         // Always preserve ANSI codes — they may have started before the slice
         // but still need to be applied to chars within it
-        out += match[0];
+        out += found;
         hasAnsi = true;
-        i += match[0].length;
+        i += found.length;
         continue;
       }
     }
@@ -2340,4 +2369,21 @@ export const codedError = (
     : kind === 'range' ? new RangeError(message) : new Error(message);
   (err as Error & { code?: string }).code = code;
   return err;
+};
+
+/**
+ * Refuse a size nobody means.
+ *
+ * A finite but absurd one, say 1e9 from a parse gone wrong, would otherwise take
+ * the process down for lack of memory, with no stack and nothing worth reading.
+ * 4 million is about 2000x2000, far past any terminal.
+ *
+ * @throws {RangeError} `ANSIMAX_<what>_TOO_LARGE`
+ */
+export const checkCells = (width: number, height: number, what: string, limit = 4_000_000): void => {
+  // An empty row still costs a row.
+  if (Math.max(1, width) * height > limit) {
+    const code = `ANSIMAX_${what}_TOO_LARGE`;
+    throw codedError(code, `${code}: ${width}x${height} is ${width * height} cells, over the ${limit} limit`, 'range');
+  }
 };

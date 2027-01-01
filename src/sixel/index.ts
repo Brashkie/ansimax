@@ -115,29 +115,23 @@ const asRgb = (px: Pixel): RGB => {
  * the digits, so a run of three is break-even and only four or more is a
  * saving — compressing a pair makes the output *longer*.
  *
- * Trailing empty pixels are dropped rather than written: the band ends where
- * the data does and the terminal leaves the rest of the row alone. The cutoff
- * is found by scanning backwards, which is cheaper than emitting them and
- * stripping them off the finished string with a regex.
+ * `first` and `last` are the ends of what the register painted. Before them is
+ * one run of nothing, and after them nothing is written: the band ends where the
+ * data does and the terminal leaves the rest of the row alone.
  */
-const packRow = (codes: Uint8Array, from: number, width: number): string => {
-  let end = width;
-  while (end > 0 && codes[from + end - 1] === 0) end--;
-  /* istanbul ignore next — unreachable: a register only reaches here once it
-     is in `present`, which means at least one pixel set a bit in its plane. */
-  if (end === 0) return '';
-
-  const parts: string[] = [];
-  let i = 0;
-  while (i < end) {
+const packRow = (codes: Uint8Array, from: number, first: number, last: number): string => {
+  const empty = String.fromCharCode(0x3f);
+  let out = first >= 4 ? `!${first}${empty}` : empty.repeat(first);
+  let i = first;
+  while (i <= last) {
     const code = codes[from + i] as number;
     let run = 1;
-    while (i + run < end && codes[from + i + run] === code) run++;
+    while (i + run <= last && codes[from + i + run] === code) run++;
     const ch = String.fromCharCode(0x3f + code);
-    parts.push(run >= 4 ? `!${run}${ch}` : ch.repeat(run));
+    out += run >= 4 ? `!${run}${ch}` : ch.repeat(run);
     i += run;
   }
-  return parts.join('');
+  return out;
 };
 
 /**
@@ -275,6 +269,11 @@ export const encodeSixelDetailed = (
   const planes = new Uint8Array(palette.length * width);
   const present: number[] = [];
   const seen = new Uint8Array(palette.length);
+  // Where each register starts and stops in the band. Most colours of a photo
+  // are in a small part of it, and reading a whole row for each of 256 was half
+  // the time of encoding one.
+  const first = new Int32Array(palette.length);
+  const last = new Int32Array(palette.length);
 
   for (let band = 0; band < bands; band++) {
     const top = band * 6;
@@ -291,7 +290,10 @@ export const encodeSixelDetailed = (
         if (seen[reg] === 0) {
           seen[reg] = 1;
           present.push(reg);
-        }
+          first[reg] = x;
+          last[reg] = x;
+        } else if (x < (first[reg] as number)) first[reg] = x;
+        else if (x > (last[reg] as number)) last[reg] = x;
       }
     }
 
@@ -304,12 +306,12 @@ export const encodeSixelDetailed = (
       // emitted *before* each pass but the first, so no trailing `$` is left
       // on the band — a trailing one is harmless but it is bytes.
       if (k > 0) parts.push('$');
-      parts.push(`#${reg}`, packRow(planes, reg * width, width));
+      parts.push(`#${reg}`, packRow(planes, reg * width, first[reg] as number, last[reg] as number));
     }
 
     for (const reg of present) {
       seen[reg] = 0;
-      planes.fill(0, reg * width, reg * width + width);
+      planes.fill(0, reg * width + (first[reg] as number), reg * width + (last[reg] as number) + 1);
     }
     if (band < bands - 1) parts.push('-');
   }

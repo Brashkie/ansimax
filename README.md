@@ -16,7 +16,7 @@ _Colour · gradients · ASCII art · layout · charts · images · prompts · a 
 <tr>
 <td align="center"><strong>0</strong><br/><sub>runtime deps</sub></td>
 <td align="center"><strong>514</strong><br/><sub>exports</sub></td>
-<td align="center"><strong>5,599</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>5,633</strong><br/><sub>tests</sub></td>
 <td align="center"><strong>48</strong><br/><sub>widgets</sub></td>
 <td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
 <td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
@@ -472,7 +472,7 @@ Ansimax replaces a stack of popular Node.js libraries with **one coherent, typed
 | TypeScript-first (strict mode) | partial | partial | ✅ | partial | partial | ✅ | partial | partial | ✅ |
 | **Zero runtime dependencies** | ✅ | — | — | — | — | — | — | — | ✅ |
 | ESM + CJS dual export | partial | partial | ✅ | ✅ | partial | ✅ | partial | partial | ✅ |
-| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,599 tests)** |
+| **Test coverage** | ~95% | partial | partial | partial | partial | partial | partial | partial | **100% (5,633 tests)** |
 
 > Comparison reflects what each library officially supports at time of writing. Some libraries can be combined to approach ansimax's feature set, but at the cost of bundle size, version-skew bugs, and inconsistent APIs.
 
@@ -602,18 +602,18 @@ The latest release follows. Every earlier one, with the examples that came
 with it, is in **[the release notes](docs/release-notes.md)**; the terse history is in
 **[CHANGELOG.md](CHANGELOG.md)**.
 
-### v1.15.1 — Anime, letters that move, and five new widgets
+### v1.15.2 — One way to draw again, and a deep clean
 
-- **`createImage`** shows a PNG, a JPEG or an animated GIF, as big as there is room for.
-- **`createBanner`** is a title with an effect: fire, glitch, rain, wave and four more.
-- **`createDialogue`** is somebody talking, a letter at a time, with answers to choose.
-- **`createKanban`** has cards that go from column to column, by keyboard or by mouse.
-- **`createActivity`** is a year of days, darker where there was more.
-- **`createStage`** draws in four modes, eight pixels to a character, with smooth shapes.
-- **`decodeGIF`** reads animated GIF, written from the format.
-- **Fixed:** the last letter of a `gradient` came out in its first colour, and
-  `loader.tasks` wiped each task it finished.
-- **Every picture of the guides is new**, and taken by a script.
+- **Animations and loaders work with any text**: several lines, lines wider than the
+  terminal, emoji. Before, they left copies behind or were written over.
+- **One painter behind all of them**, in place of seven ways of doing it. It writes only
+  the lines that changed.
+- **`components.menu`** fits in the terminal, however many items it has.
+- **`asciiTable`** takes cells of several lines, and charts line up in any script.
+- **Gradients** no longer take emoji apart.
+- **`createImage`** draws between 2.9 and 4.7 times faster, and `decodeGIF` takes a
+  quarter less.
+- **Sizes nobody means** give an error, and do not hang the process.
 
 ## 🤝 Contributing
 

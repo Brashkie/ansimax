@@ -18,17 +18,7 @@ import { nodeReadBytes } from '../../utils/files.js';
 import { codedError, hexToRgb, isHexColor, sliceAnsi, stripAnsi, visibleLen, wrapAnsi } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, wake, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { cursorPart, exactly, highlight, part, whole } from './shared.js';
-
-const idOf = (options: { id?: string } | undefined): { id?: string } => (
-  typeof options?.id === 'string' ? { id: options.id } : {}
-);
-const finite = (value: unknown, fallback: number): number => (
-  typeof value === 'number' && Number.isFinite(value) ? value : fallback
-);
-const plainKey = (event: KeyEvent): boolean => (
-  event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-);
+import { byName, cursorPart, exactly, finite, highlight, idOf, part, plainKey, whole } from './shared.js';
 
 /** Call `tick` with the seconds gone by, for as long as the node is in the tree. */
 const whileShown = (spec: NodeSpec, fps: number, now: () => number, tick: (seconds: number) => boolean): void => {
@@ -159,17 +149,90 @@ const open = (source: ImageSource, read: (path: string) => Uint8Array): Picture 
   };
 };
 
-/** Which pixels, and how much of each, make up every one of `to` out of the span given. */
-const spans = (from: number, length: number, to: number, last: number): { at: number; shares: number[] }[] => (
-  Array.from({ length: to }, (_, i) => {
-    const start = from + (i * length) / to;
-    const end = from + ((i + 1) * length) / to;
-    const at = Math.min(last, Math.floor(start));
-    const shares: number[] = [];
-    for (let p = at; p <= last && p < end - 1e-9; p++) shares.push(Math.min(end, p + 1) - Math.max(start, p));
-    return { at, shares };
-  })
-);
+/** Which pixels of a line make up each of the drawn ones, and how much of each. */
+interface Spans {
+  /** The first and the one after the last, for each drawn. */
+  from: Int32Array;
+  to: Int32Array;
+  /** How much of each: those of `i` begin at `share[i]` of `shares`. */
+  share: Int32Array;
+  shares: Float64Array;
+}
+const spans = (start: number, length: number, count: number, size: number): Spans => {
+  const from = new Int32Array(count);
+  const to = new Int32Array(count);
+  const share = new Int32Array(count);
+  const shares: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const a = start + (i * length) / count;
+    const b = start + ((i + 1) * length) / count;
+    from[i] = Math.min(size - 1, Math.floor(a));
+    share[i] = shares.length;
+    let p = from[i] as number;
+    for (; p < size && p < b - 1e-9; p++) shares.push(Math.min(b, p + 1) - Math.max(a, p));
+    to[i] = p;
+  }
+  return { from, to, share, shares: Float64Array.from(shares) };
+};
+
+/**
+ * A picture at another size, each pixel the mean of those it stands for.
+ *
+ * Across first and then down. The mean of a rectangle is the mean of the means
+ * of its rows, so the two give what one pass over every pixel of every rectangle
+ * would, and each source pixel is read once instead of once for each of the
+ * rows drawn that touch it.
+ */
+const resample = (
+  rgba: Uint8Array, width: number, height: number, area: readonly [number, number, number, number],
+  w: number, h: number, paper: { r: number; g: number; b: number },
+): Uint32Array => {
+  const [x0, y0, sw, sh] = area;
+  const xs = spans(x0, sw, w, width);
+  const ys = spans(y0, sh, h, height);
+  const data = new Uint32Array(w * h);
+  // One source row, folded across: red, green, blue and how much there is.
+  const line = new Float64Array(w * 4);
+  const sums = new Float64Array(w * 4);
+  let folded = -1;
+  const all = (sw / w) * (sh / h);
+  for (let y = 0; y < h; y++) {
+    sums.fill(0);
+    for (let sy = ys.from[y] as number; sy < (ys.to[y] as number); sy++) {
+      if (sy !== folded) {
+        folded = sy;
+        for (let x = 0; x < w; x++) {
+          let r = 0;
+          let g = 0;
+          let b = 0;
+          let seen = 0;
+          let k = xs.share[x] as number;
+          const end = (sy * width + (xs.to[x] as number)) * 4;
+          for (let at = (sy * width + (xs.from[x] as number)) * 4; at < end; at += 4) {
+            const much = (xs.shares[k++] as number) * (rgba[at + 3] as number);
+            r += (rgba[at] as number) * much;
+            g += (rgba[at + 1] as number) * much;
+            b += (rgba[at + 2] as number) * much;
+            seen += much;
+          }
+          line[x * 4] = r / 255;
+          line[x * 4 + 1] = g / 255;
+          line[x * 4 + 2] = b / 255;
+          line[x * 4 + 3] = seen / 255;
+        }
+      }
+      const tall = ys.shares[(ys.share[y] as number) + sy - (ys.from[y] as number)] as number;
+      for (let i = 0; i < sums.length; i++) sums[i] = (sums[i] as number) + (line[i] as number) * tall;
+    }
+    for (let x = 0; x < w; x++) {
+      const under = all - (sums[x * 4 + 3] as number);
+      data[y * w + x] = (Math.round(((sums[x * 4] as number) + paper.r * under) / all) << 16)
+        | (Math.round(((sums[x * 4 + 1] as number) + paper.g * under) / all) << 8)
+        | Math.round(((sums[x * 4 + 2] as number) + paper.b * under) / all);
+    }
+  }
+  return data;
+};
 
 /**
  * A picture, or one that moves, as big as there is room for.
@@ -241,28 +304,7 @@ export const createImage = (options: ImageWidgetOptions): ImageWidget => {
       h = Math.min(H, Math.max(1, Math.round((height * scale) / down)) * down);
     }
     const rgba = (frames[at] as Picture['frames'][number]).rgba();
-    const data = new Uint32Array(w * h);
-    const xs = spans(x0, sw, w, width - 1);
-    spans(y0, sh, h, height - 1).forEach((row, y) => {
-      xs.forEach((column, x) => {
-        let [r, g, b, alpha, all] = [0, 0, 0, 0, 0];
-        row.shares.forEach((tall, dy) => {
-          column.shares.forEach((wide, dx) => {
-            const from = ((row.at + dy) * width + column.at + dx) * 4;
-            const share = tall * wide;
-            const seen = share * (rgba[from + 3] as number) / 255;
-            r += (rgba[from] as number) * seen;
-            g += (rgba[from + 1] as number) * seen;
-            b += (rgba[from + 2] as number) * seen;
-            alpha += seen;
-            all += share;
-          });
-        });
-        const under = all - alpha;
-        data[y * w + x] = (Math.round((r + paper.r * under) / all) << 16)
-          | (Math.round((g + paper.g * under) / all) << 8) | Math.round((b + paper.b * under) / all);
-      });
-    });
+    const data = resample(rgba, width, height, [x0, y0, sw, sh], w, h, paper);
     const left = ' '.repeat(Math.floor((columns - w / across) / 2));
     const above = new Array<string>(Math.floor((rows - h / down) / 2)).fill('');
     return [...above, ...mosaicRows({ width: w, height: h, data }, mode).map((line) => left + line)];
@@ -895,7 +937,7 @@ export const createDialogue = (options: DialogueOptions): Dialogue => {
     advance(seconds: number): void {
       advance(seconds);
     },
-    handleKey: (event: KeyEvent) => plainKey(event) && (moves[event.name]?.() ?? false),
+    handleKey: byName(moves),
     reset(): void {
       go(0);
     },

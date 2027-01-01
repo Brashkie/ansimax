@@ -8,6 +8,41 @@ machine-readable history is in [CHANGELOG.md](../CHANGELOG.md).
 ---
 
 
+### v1.15.2 — One way to draw again, and a deep clean
+
+The first phases were gone through again, by running them on a simulated terminal with text
+of every kind. What draws over itself was where most of it was wrong: each animation, loader
+and prompt had its own way of going back to the start, and most counted lines and not rows.
+They share one now.
+
+```js
+import { animate, asciiTable } from 'ansimax';
+
+await animate.fadeIn('Two lines,\nand both of them fade in', { duration: 300 });
+console.log(asciiTable([
+  ['Step', 'Notes'],
+  ['Build', 'compiles\nand bundles'],
+  ['日本語', 'lines up too'],
+]));
+```
+
+**Fixed, all published before.** Animations and spinners with several lines, or wider than
+the terminal. Menus taller than it. Line breaks in the cells of a table. Emoji taken apart by
+gradients. Labels in Chinese, Japanese or Korean out of line. Sizes that hung the process.
+The whole list is in the [CHANGELOG](../CHANGELOG.md).
+
+**Faster.** `createImage` draws between 2.9 and 4.7 times faster, by how it is drawn, and
+`decodeGIF` takes a quarter less.
+
+**To watch when upgrading.**
+
+- `animate.fadeOut` takes its text away when it ends. It used to leave it there, dim.
+- With `newline: false`, an animation leaves the cursor at the end of its text.
+- `loader.progress` is cut to the width of the terminal.
+- `gradient` drops the escapes of its text unless `preserveAnsi` is `true`.
+
+---
+
 ### v1.15.1 — Anime, letters that move, and five new widgets
 
 <img src="../media/tui-awakening.gif" alt="Kaede opens her eyes" width="640"/>

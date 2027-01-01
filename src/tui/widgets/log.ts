@@ -25,6 +25,7 @@ import { padEnd, truncateAnsi, visibleLen, wrapAnsi } from '../../utils/helpers.
 import type { NodeSpec } from '../component.js';
 import type { Widget, WidgetOptions } from '../widget.js';
 import { wired } from '../widget.js';
+import { idOf, plainKey } from './shared.js';
 
 const whole = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
@@ -156,7 +157,7 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     ...(Number.isFinite(options?.height) ? { height } : {}),
     view: (ctx) => {
@@ -228,7 +229,7 @@ export const createLogView = (options: LogViewOptions = {}): LogView => {
     },
 
     handleKey(event: KeyEvent): boolean {
-      if (event === null || typeof event !== 'object' || event.ctrl || event.meta) return false;
+      if (!plainKey(event)) return false;
       switch (event.name) {
         case 'up':
           scrollTo(offset - 1);

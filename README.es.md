@@ -16,7 +16,7 @@ _Color · gradientes · ASCII art · layout · charts · imágenes · prompts ·
 <tr>
 <td align="center"><strong>0</strong><br/><sub>deps en runtime</sub></td>
 <td align="center"><strong>514</strong><br/><sub>exports</sub></td>
-<td align="center"><strong>5.599</strong><br/><sub>tests</sub></td>
+<td align="center"><strong>5.633</strong><br/><sub>tests</sub></td>
 <td align="center"><strong>48</strong><br/><sub>widgets</sub></td>
 <td align="center"><strong>100%</strong><br/><sub>stmts · fns · lines</sub></td>
 <td align="center"><strong>TS</strong><br/><sub>strict, ESM + CJS</sub></td>
@@ -472,7 +472,7 @@ Ansimax reemplaza un stack de librerías populares de Node.js con **un solo paqu
 | TypeScript-first (strict mode) | parcial | parcial | ✅ | parcial | parcial | ✅ | parcial | parcial | ✅ |
 | **Cero dependencias en runtime** | ✅ | — | — | — | — | — | — | — | ✅ |
 | Export dual ESM + CJS | parcial | parcial | ✅ | ✅ | parcial | ✅ | parcial | parcial | ✅ |
-| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (5.599 tests)** |
+| **Cobertura de tests** | ~95% | parcial | parcial | parcial | parcial | parcial | parcial | parcial | **100% (5.633 tests)** |
 
 > La comparación refleja lo que cada librería soporta oficialmente al momento de escribir esto. Algunas librerías pueden combinarse para acercarse al conjunto de features de ansimax, pero al costo de tamaño de bundle, bugs de version-skew, y APIs inconsistentes.
 
@@ -605,18 +605,19 @@ Abajo va el release más reciente. Todos los anteriores, con los ejemplos que
 vinieron con cada uno, están en **[las notas de release](docs/release-notes.es.md)**; el
 historial escueto está en **[CHANGELOG.md](CHANGELOG.md)**.
 
-### v1.15.1 — Anime, letras que se mueven, y cinco widgets nuevos
+### v1.15.2 — Una sola forma de redibujar, y una limpieza a fondo
 
-- **`createImage`** muestra un PNG, un JPEG o un GIF animado, tan grande como haya sitio.
-- **`createBanner`** es un título con un efecto: fuego, glitch, lluvia, onda y cuatro más.
-- **`createDialogue`** es alguien que habla, letra por letra, con respuestas para elegir.
-- **`createKanban`** tiene tarjetas que pasan de columna en columna, con teclado o ratón.
-- **`createActivity`** es un año de días, más oscuro donde hubo más.
-- **`createStage`** dibuja en cuatro modos, ocho píxeles por carácter, con formas suaves.
-- **`decodeGIF`** lee GIF animados, escrito desde el formato.
-- **Arreglado:** la última letra de un `gradient` salía con su primer color, y
-  `loader.tasks` borraba cada tarea que terminaba.
-- **Todas las imágenes de las guías son nuevas**, y las hace un script.
+- **Las animaciones y los loaders funcionan con cualquier texto**: varias líneas, líneas más
+  anchas que la terminal, emoji. Antes dejaban copias o se les escribía encima.
+- **Un solo motor de dibujo detrás de todos**, en vez de siete formas de hacerlo. Escribe
+  solo las líneas que cambiaron.
+- **`components.menu`** cabe en la terminal, tenga los ítems que tenga.
+- **`asciiTable`** acepta celdas de varias líneas, y los gráficos se alinean en cualquier
+  escritura.
+- **Los gradientes** ya no parten los emoji.
+- **`createImage`** dibuja entre 2,9 y 4,7 veces más rápido, y `decodeGIF` tarda una cuarta
+  parte menos.
+- **Los tamaños sin sentido** dan un error, y no cuelgan el proceso.
 
 ## 🤝 Contribuir
 

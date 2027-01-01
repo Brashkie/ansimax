@@ -125,8 +125,10 @@ for (const rel of files) {
       }
       // A documented error is an example of the error: a block whose own text
       // names the code it throws demonstrated exactly what it claims.
-      const thrown = /\b(ANSIMAX_[A-Z_]+|\w*Error)\b/.exec(text);
-      if (thrown !== null && m[2].includes(thrown[1])) { ran++; continue; }
+      // Read from the line of the error itself: Node prints the source above it,
+      // which may well name another.
+      const thrown = /^\w*Error\b.*/m.exec(text)?.[0].match(/\bANSIMAX_[A-Z_]+|\b\w*Error\b/g) ?? [];
+      if (thrown.some((name) => m[2].includes(name))) { ran++; continue; }
       const ref = /ReferenceError: (\w+) is not defined/.exec(text);
       // A name the library does not export is something the prose defined in
       // words — that is a fragment, not a broken example. So is any undefined

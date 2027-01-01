@@ -11,6 +11,7 @@
 // ─────────────────────────────────────────────
 
 import { minMax } from '../utils/math.js';
+import { padEnd, visibleLen } from '../utils/helpers.js';
 import { withAxes } from './axis.js';
 import type { AxisOptions } from './axis.js';
 
@@ -169,13 +170,12 @@ export const histogram = (rows: HistogramRow[], opts: HistogramOptions = {}): st
 
   const values = rows.map((r) => (Number.isFinite(r.value) ? r.value : 0));
   const max = Math.max(0, minMax(values)[1]);
-  let labelWidth = 0;
-  for (const r of rows) if (r.label.length > labelWidth) labelWidth = r.label.length;
+  const labelWidth = rows.reduce((wide, r) => Math.max(wide, visibleLen(r.label)), 0);
 
   const lines = rows.map((row, i) => {
     const v = values[i] as number;
     const fraction = max <= 0 ? 0 : v / max;
-    const label = row.label.padEnd(labelWidth);
+    const label = padEnd(row.label, labelWidth);
     const barStr = bar(fraction, { width, colorFn: opts.colorFn });
     const valueStr = showValue ? ` ${v}` : '';
     return `${label} │${barStr}│${valueStr}`;

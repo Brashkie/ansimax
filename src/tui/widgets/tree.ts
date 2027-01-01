@@ -40,7 +40,7 @@ import { padEnd, truncateAnsi, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
-import { cursorPart, part } from './shared.js';
+import { cursorPart, idOf, part } from './shared.js';
 
 /**
  * One node of the structure the tree draws.
@@ -552,7 +552,7 @@ export const createTree = <T = unknown>(options: TreeOptions<T>): Tree<T> => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     view: (ctx) => {
       if (!fixedWidth) width = Math.max(1, ctx.width);

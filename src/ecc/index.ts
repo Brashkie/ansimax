@@ -16,6 +16,8 @@
 //  patterns, masking, format info) builds on top of it later.
 // ─────────────────────────────────────────────
 
+import { codedError } from '../utils/helpers.js';
+
 /** The primitive polynomial for GF(2^8) used by QR / Data Matrix (0x11D). */
 const PRIM = 0x11d;
 
@@ -70,6 +72,10 @@ export const gfPow = (x: number, power: number): number => {
  * @since 1.7.5
  */
 export const rsGeneratorPoly = (degree: number): number[] => {
+  // There are 255 roots to choose from, so nothing longer can be made.
+  if (degree > 255) {
+    throw codedError('ANSIMAX_ECC_DEGREE', `ANSIMAX_ECC_DEGREE: ${degree} is more than the 255 that GF(256) has`, 'range');
+  }
   let g = [1];
   for (let i = 0; i < degree; i++) {
     // Multiply g(x) by (x − α^i) = (x + α^i) in GF(2).

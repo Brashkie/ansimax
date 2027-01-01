@@ -22,7 +22,10 @@ import type { KeyEvent } from '../../input/index.js';
 import { padEnd, visibleLen } from '../../utils/helpers.js';
 import type { NodeGestureEvent, NodeSpec } from '../component.js';
 import { reportChange, type Widget, type WidgetOptions, wired } from '../widget.js';
-import { cursorPart, exactly, fitLabel, highlight, part, ticked } from './shared.js';
+import {
+  cursorPart, exactly, fitLabel, highlight, idOf,
+  nextUsable, part, plainKey, pressKey, ticked,
+} from './shared.js';
 
 const real = (value: unknown, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -83,7 +86,7 @@ export const createCheckbox = (options: CheckboxOptions): Checkbox => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     ...(disabled ? { state: ['disabled'] } : {}),
     height: 1,
@@ -116,9 +119,7 @@ export const createCheckbox = (options: CheckboxOptions): Checkbox => {
       set(!checked);
     },
     handleKey(event: KeyEvent): boolean {
-      if (disabled || event === null || typeof event !== 'object') return false;
-      if (event.ctrl || event.meta) return false;
-      if (event.name !== 'space' && event.name !== 'return') return false;
+      if (disabled || !pressKey(event)) return false;
       set(!checked);
       return true;
     },
@@ -179,7 +180,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     ...(disabled ? { state: ['disabled'] } : {}),
     height: 1,
@@ -215,8 +216,7 @@ export const createSwitch = (options: SwitchOptions): Switch => {
       set(!on);
     },
     handleKey(event: KeyEvent): boolean {
-      if (disabled || event === null || typeof event !== 'object') return false;
-      if (event.ctrl || event.meta) return false;
+      if (disabled || !plainKey(event)) return false;
       if (event.name === 'space' || event.name === 'return') {
         set(!on);
         return true;
@@ -322,14 +322,7 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
   };
 
   /** The next usable option in a direction, wrapping, or -1. */
-  const step = (from: number, delta: number): number => {
-    if (list.length === 0) return -1;
-    for (let i = 1; i <= list.length; i++) {
-      const at = ((from + delta * i) % list.length + list.length) % list.length;
-      if (usable(at)) return at;
-    }
-    return -1;
-  };
+  const step = (from: number, delta: number): number => nextUsable(list.length, from, delta, usable);
 
   const render = (
     width: number, focused = false, mark: (row: string) => string = (row) => highlight(row, true),
@@ -344,7 +337,7 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
     });
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     ...(disabled ? { state: ['disabled'] } : {}),
     height: Math.max(1, list.length),
@@ -374,8 +367,7 @@ export const createRadioGroup = (options: RadioGroupOptions): RadioGroup => {
       return moveTo(indexOfValue(value));
     },
     handleKey(event: KeyEvent): boolean {
-      if (disabled || event === null || typeof event !== 'object') return false;
-      if (event.ctrl || event.meta) return false;
+      if (disabled || !plainKey(event)) return false;
       if (event.name === 'up' || event.name === 'left') return moveTo(step(cursor, -1));
       if (event.name === 'down' || event.name === 'right') return moveTo(step(cursor, 1));
       if (event.name === 'home') return moveTo(firstUsable());
@@ -489,7 +481,7 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: !disabled,
     ...(disabled ? { state: ['disabled'] } : {}),
     height: 1,
@@ -549,8 +541,7 @@ export const createSlider = (options: SliderOptions = {}): Slider => {
       set(current + real(by, 0));
     },
     handleKey(event: KeyEvent): boolean {
-      if (disabled || event === null || typeof event !== 'object') return false;
-      if (event.ctrl || event.meta) return false;
+      if (disabled || !plainKey(event)) return false;
       switch (event.name) {
         case 'left':
         case 'down':

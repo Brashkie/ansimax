@@ -23,7 +23,7 @@ import { codedError, padBoth, sliceAnsi, visibleLen } from '../../utils/helpers.
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import type { Widget, WidgetOptions } from '../widget.js';
 import { wired } from '../widget.js';
-import { cursorPart, exactly, part } from './shared.js';
+import { cursorPart, exactly, idOf, part } from './shared.js';
 
 /** One tab. @since 1.12.0 */
 export interface TabItem {
@@ -233,7 +233,7 @@ export const createTabs = (options: TabsOptions): Tabs => {
   // With a node for a page the strip is a node of its own, since focus is on it
   // or on something in the page and never on both.
   const head: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     type: 'tabs',
     ...(Array.isArray(options?.classes) ? { classes: options.classes } : {}),
     focusable: true,
@@ -248,7 +248,7 @@ export const createTabs = (options: TabsOptions): Tabs => {
   // leaves it open, which is how something that opens files starts.
   const nested = tabs.length === 0 || tabs.some((tab) => typeof tab.content !== 'function');
   const flat: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     view: (ctx) => {
       if (!fixedWidth) width = Math.max(1, ctx.width);

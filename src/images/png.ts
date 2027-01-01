@@ -18,6 +18,7 @@
 import { crc32, deflate, inflate } from '../deflate/index.js';
 import type { Pixel, PixelGrid } from './index.js';
 import { gridHasAlpha } from './pixels.js';
+import { gridSize, rawPixels } from './raw.js';
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
@@ -475,54 +476,22 @@ const chunk = (type: string, body: Uint8Array): Uint8Array => {
  * @since 1.10.0
  */
 export const encodePNG = (pixels: PixelGrid, opts: EncodePNGOptions = {}): Uint8Array => {
-  if (!Array.isArray(pixels) || pixels.length === 0 || !Array.isArray(pixels[0])) {
-    throw new TypeError('ANSIMAX_PNG_INPUT: encodePNG needs a non-empty PixelGrid');
-  }
-  const height = pixels.length;
-  let width = 0;
-  for (const row of pixels) if (Array.isArray(row) && row.length > width) width = row.length;
-  if (width === 0) throw new TypeError('ANSIMAX_PNG_INPUT: every row of the PixelGrid is empty');
-
+  const [width, height] = gridSize(pixels, 'ANSIMAX_PNG_INPUT');
   const alpha = opts.alpha ?? gridHasAlpha(pixels, width);
   const channels = alpha ? 4 : 3;
   const stride = width * channels;
 
   // Filter each row, with the filter byte in front: the raw form PNG deflates.
+  // What a row is predicted from is the one above as it was, not as filtered.
+  const bytes = rawPixels(pixels, width, height, alpha);
   const raw = new Uint8Array(height * (1 + stride));
-  const current = new Uint8Array(stride);
-  let previous = new Uint8Array(stride);
-  let out = 0;
-
+  let above: Uint8Array = new Uint8Array(stride);
   for (let y = 0; y < height; y++) {
-    const row = Array.isArray(pixels[y]) ? (pixels[y] as Pixel[]) : [];
-    for (let x = 0; x < width; x++) {
-      const px = row[x];
-      const at = x * channels;
-      if (px === null || px === undefined) {
-        current[at] = 0;
-        current[at + 1] = 0;
-        current[at + 2] = 0;
-        if (alpha) current[at + 3] = 0;
-        continue;
-      }
-      current[at] = byteOf(px.r);
-      current[at + 1] = byteOf(px.g);
-      current[at + 2] = byteOf(px.b);
-      if (alpha) {
-        const a = (px as { a?: number }).a;
-        current[at + 3] = typeof a === 'number' && Number.isFinite(a)
-          ? byteOf(a * 255)
-          : 255;
-      }
-    }
-
-    const { type, line } = filterRow(current, previous, channels, opts.filter ?? 'auto');
-    raw[out++] = type;
-    raw.set(line, out);
-    out += stride;
-    // The *unfiltered* row is what the next row predicts from, so keep a copy
-    // before `current` is overwritten.
-    previous = current.slice();
+    const current = bytes.subarray(y * stride, (y + 1) * stride);
+    const { type, line } = filterRow(current, above, channels, opts.filter ?? 'auto');
+    raw[y * (1 + stride)] = type;
+    raw.set(line, y * (1 + stride) + 1);
+    above = current;
   }
 
   const ihdr = new Uint8Array(13);
@@ -548,12 +517,6 @@ export const encodePNG = (pixels: PixelGrid, opts: EncodePNGOptions = {}): Uint8
   for (const part of parts) { file.set(part, at); at += part.length; }
   return file;
 };
-
-const byteOf = (v: number): number => {
-  if (!Number.isFinite(v)) return 0;
-  return Math.min(255, Math.max(0, Math.round(v)));
-};
-
 
 /**
  * Apply the filter that compresses best, or a forced one.

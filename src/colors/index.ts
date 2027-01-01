@@ -18,7 +18,8 @@ import {
   stripAnsi as stripAnsiFromUtils,
   type ColorLevel,
 } from '../utils/ansi.js';
-import { hexToRgb, lerpColor, type RGB, gradientColor, rgbToHex, type ColorSpace } from '../utils/helpers.js';
+import { hexToRgb, lerpColor, type RGB, gradientColor, rgbToHex, splitStyles, walkText, type ColorSpace } from '../utils/helpers.js';
+import { createPainter } from '../utils/painter.js';
 
 export type { ColorLevel };
 
@@ -264,11 +265,7 @@ export const gradient = (
   // Normalize phase to [0, 1). Negative values wrap forward.
   const phaseN = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
 
-  // Quick path: no ANSI in input → simple per-char loop
-  if (!preserveAnsi || !s.includes('\x1b')) {
-    return _gradientPlain(s, effectiveColors, easingFn, phaseN, interpolation);
-  }
-  return _gradientAnsiAware(s, effectiveColors, easingFn, phaseN, interpolation);
+  return paintAlong(preserveAnsi ? s : stripAnsi(s), effectiveColors, easingFn, phaseN, interpolation);
 };
 
 /**
@@ -343,10 +340,7 @@ export const createGradient = (
     const phase = opts.phase ?? 0;
     const phaseN = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
 
-    if (!preserveAnsi || !s.includes('\x1b')) {
-      return _gradientPlain(s, colors, easingFn, phaseN, space);
-    }
-    return _gradientAnsiAware(s, colors, easingFn, phaseN, space);
+    return paintAlong(preserveAnsi ? s : stripAnsi(s), colors, easingFn, phaseN, space);
   }) as ReusableGradient;
 
   // Attach metadata (read-only via Object.defineProperty for genuine immutability)
@@ -406,95 +400,39 @@ export function reverseGradient(
   return createGradient(reversedStops, input.defaultOptions);
 }
 
-const _gradientPlain = (
+/** The text with each character in its place along the colours. */
+const paintAlong = (
   text: string,
   colors: RGB[],
   easingFn: EasingFn,
   phase: number,
   space: ColorSpace = 'rgb',
 ): string => {
-  const chars = [...text]; // grapheme-iteration via spread (preserves surrogates)
-  const visible = chars.filter((c) => c !== ' ').length;
+  let visible = 0;
+  walkText(text, (piece, isEscape) => {
+    if (!isEscape && piece !== ' ') visible++;
+  });
   if (visible === 0) return text;
 
-  let colorIdx = 0;
+  let at = 0;
   let out = '';
-  const colorCount = colors.length;
-  const visibleMinus = visible - 1;
-
-  for (const ch of chars) {
-    if (ch === ' ') { out += ch; continue; }
-    // Linear t — then optionally easing + phase
-    let t = visible === 1 ? 0 : colorIdx / visibleMinus;
+  walkText(text, (piece, isEscape) => {
+    if (isEscape || piece === ' ') {
+      out += piece;
+      return;
+    }
+    let t = visible === 1 ? 0 : at / (visible - 1);
     // Shifted, it wraps around. Not shifted, the end is the end: it used to
     // wrap too, and the last letter came out in the first colour.
     if (phase !== 0) t = (t + phase) % 1;
-    // Apply easing curve
-    t = easingFn(t);
-    // Clamp to [0,1] in case a custom easing returns out-of-range
-    t = Math.min(1, Math.max(0, t));
-    const scaled = t * (colorCount - 1);
+    // A custom easing can go out of range
+    const scaled = Math.min(1, Math.max(0, easingFn(t))) * (colors.length - 1);
     const lo = Math.floor(scaled);
-    const hi = Math.min(lo + 1, colorCount - 1);
+    const hi = Math.min(lo + 1, colors.length - 1);
     const { r, g, b } = lerpColor(colors[lo] as RGB, colors[hi] as RGB, scaled - lo, space);
-    colorIdx++;
-    out += adaptiveFg(r, g, b) + ch + reset();
-  }
-  return out;
-};
-
-const ANSI_TOKEN = /\x1b\[[0-9;?]*[a-zA-Z]/y;
-
-const _gradientAnsiAware = (
-  text: string,
-  colors: RGB[],
-  easingFn: EasingFn,
-  phase: number,
-  space: ColorSpace = 'rgb',
-): string => {
-  const visible = stripAnsi(text).split('').filter((c) => c !== ' ').length;
-  if (visible === 0) return text;
-
-  let out = '';
-  let i = 0;
-  let colorIdx = 0;
-  const colorCount = colors.length;
-  const visibleMinus = visible - 1;
-
-  while (i < text.length) {
-    if (text[i] === '\x1b') {
-      ANSI_TOKEN.lastIndex = i;
-      const match = ANSI_TOKEN.exec(text);
-      /* istanbul ignore else — bare \x1b without CSI is malformed input */
-      if (match) {
-        out += match[0];
-        i += match[0].length;
-        continue;
-      } else {
-        // Bare \x1b that doesn't form CSI — emit literally
-        out += '\x1b';
-        i++;
-        continue;
-      }
-    }
-    const ch = text[i] as string;
-    if (ch === ' ') {
-      out += ch;
-    } else {
-      // Linear t — then optionally easing + phase
-      let t = visible === 1 ? 0 : colorIdx / visibleMinus;
-      if (phase !== 0) t = (t + phase) % 1;
-      t = easingFn(t);
-      t = Math.min(1, Math.max(0, t));
-      const scaled = t * (colorCount - 1);
-      const lo = Math.floor(scaled);
-      const hi = Math.min(lo + 1, colorCount - 1);
-      const { r, g, b } = lerpColor(colors[lo] as RGB, colors[hi] as RGB, scaled - lo, space);
-      out += adaptiveFg(r, g, b) + ch + reset();
-      colorIdx++;
-    }
-    i++;
-  }
+    at++;
+    out += adaptiveFg(r, g, b) + piece + reset();
+  });
   return out;
 };
 
@@ -621,6 +559,7 @@ export const animateGradient = (
   }
 
   const startTime = Date.now();
+  const painter = createPainter();
 
   const renderFrame = (): void => {
     /* istanbul ignore if — defensive: stopped between schedule and fire */
@@ -637,15 +576,7 @@ export const animateGradient = (
     if (onFrame) {
       onFrame(frame, phase);
     } else {
-      // Default render: write frame to stdout, return cursor home.
-      // Defensive: process.stdout may be undefined in workers, sandboxes,
-      // or Edge runtimes. The try/catch protects against EPIPE on closed pipes.
-      /* istanbul ignore next — direct stdout path requires real TTY */
-      try {
-        if (process?.stdout?.write) {
-          process.stdout.write('\r' + frame);
-        }
-      } catch { /* ignore — stream closed mid-animation */ }
+      painter.paint(splitStyles(frame.split('\n')));
     }
 
     // Cycle counting (only when finite)

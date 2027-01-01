@@ -56,12 +56,8 @@ export const clampRgb = (n: number): number => {
   return Math.max(0, Math.min(255, Math.round(n)));
 };
 
-export const clamp256 = (n: number): number => {
-  if (typeof n !== 'number' || Number.isNaN(n)) return 0;
-  if (n === Infinity)  return 255;
-  if (n === -Infinity) return 0;
-  return Math.max(0, Math.min(255, Math.round(n)));
-};
+/** A palette index has the same bounds as a channel. */
+export const clamp256 = clampRgb;
 
 // ─────────────────────────────────────────────
 //  Safe hex parser — fail-soft
@@ -113,7 +109,7 @@ export const rgbTo256 = (r: number, g: number, b: number): number => {
 };
 
 // Basic 8-color palette + their FG codes
-export const ANSI_BASE: ReadonlyArray<readonly [number, number, number, number]> = [
+const ANSI_BASE: ReadonlyArray<readonly [number, number, number, number]> = [
   [0,   0,   0,   FG.black],
   [205, 0,   0,   FG.red],
   [0,   205, 0,   FG.green],

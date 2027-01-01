@@ -12,7 +12,9 @@
 // ─────────────────────────────────────────────
 
 import { write } from '../utils/ansi.js';
+import { padEnd, visibleLen } from '../utils/helpers.js';
 import { clamp01 } from '../utils/math.js';
+import { createPainter } from '../utils/painter.js';
 
 // ─────────────────────────────────────────────
 //  Unit formatting
@@ -60,11 +62,13 @@ export const formatCount = (n: number, decimals = 1): string => {
 export const formatDuration = (ms: number): string => {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   const s = ms / 1000;
-  if (s < 1) return `${Math.round(ms)}ms`;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rs = Math.round(s % 60);
-  if (m < 60) return `${m}m ${rs}s`;
+  // Rounded first and split after: the other way round, a second short of an
+  // hour was `59m 60s`, and one short of a minute `60.0s`.
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
+  if (Math.round(s * 10) < 600) return `${s.toFixed(1)}s`;
+  const whole = Math.round(s);
+  const m = Math.floor(whole / 60);
+  if (m < 60) return `${m}m ${whole % 60}s`;
   const h = Math.floor(m / 60);
   return `${h}h ${m % 60}m`;
 };
@@ -379,68 +383,17 @@ export interface LiveRegionOptions {
  * @since 1.6.0
  */
 export const createLiveRegion = (opts: LiveRegionOptions = {}): LiveRegion => {
-  const out = opts.out ?? ((s: string) => write(s));
-  let prev: string[] = [];
-
-  const moveUp = (n: number) => (n > 0 ? `\x1b[${n}A` : '');
-  const moveDown = (n: number) => (n > 0 ? `\x1b[${n}B` : '');
-  const clearLine = '\x1b[2K';
-  const toCol0 = '\r';
-
+  const out = opts.out ?? write;
+  const painter = createPainter({ out });
   return {
-    render(lines: string[]): void {
-      const next = lines.slice();
-
-      // First frame (or grew): print everything from the current cursor.
-      if (prev.length === 0) {
-        out(next.join('\n'));
-        prev = next;
-        return;
-      }
-
-      const maxLen = Math.max(prev.length, next.length);
-      // We are positioned just after the last previously-printed line.
-      // Cursor is on the line *after* the block (we ended with the last
-      // line's text, no trailing newline), so line index `prev.length-1`
-      // is where the cursor currently sits.
-      const bottom = prev.length - 1;
-
-      let buf = '';
-      for (let i = 0; i < maxLen; i++) {
-        const oldLine = prev[i];
-        const newLine = next[i] ?? '';
-        if (oldLine === newLine) continue; // unchanged → skip (no flicker)
-
-        // Move from the bottom line up to line i, rewrite it, move back.
-        const up = bottom - i;
-        buf += moveUp(up) + toCol0 + clearLine + newLine + moveDown(up) + toCol0;
-      }
-
-      // If the new frame has more lines than before, append the extras.
-      if (next.length > prev.length) {
-        for (let i = prev.length; i < next.length; i++) {
-          buf += '\n' + next[i];
-        }
-      }
-
-      if (buf) out(buf);
-      prev = next;
+    render: (lines) => {
+      if (lines.length > 0) painter.paint(lines);
+      else painter.erase();
     },
-    clear(): void {
-      if (prev.length === 0) return;
-      const bottom = prev.length - 1;
-      let buf = moveUp(bottom) + toCol0;
-      for (let i = 0; i < prev.length; i++) {
-        buf += clearLine;
-        if (i < prev.length - 1) buf += moveDown(1);
-      }
-      buf += moveUp(prev.length - 1) + toCol0;
-      out(buf);
-      prev = [];
-    },
-    done(): void {
+    clear: painter.erase,
+    done: () => {
       out('\n');
-      prev = [];
+      painter.release();
     },
   };
 };
@@ -528,17 +481,19 @@ export const createProgressGroup = (opts: ProgressGroupOptions = {}): ProgressGr
   const index = new Map<string, GroupItem>();
   const region = createLiveRegion(opts.out ? { out: opts.out } : {});
 
-  const composeLine = (item: GroupItem): string => {
+  const composeLine = (item: GroupItem, labels: number): string => {
     const filled = Math.round(item.value * width);
     const track = fillChar.repeat(filled) + emptyChar.repeat(Math.max(0, width - filled));
     const pct = `${Math.round(item.value * 100)}%`.padStart(4);
     const suffix = item.suffix ? `  ${item.suffix}` : '';
-    const line = `${item.label}  ${track} ${pct}${suffix}`;
+    const line = `${padEnd(item.label, labels)}  ${track} ${pct}${suffix}`;
     return theme ? theme(line, { id: item.id, value: item.value }) : line;
   };
 
   const buildLines = (): string[] => {
-    const lines = items.map(composeLine);
+    // One under another, the bars start in the same column.
+    const labels = Math.max(0, ...items.map((item) => visibleLen(item.label)));
+    const lines = items.map((item) => composeLine(item, labels));
     return opts.title !== undefined ? [opts.title, ...lines] : lines;
   };
 
@@ -852,10 +807,10 @@ export const createStopwatch = (): Stopwatch => {
     },
     report(): string {
       if (recorded.length === 0) return '(no laps)';
-      const labelWidth = Math.max(...recorded.map((l) => l.label.length));
+      const labelWidth = Math.max(...recorded.map((l) => visibleLen(l.label)));
       return recorded
         .map((l) => {
-          const label = l.label.padEnd(labelWidth);
+          const label = padEnd(l.label, labelWidth);
           return `${label}  ${formatDuration(l.duration).padStart(7)}  (${formatDuration(l.total)})`;
         })
         .join('\n');

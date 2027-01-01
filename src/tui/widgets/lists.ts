@@ -13,7 +13,7 @@ import type { KeyEvent } from '../../input/index.js';
 import type { NodeGestureEvent, NodeSpec, ViewContext } from '../component.js';
 import { createScrollable, type Scrollable } from '../scrollable.js';
 import { reportChange, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { announce, cursorPart, exactly, highlight, part, ticked, whole } from './shared.js';
+import { announce, cursorPart, exactly, highlight, idOf, part, plainKey, ticked, whole } from './shared.js';
 
 /** One row of a list. @since 1.14.0 */
 export interface ListOption {
@@ -86,10 +86,6 @@ const createCursor = (list: () => readonly ListOption[], height: number, start: 
   };
 };
 
-const plainKey = (event: KeyEvent): boolean => (
-  event !== null && typeof event === 'object' && !event.ctrl && !event.meta
-);
-
 // ── option list ──────────────────────────────────────────────────────────
 
 /** @since 1.14.0 */
@@ -141,7 +137,7 @@ export const createOptionList = (options: OptionListOptions): OptionList => {
   const select = (): boolean => announce(value(), options?.onSelect);
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     height,
     onMouse: (event) => event.wheel !== null && cursor.scroll.scrollRows(event.wheel === 'up' ? -3 : 3),
@@ -268,7 +264,7 @@ export const createSelectionList = (options: SelectionListOptions): SelectionLis
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     height,
     onMouse: (event) => event.wheel !== null && cursor.scroll.scrollRows(event.wheel === 'up' ? -3 : 3),
@@ -424,7 +420,7 @@ export const createSelect = (options: SelectOptions): Select => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     height: 1,
     get children() {

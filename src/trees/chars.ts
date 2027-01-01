@@ -66,7 +66,7 @@ export const TREE_CHARS: Record<TreeStyle, TreeChars> = {
 };
 
 /** The style to use when none was asked for. @since 1.12.2 */
-export const DEFAULT_TREE_STYLE: TreeStyle = 'normal';
+const DEFAULT_TREE_STYLE: TreeStyle = 'normal';
 
 /**
  * The connectors for a style, falling back to `normal` for anything that is

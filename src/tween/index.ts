@@ -166,6 +166,51 @@ export const interpolateSpline = <T extends Tweenable>(frames: T[], t: number): 
 // ─────────────────────────────────────────────
 
 /**
+ * Go along `at` from 0 to 1, as many times as asked, telling `onUpdate`.
+ *
+ * What `tween` and `keyframes` have in common, which is everything but the path.
+ */
+const runPasses = async <T extends Tweenable>(
+  opts: Omit<TweenOptions<T>, 'from' | 'to'>, end: T, at: (t: number, back: boolean) => T,
+): Promise<void> => {
+  const {
+    duration = 300, easing, onUpdate, delay = 0, signal, reducedMotion = false, fps = 60,
+    repeat = 0, yoyo = false, onStart, onComplete,
+  } = opts;
+  if (typeof onUpdate !== 'function' || signal?.aborted) return;
+
+  // Nothing to animate: straight to the end, however many times it was asked.
+  if (reducedMotion || duration <= 0) {
+    onStart?.();
+    onUpdate(end, 1);
+    onComplete?.();
+    return;
+  }
+  if (delay > 0) {
+    await sleep(delay, { signal });
+    if (signal?.aborted) return;
+  }
+  onStart?.();
+
+  const ease = resolveEasingByName(easing);
+  const frameMs = Math.max(1, Math.round(1000 / clamp(fps, 1, 240)));
+  const runs = 1 + Math.max(0, Number.isFinite(repeat) ? repeat : Infinity);
+  for (let run = 0; run < runs; run++) {
+    const back = yoyo && run % 2 === 1;
+    const start = Date.now();
+    // Emit the initial frame immediately so t=0 is visible.
+    onUpdate(at(ease(0), back), 0);
+    for (let progress = 0; progress < 1;) {
+      if (signal?.aborted) return;
+      progress = clamp((Date.now() - start) / duration, 0, 1);
+      onUpdate(at(ease(progress), back), progress);
+      if (progress < 1) await sleep(frameMs, { signal });
+    }
+  }
+  onComplete?.();
+};
+
+/**
  * Interpolate `from → to` over `duration`, calling `onUpdate` each frame
  * with the current value and progress. Resolves when the tween completes
  * or the signal aborts.
@@ -190,61 +235,8 @@ export const interpolateSpline = <T extends Tweenable>(frames: T[], t: number): 
  * @since 1.5.0
  */
 export const tween = async <T extends Tweenable>(opts: TweenOptions<T>): Promise<void> => {
-  const {
-    from, to, duration = 300, easing, onUpdate,
-    delay = 0, signal, reducedMotion = false, fps = 60,
-    repeat = 0, yoyo = false, onStart, onComplete,
-  } = opts;
-
-  if (typeof onUpdate !== 'function') return;
-  if (signal?.aborted) return;
-
-  const totalRuns = 1 + Math.max(0, Number.isFinite(repeat) ? repeat : Infinity);
-
-  // reducedMotion / non-positive duration → jump straight to the end.
-  // Repeats collapse to a single settle (there is nothing to animate).
-  if (reducedMotion || duration <= 0) {
-    onStart?.();
-    onUpdate(to, 1);
-    onComplete?.();
-    return;
-  }
-
-  if (delay > 0) {
-    await sleep(delay, { signal });
-    if (signal?.aborted) return;
-  }
-
-  onStart?.();
-
-  const easingFn = resolveEasingByName(easing);
-  const frameMs = Math.max(1, Math.round(1000 / clamp(fps, 1, 240)));
-
-  // Run one pass from `a → b`. Returns false if aborted mid-pass.
-  const runPass = async (a: T, b: T): Promise<boolean> => {
-    const start = Date.now();
-    // Emit the initial frame immediately so t=0 is visible.
-    onUpdate(interpolate(a, b, easingFn(0)), 0);
-    for (;;) {
-      if (signal?.aborted) return false;
-      const elapsed = Date.now() - start;
-      const progress = clamp(elapsed / duration, 0, 1);
-      onUpdate(interpolate(a, b, easingFn(progress)), progress);
-      if (progress >= 1) return true;
-      await sleep(frameMs, { signal });
-    }
-  };
-
-  for (let run = 0; run < totalRuns; run++) {
-    // yoyo: odd passes go backwards (b → a). Without yoyo every pass is a → b.
-    const reversed = yoyo && run % 2 === 1;
-    const a = reversed ? to : from;
-    const b = reversed ? from : to;
-    const ok = await runPass(a, b);
-    if (!ok) return; // aborted — do NOT call onComplete
-  }
-
-  onComplete?.();
+  const { from, to } = opts;
+  await runPasses(opts, to, (t, back) => (back ? interpolate(to, from, t) : interpolate(from, to, t)));
 };
 
 /**
@@ -272,59 +264,15 @@ export const tween = async <T extends Tweenable>(opts: TweenOptions<T>): Promise
  * @since 1.7.3
  */
 export const keyframes = async <T extends Tweenable>(opts: KeyframesOptions<T>): Promise<void> => {
-  const {
-    frames, duration = 300, easing, onUpdate,
-    delay = 0, signal, reducedMotion = false, fps = 60,
-    repeat = 0, yoyo = false, onStart, onComplete,
-  } = opts;
-
-  if (typeof onUpdate !== 'function') return;
+  const { frames } = opts;
   if (!Array.isArray(frames) || frames.length === 0) return;
-  if (signal?.aborted) return;
-
-  const last = frames[frames.length - 1] as T;
-
-  // A single frame, reducedMotion, or non-positive duration → settle at the
-  // final waypoint in one update.
-  if (frames.length === 1 || reducedMotion || duration <= 0) {
-    onStart?.();
-    onUpdate(last, 1);
-    onComplete?.();
-    return;
-  }
-
-  if (delay > 0) {
-    await sleep(delay, { signal });
-    if (signal?.aborted) return;
-  }
-
-  onStart?.();
-
-  const easingFn = resolveEasingByName(easing);
-  const frameMs = Math.max(1, Math.round(1000 / clamp(fps, 1, 240)));
-
-  const runPass = async (seq: T[]): Promise<boolean> => {
-    const start = Date.now();
-    onUpdate(interpolateSpline(seq, easingFn(0)), 0);
-    for (;;) {
-      if (signal?.aborted) return false;
-      const elapsed = Date.now() - start;
-      const progress = clamp(elapsed / duration, 0, 1);
-      onUpdate(interpolateSpline(seq, easingFn(progress)), progress);
-      if (progress >= 1) return true;
-      await sleep(frameMs, { signal });
-    }
-  };
-
-  const totalRuns = 1 + Math.max(0, Number.isFinite(repeat) ? repeat : Infinity);
-  const reversedFrames = [...frames].reverse();
-  for (let run = 0; run < totalRuns; run++) {
-    const seq = yoyo && run % 2 === 1 ? reversedFrames : frames;
-    const ok = await runPass(seq);
-    if (!ok) return;
-  }
-
-  onComplete?.();
+  const back = [...frames].reverse();
+  await runPasses(
+    // One frame is a place, with nowhere to go from it.
+    frames.length === 1 ? { ...opts, reducedMotion: true } : opts,
+    frames.at(-1) as T,
+    (t, reversed) => interpolateSpline(reversed ? back : frames, t),
+  );
 };
 
 // ─────────────────────────────────────────────

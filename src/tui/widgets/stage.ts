@@ -13,7 +13,7 @@ import { cellSize, mosaicMode, mosaicRows, type MosaicMode } from '../../images/
 import type { KeyEvent } from '../../input/index.js';
 import type { NodeSpec } from '../component.js';
 import { wake, wired, type Widget, type WidgetOptions } from '../widget.js';
-import { whole } from './shared.js';
+import { idOf, whole } from './shared.js';
 
 /** The pixels, and what draws on them. Colours are numbers: `0xff8800`. @since 1.15.0 */
 export interface Pixels {
@@ -265,7 +265,7 @@ export const createStage = (options: StageOptions): PixelStage => {
   };
 
   const spec: NodeSpec = {
-    ...(typeof options?.id === 'string' ? { id: options.id } : {}),
+    ...idOf(options),
     focusable: true,
     width: fixedWidth === null ? '1fr' : Math.ceil(fixedWidth / across),
     height: fixedHeight === null ? '1fr' : Math.ceil(fixedHeight / down),

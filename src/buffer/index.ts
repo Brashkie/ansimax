@@ -17,7 +17,7 @@
 
 import { diffRow } from '../diff/index.js';
 import type { DiffRowOptions } from '../diff/index.js';
-import { isAsciiText } from '../utils/helpers.js';
+import { checkCells, isAsciiText } from '../utils/helpers.js';
 import { UNKNOWN, adoptGrid, createGrid, gridRows, paintRow } from './cells.js';
 import { emitGrid } from './renderer.js';
 import { applyScroll, scrollEscape, scrollPlan } from './scroll.js';
@@ -53,14 +53,6 @@ const cursorTo = (row: number, col: number): string => `\x1b[${row + 1};${col + 
  * common gap of all.
  */
 const cursorRight = (gap: number): string => (gap === 1 ? '\x1b[C' : `\x1b[${gap}C`);
-
-/**
- * Upper bound on the cells one {@link createScreenBuffer} may allocate.
- * ~2000x2000 — orders of magnitude beyond any real terminal, while still
- * small enough that hitting it raises a readable error instead of an
- * out-of-memory abort. @since 1.9.5
- */
-const MAX_BUFFER_CELLS = 4_000_000;
 
 /** Options for {@link renderFrame}. @since 1.8.0 */
 export interface RenderFrameOptions extends DiffRowOptions {
@@ -290,11 +282,7 @@ export const createScreenBuffer = (
   // the process down with an out-of-memory abort — no stack, no message worth
   // reading. 4M cells is ~2000x2000, orders of magnitude past any real
   // terminal, so beyond it fail loudly and say what happened instead.
-  if (w * h > MAX_BUFFER_CELLS) {
-    throw new RangeError(
-      `ANSIMAX_BUFFER_TOO_LARGE: ${w}x${h} is ${w * h} cells, over the ${MAX_BUFFER_CELLS} limit`,
-    );
-  }
+  checkCells(w, h, 'BUFFER');
 
   const fillCh = [...fill][0] ?? ' ';
   // Grid of code points, row-major.
@@ -397,9 +385,10 @@ export const compositeLayers = (
   height: number,
   opts: CompositeOptions = {},
 ): string[] => {
-  const w = Math.max(0, Math.floor(width));
-  const h = Math.max(0, Math.floor(height));
+  const w = Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0;
+  const h = Number.isFinite(height) ? Math.max(0, Math.floor(height)) : 0;
   if (w === 0 || h === 0) return [];
+  checkCells(w, h, 'BUFFER');
   const see = opts.transparent ?? ' ';
   const transparent = see === '' ? -1 : see.codePointAt(0) as number;
 

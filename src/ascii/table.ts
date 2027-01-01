@@ -18,7 +18,7 @@
 //  the genuinely wide columns (descriptions) absorb the loss.
 // ─────────────────────────────────────────────
 
-import { visibleLen, truncateAnsi, padEnd, wordWrap, balancedWrap, stripAnsi } from '../utils/helpers.js';
+import { visibleLen, truncateAnsi, padEnd, wordWrap, balancedWrap, splitStyles, stripAnsi } from '../utils/helpers.js';
 import { color } from '../colors/index.js';
 
 export type TableBorderStyle =
@@ -122,6 +122,11 @@ const _alignCell = (text: string, width: number, align: TableAlign): string => {
   return padEnd(text, width, ' '); // left (default)
 };
 
+/** The width of a cell: that of its longest line. */
+const widthOf = (cell: string): number => (
+  cell.includes('\n') ? Math.max(...cell.split('\n').map(visibleLen)) : visibleLen(cell)
+);
+
 /**
  * Compute per-column content widths (excluding padding). Applies the
  * water-filling shrink when a `budget` is provided and the natural table
@@ -147,7 +152,7 @@ const _computeColumnWidths = (
   for (const row of rows) {
     for (let c = 0; c < cols; c++) {
       const cell = row[c] ?? '';
-      const w = visibleLen(cell);
+      const w = widthOf(cell);
       if (w > (widths[c] as number)) widths[c] = w;
     }
   }
@@ -265,18 +270,10 @@ export const table = (data: unknown[][], opts: TableOptions = {}): string => {
     for (let c = 0; c < cols; c++) {
       const w = widths[c] as number;
       const raw = row[c] ?? '';
-      let lines: string[];
-      if (doWrap && visibleLen(raw) > w) {
-        // Word-wrap to the column width → multiple lines.
-        lines = wrapFn(raw, w);
-        /* istanbul ignore next — wrapAnsi returns [] only for empty input, already handled above */
-        if (lines.length === 0) lines = [''];
-      } else if (!doWrap && visibleLen(raw) > w) {
-        // Truncate with ellipsis (v1.4.8 behavior).
-        lines = [truncateAnsi(raw, w, '…')];
-      } else {
-        lines = [raw];
-      }
+      const linesIn = (line: string): string[] => (
+        visibleLen(line) <= w ? [line] : doWrap ? wrapFn(line, w) : [truncateAnsi(line, w, '…')]
+      );
+      const lines = raw.includes('\n') ? splitStyles(raw.split('\n')).flatMap(linesIn) : linesIn(raw);
       cellLines.push(lines);
       if (lines.length > rowHeight) rowHeight = lines.length;
     }

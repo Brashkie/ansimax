@@ -7,19 +7,20 @@
 //   - This module NEVER touches `.length` of a styled string directly
 //   - Numeric inputs (percent, width, padding, colorCode) are clamped
 //   - Non-string cell values coerced via String() — never throws
-//   - menu() reference-counts cursor visibility — overlapping calls safe
-//   - menu() cleanup is symmetric (always restores cursor + raw mode)
+//   - menu() is a prompt: runSession gives back the cursor and the keyboard
 // ─────────────────────────────────────────────
 
-import { sgr, FG, BG, STYLE, reset, cursor, screen } from '../utils/ansi.js';
+import { sgr, FG, BG, STYLE, reset } from '../utils/ansi.js';
 import {
   padEnd, visibleLen, termSize, stripAnsi,
   // v1.3.7 — consolidated helpers (formerly inlined here)
-  isFiniteNumber, clampPercent,
+  isFiniteNumber,
   // v1.4.2 — further consolidation
   ensureString, clampNonNeg, clampPositiveInt as clampPositive,
 } from '../utils/helpers.js';
+import { barText } from '../utils/bar.js';
 import { BOX_CHARS, type BoxCharSet } from '../utils/box-chars.js';
+import { runSession } from '../prompts/session.js';
 import { ascii } from '../ascii/index.js';
 import { gradient as gradientFn } from '../colors/index.js';
 
@@ -293,36 +294,12 @@ export interface ProgressBarOptions {
 }
 
 export const progressBar = (percent: number, opts: ProgressBarOptions = {}): string => {
-  const {
-    width = 30, char = '█', emptyChar = '░',
-    showPercentage = true, label = '', color = null,
-    gradient: gradientStops = null,
-  } = opts;
-
-  const safeWidth = clampPositive(width, 30);
-  const safeChar  = typeof char === 'string' && char.length > 0 ? char : '█';
-  const safeEmpty = typeof emptyChar === 'string' && emptyChar.length > 0 ? emptyChar : '░';
-  const safeLabel = ensureString(label);
-  const clamped   = clampPercent(percent);
-
-  // Math.floor avoids over-fill (e.g. 99.5% never renders as 100%)
-  const filled = Math.floor((clamped / 100) * safeWidth);
-  const empty  = Math.max(0, safeWidth - filled);
-
-  let filledStr = safeChar.repeat(filled);
-
-  // Apply coloring: gradient first (richer), fallback to single color.
-  // Single-stop gradient is now also accepted (colors statically).
-  if (Array.isArray(gradientStops) && gradientStops.length >= 1 && filled > 0) {
-    filledStr = gradientFn(filledStr, gradientStops);
-  } else if (color !== null && isFiniteNumber(color)) {
-    filledStr = sgr(safeSgrCode(color, FG.white)) + filledStr + reset();
-  }
-
-  const emptyStr = safeEmpty.repeat(empty);
-  const pct = showPercentage ? ` ${String(Math.round(clamped)).padStart(3)}%` : '';
-  const lbl = safeLabel ? ` ${safeLabel}` : '';
-  return `[${filledStr}${emptyStr}]${pct}${lbl}`;
+  const { color = null, gradient: stops = null } = opts;
+  return barText(percent, opts, (full) => {
+    // The richer of the two first. One stop is one colour.
+    if (Array.isArray(stops) && stops.length >= 1 && full !== '') return gradientFn(full, stops);
+    return color !== null && isFiniteNumber(color) ? `${sgr(safeSgrCode(color, FG.white))}${full}${reset()}` : full;
+  });
 };
 
 // ─────────────────────────────────────────────
@@ -588,11 +565,7 @@ export const timeline = (events: TimelineEvent[], opts: TimelineOptions = {}): s
 };
 
 // ─────────────────────────────────────────────
-//  Interactive menu
-//
-//  Ref-counted cursor (overlapping menu calls safe). Cleanup is symmetric:
-//  every code path that hides the cursor also restores it, including
-//  errors before the Promise body and errors inside the key handler.
+//  Interactive menu — a prompt like the others, run by `runSession`
 // ─────────────────────────────────────────────
 
 export interface MenuInput {
@@ -623,197 +596,51 @@ export const MENU_CANCELLED = Symbol('MENU_CANCELLED');
 
 export type MenuResult = number | number[] | typeof MENU_CANCELLED;
 
-export const menu = (items: string[], opts: MenuOptions = {}): Promise<MenuResult> => {
+export const menu = async (items: string[], opts: MenuOptions = {}): Promise<MenuResult> => {
   // Strict input validation — must be a non-empty array of strings
   if (!Array.isArray(items) || items.length === 0) {
     // Resolve cancelled rather than throwing — caller can branch on it
-    return Promise.resolve(MENU_CANCELLED);
+    return MENU_CANCELLED;
   }
 
-  const {
-    title = null,
-    pointer = '▶',
-    multiSelect = false,
-    color: colorCode = FG.cyan,
-    input: inp  = process.stdin as MenuInput,
-    output: out = { write: (s: string) => process.stdout.write(s) },
-  } = opts;
-
-  // Non-TTY fallback — no interaction possible
-  if (!inp.isTTY) return Promise.resolve(multiSelect ? ([] as number[]) : 0);
-
+  const { title = null, pointer = '▶', multiSelect = false, color: colorCode = FG.cyan, input, output } = opts;
   const safeColor = safeSgrCode(colorCode, FG.cyan);
   const safePointer = typeof pointer === 'string' && pointer.length > 0 ? pointer : '▶';
-  const safeTitle = title === null ? null : ensureString(title);
+  const head = title === null || title === '' ? [] : [`${sgr(STYLE.bold)}${ensureString(title)}${reset()}`];
   const safeItems = items.map(ensureString);
-
-  let cursorPos = 0;
-  let lastRenderedLines = 0;
-  let cursorHidden = false; // true once we've emitted cursor.hide()
+  const count = safeItems.length;
   const selected = new Set<number>();
+  let at = 0;
+  let top = 0;
 
-  const emit = (str: string): void => {
-    try { out.write(str); }
-    catch { /* stream closed mid-render — give up gracefully */ }
+  const lineOf = (item: string, i: number): string => {
+    const active = i === at;
+    const point = active ? `${sgr(safeColor)}${safePointer}${reset()}` : ' ';
+    const mark = !multiSelect ? '' : selected.has(i) ? `${sgr(safeColor)}●${reset()} ` : '○ ';
+    return `${point} ${mark}${active ? `${sgr(STYLE.bold, safeColor)}${item}${reset()}` : item}`;
   };
+  const moves: Record<string, number> = { up: -1, k: -1, w: -1, down: 1, j: 1, s: 1 };
 
-  /**
-   * Render the menu and return the number of lines actually written.
-   * Counts wrapped lines so clearLines() can erase precisely.
-   */
-  const render = (): number => {
-    let totalLines = 0;
-    const { cols: termCols } = termSize();
-    const safeTermCols = Math.max(1, termCols);
-
-    if (safeTitle) {
-      emit(sgr(STYLE.bold) + safeTitle + reset() + '\n');
-      totalLines += Math.max(1, Math.ceil(visibleLen(safeTitle) / safeTermCols));
-    }
-
-    safeItems.forEach((item, i) => {
-      const isActive   = i === cursorPos;
-      const isSelected = selected.has(i);
-      const ptr = isActive ? sgr(safeColor) + safePointer + reset() : ' ';
-      const sel = multiSelect ? (isSelected ? sgr(safeColor) + '●' + reset() : '○') : '';
-      const txt = isActive ? sgr(STYLE.bold, safeColor) + item + reset() : item;
-
-      const line = `${ptr} ${sel}${multiSelect ? ' ' : ''}${txt}`;
-      emit(line + '\n');
-
-      // Count actual rendered lines including terminal wrapping
-      const lineWidth = visibleLen(line);
-      totalLines += Math.max(1, Math.ceil(lineWidth / safeTermCols));
-    });
-
-    return totalLines;
-  };
-
-  const clearLinesLocal = (): void => {
-    for (let i = 0; i < lastRenderedLines; i++) {
-      emit(cursor.up(1) + screen.clearLine());
-    }
-    emit('\r');
-  };
-
-  /** Full teardown — input listener, raw mode, cursor. Safe to call multiple times. */
-  let woken = false;
-  const cleanup = (onKey: ((...args: unknown[]) => void) | null): void => {
-    if (onKey) {
-      try { inp.removeListener('data', onKey); } catch { /* ignore */ }
-    }
-    try { if (inp.setRawMode) inp.setRawMode(false); } catch { /* ignore */ }
-    // Left flowing, it would keep the process alive after the answer.
-    try { if (woken) inp.pause?.(); } catch { /* ignore */ }
-    if (cursorHidden) {
-      try { emit(cursor.show()); } catch { /* ignore */ }
-      cursorHidden = false;
-    }
-    // Remove the process-level safety net handlers
-    /* istanbul ignore next — defensive: cleanup of process handlers */
-    try {
-      process.off('SIGINT', emergencyCleanup);
-      process.off('SIGTERM', emergencyCleanup);
-      process.off('exit', emergencyCleanup);
-    } catch { /* ignore */ }
-  };
-
-  // Emergency cleanup — runs if the process is killed mid-menu (Ctrl+C, etc).
-  // Restores the cursor synchronously since stdout is still valid.
-  /* istanbul ignore next — defensive: only fires on SIGINT/SIGTERM/exit */
-  const emergencyCleanup = (): void => {
-    if (cursorHidden) {
-      try { out.write(cursor.show()); } catch { /* ignore */ }
-      cursorHidden = false;
-    }
-    try { if (inp.setRawMode) inp.setRawMode(false); } catch { /* ignore */ }
-  };
-
-  // Register safety net BEFORE hiding cursor
-  /* istanbul ignore next — defensive: process handlers won't fire in tests */
-  try {
-    process.once('SIGINT', emergencyCleanup);
-    process.once('SIGTERM', emergencyCleanup);
-    process.once('exit', emergencyCleanup);
-  } catch { /* ignore */ }
-
-  // Hide cursor + initial render. If render() throws (extremely unlikely
-  // but defensive), restore cursor immediately and resolve.
-  /* istanbul ignore next — defensive: catch path only fires if render() throws with validated inputs */
-  try {
-    emit(cursor.hide());
-    cursorHidden = true;
-    lastRenderedLines = render();
-  } catch {
-    cleanup(null);
-    return Promise.resolve(MENU_CANCELLED);
-  }
-
-  return new Promise<MenuResult>((resolve) => {
-    let resolved = false;
-    const safeResolve = (value: MenuResult): void => {
-      /* istanbul ignore if — defensive: double-resolve guard */
-      if (resolved) return;
-      resolved = true;
-      resolve(value);
-    };
-
-    const onKey = (...args: unknown[]): void => {
-      /* istanbul ignore next — defensive: catch path only fires on unexpected key handler errors */
-      try {
-        const key = args[0] as { toString(): string };
-        const k = key.toString();
-        const KEY_UP     = '\x1b[A';
-        const KEY_DOWN   = '\x1b[B';
-        const KEY_ENTER  = '\r';
-        const KEY_SPACE  = ' ';
-        const KEY_CTRL_C = '\x03';
-
-        if (k === KEY_CTRL_C) {
-          clearLinesLocal();
-          cleanup(onKey);
-          safeResolve(MENU_CANCELLED);
-          return;
-        }
-
-        if (k === KEY_UP || k === 'k' || k === 'w') {
-          cursorPos = (cursorPos - 1 + safeItems.length) % safeItems.length;
-        } else if (k === KEY_DOWN || k === 'j' || k === 's') {
-          cursorPos = (cursorPos + 1) % safeItems.length;
-        } else if (k === KEY_SPACE && multiSelect) {
-          if (selected.has(cursorPos)) selected.delete(cursorPos);
-          else selected.add(cursorPos);
-        } else if (k === KEY_ENTER) {
-          clearLinesLocal();
-          cleanup(onKey);
-          safeResolve(multiSelect
-            ? (selected.size ? [...selected] : [cursorPos])
-            : cursorPos);
-          return;
-        }
-
-        clearLinesLocal();
-        lastRenderedLines = render();
-      } catch {
-        // Any unexpected error — clean up and resolve cancelled rather
-        // than leaving the terminal in raw mode with a hidden cursor.
-        cleanup(onKey);
-        safeResolve(MENU_CANCELLED);
-      }
-    };
-
-    /* istanbul ignore next — defensive: stdin setup rarely fails in real terminals */
-    try {
-      if (inp.setRawMode) inp.setRawMode(true);
-      woken = inp.readableFlowing !== true;
-      inp.resume();
-      inp.on('data', onKey);
-    } catch {
-      // Initial setup failed — clean up and resolve neutral
-      cleanup(onKey);
-      safeResolve(multiSelect ? [] : 0);
-    }
+  const answer = await runSession<MenuResult>({
+    ...(input ? { input } : {}),
+    ...(output ? { output } : {}),
+    render: () => {
+      // As many as there is room for, with the active one among them.
+      const room = Math.max(1, termSize().rows - head.length - 1);
+      top = Math.max(0, Math.min(Math.max(top, at - room + 1), at, count - room));
+      return [...head, ...safeItems.map(lineOf).slice(top, top + room)];
+    },
+    onKey: ({ name, ctrl, meta }) => {
+      if (ctrl || meta) return undefined;
+      if (name === 'return') return { done: true, value: !multiSelect ? at : selected.size > 0 ? [...selected] : [at] };
+      if (name === 'space' && multiSelect && !selected.delete(at)) selected.add(at);
+      at = (at + (moves[name] ?? 0) + count) % count;
+      return undefined;
+    },
+    nonTTY: () => (multiSelect ? [] : 0),
   });
+  // `back` is not asked for, so the only other thing it can be is cancelled.
+  return typeof answer === 'symbol' ? MENU_CANCELLED : answer;
 };
 
 // ─────────────────────────────────────────────

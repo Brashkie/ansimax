@@ -73,7 +73,7 @@ const SOLID_KEYS: ReadonlyArray<keyof MarkdownPalette> = [
  *
  * @since 1.4.11
  */
-export const _validatePalette = (palette: unknown, name: string): MarkdownPalette => {
+const _validatePalette = (palette: unknown, name: string): MarkdownPalette => {
   if (!palette || typeof palette !== 'object' || Array.isArray(palette)) {
     throw new TypeError(
       `registerMarkdownTheme("${name}"): palette must be an object, got ${
@@ -215,12 +215,3 @@ export const resolveTheme = (name: MarkdownTheme | undefined): MarkdownPalette =
  * @since 1.4.11
  */
 export const clearMarkdownThemes = (): void => { _registry.clear(); };
-
-/**
- * Built-in palettes, kept exported for backward compatibility with code
- * that indexed `THEMES.dark` / `THEMES.light` directly.
- *
- * @deprecated since 1.4.11 — prefer `resolveTheme(name)`, which also
- * honors registered themes.
- */
-export const THEMES = BUILT_INS;

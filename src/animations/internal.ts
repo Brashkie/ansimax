@@ -24,7 +24,7 @@ import { hexToRgb, type RGB } from '../utils/helpers.js';
 // ─────────────────────────────────────────────
 
 /** True when stdout is a real interactive TTY. */
-export const isNonInteractive = (): boolean => !process.stdout?.isTTY;
+const isNonInteractive = (): boolean => !process.stdout?.isTTY;
 
 /** True when the user requested no motion (accessibility). */
 export const isReduced = (reduced?: boolean): boolean => Boolean(reduced);
